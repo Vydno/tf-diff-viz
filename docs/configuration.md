@@ -4,9 +4,9 @@ Three actions, used together or separately:
 
 | Action | Purpose |
 | --- | --- |
-| `Alex011274/tf-diff-viz@v1` | one plan → HTML report, model file, job summary, check run |
-| `Alex011274/tf-diff-viz/aggregate@v1` | many models → one report, one comment, one summary check |
-| `Alex011274/tf-diff-viz/discover@v1` | repository → matrix of the workspaces a pull request touches |
+| `Vydno/tf-diff-viz@v1` | one plan → HTML report, model file, job summary, check run |
+| `Vydno/tf-diff-viz/aggregate@v1` | many models → one report, one comment, one summary check |
+| `Vydno/tf-diff-viz/discover@v1` | repository → matrix of the workspaces a pull request touches |
 
 ## `tf-diff-viz` (report)
 
@@ -44,7 +44,7 @@ Three actions, used together or separately:
 `errored`, `check-url`.
 
 ```yaml
-- uses: Alex011274/tf-diff-viz@v1
+- uses: Vydno/tf-diff-viz@v1
   id: diff
   with:
     plan: infra/tfplan

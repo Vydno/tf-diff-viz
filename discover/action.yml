@@ -2,7 +2,7 @@ name: "Terraform diff viz — discover"
 description: >-
   Build a job matrix of the terraform workspaces affected by a pull request, so
   only the environments that actually changed are planned.
-author: "Alex011274"
+author: "Vydno"
 
 branding:
   icon: "git-branch"

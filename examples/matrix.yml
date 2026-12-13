@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: discover
-        uses: Alex011274/tf-diff-viz/discover@v1
+        uses: Vydno/tf-diff-viz/discover@v1
         # Reads .tf-diff-viz.yml. Use `mode: all` to always plan everything.
 
   plan:
@@ -62,7 +62,7 @@ jobs:
       - run: terraform plan -input=false -lock=false -out=tfplan
         working-directory: ${{ matrix.dir }}
 
-      - uses: Alex011274/tf-diff-viz@v1
+      - uses: Vydno/tf-diff-viz@v1
         with:
           plan: ${{ matrix.dir }}/tfplan
           working-directory: ${{ matrix.dir }}
@@ -95,7 +95,7 @@ jobs:
           path: tf-diff-viz-reports
           pattern: tf-diff-viz-*
 
-      - uses: Alex011274/tf-diff-viz/aggregate@v1
+      - uses: Vydno/tf-diff-viz/aggregate@v1
         with:
           reports-dir: tf-diff-viz-reports
           # Names that were selected but never reported are called out in the

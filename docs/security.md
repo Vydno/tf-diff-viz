@@ -147,7 +147,7 @@ shipped bundle always matches the reviewed source.
 Pin the action to a tag or a commit sha in your workflows:
 
 ```yaml
-- uses: Alex011274/tf-diff-viz@v1
+- uses: Vydno/tf-diff-viz@v1
 # or, to pin exactly:
-- uses: Alex011274/tf-diff-viz@0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b
+- uses: Vydno/tf-diff-viz@0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b
 ```

@@ -5,7 +5,7 @@ so you can look at a plan the way a reviewer will before you open the pull
 request.
 
 ```bash
-git clone https://github.com/Alex011274/tf-diff-viz
+git clone https://github.com/Vydno/tf-diff-viz
 cd tf-diff-viz && npm ci && npm run build
 npm link            # optional: puts `tf-diff-viz` on your PATH
 ```

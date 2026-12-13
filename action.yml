@@ -2,7 +2,7 @@ name: "Terraform diff viz — report"
 description: >-
   Turn a terraform plan into a visual HTML diff, a job summary and a pull
   request check run. Run this once per workspace, then aggregate the results.
-author: "Alex011274"
+author: "Vydno"
 
 branding:
   icon: "layers"

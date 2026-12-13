@@ -47,7 +47,7 @@ jobs:
 
       # tf-diff-viz reads the binary plan directly and calls
       # `terraform show -json` for you, so no extra conversion step is needed.
-      - uses: Alex011274/tf-diff-viz@v1
+      - uses: Vydno/tf-diff-viz@v1
         id: diff
         with:
           plan: infra/tfplan
@@ -57,7 +57,7 @@ jobs:
           # it a required status check to block the merge until a human agrees.
           fail-on: destroy
 
-      - uses: Alex011274/tf-diff-viz/aggregate@v1
+      - uses: Vydno/tf-diff-viz/aggregate@v1
         with:
           reports-dir: ${{ steps.diff.outputs.out-dir }}
 

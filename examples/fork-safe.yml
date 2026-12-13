@@ -33,7 +33,7 @@ jobs:
       - run: terraform plan -input=false -lock=false -out=tfplan
         working-directory: infra
 
-      - uses: Alex011274/tf-diff-viz@v1
+      - uses: Vydno/tf-diff-viz@v1
         with:
           plan: infra/tfplan
           working-directory: infra
@@ -87,7 +87,7 @@ jobs:
 #           echo "pr=$(cat tf-diff-viz-reports/*/pr-number)" >> "$GITHUB_OUTPUT"
 #           echo "sha=$(cat tf-diff-viz-reports/*/head-sha)" >> "$GITHUB_OUTPUT"
 #
-#       - uses: Alex011274/tf-diff-viz/aggregate@v1
+#       - uses: Vydno/tf-diff-viz/aggregate@v1
 #         with:
 #           reports-dir: tf-diff-viz-reports
 #           pr-number: ${{ steps.meta.outputs.pr }}

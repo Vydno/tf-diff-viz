@@ -57,14 +57,14 @@ steps:
     working-directory: infra
 
   # Reads the binary plan and calls `terraform show -json` for you.
-  - uses: Alex011274/tf-diff-viz@v1
+  - uses: Vydno/tf-diff-viz@v1
     id: diff
     with:
       plan: infra/tfplan
       working-directory: infra
       label: production
 
-  - uses: Alex011274/tf-diff-viz/aggregate@v1
+  - uses: Vydno/tf-diff-viz/aggregate@v1
     with:
       reports-dir: ${{ steps.diff.outputs.out-dir }}
 ```
@@ -179,7 +179,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: d
-        uses: Alex011274/tf-diff-viz/discover@v1
+        uses: Vydno/tf-diff-viz/discover@v1
 
   plan:
     needs: discover
@@ -217,7 +217,7 @@ Recipes for each, including the lifecycle rules and the presigned-URL caveats,
 are in [docs/hosting.md](docs/hosting.md).
 
 ```yaml
-- uses: Alex011274/tf-diff-viz/aggregate@v1
+- uses: Vydno/tf-diff-viz/aggregate@v1
   with:
     base-url: https://plans.example.com/pr-123
 ```

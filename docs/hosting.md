@@ -52,7 +52,7 @@ Access tier covers up to 50 users.
       --endpoint-url "$ENDPOINT" --only-show-errors
     echo "url=https://plans.example.com/$KEY" >> "$GITHUB_OUTPUT"
 
-- uses: Alex011274/tf-diff-viz/aggregate@v1
+- uses: Vydno/tf-diff-viz/aggregate@v1
   with:
     base-url: ${{ steps.publish.outputs.url }}
 ```
@@ -168,7 +168,7 @@ jobs:
 Whatever you choose, hand the public URL to the aggregate action:
 
 ```yaml
-- uses: Alex011274/tf-diff-viz/aggregate@v1
+- uses: Vydno/tf-diff-viz/aggregate@v1
   with:
     base-url: https://plans.example.com/pr-123/456789
 ```

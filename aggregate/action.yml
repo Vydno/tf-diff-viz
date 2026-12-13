@@ -2,7 +2,7 @@ name: "Terraform diff viz — aggregate"
 description: >-
   Merge every per-workspace report from a matrix into one visual diff, one
   pull request comment and one summary check run.
-author: "Alex011274"
+author: "Vydno"
 
 branding:
   icon: "layers"
