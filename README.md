@@ -1,1 +1,259 @@
 # tf-diff-viz
+
+Visual terraform plan diffs for GitHub Actions. Turns `terraform plan` output
+into a readable HTML report, one sticky pull request comment, and check runs
+that can block a merge — the review experience of Terraform Cloud, without
+leaving GitHub.
+
+<p align="center">
+  <img src="docs/images/report-light.png" alt="The Diff tab of a tf-diff-viz report" width="880">
+</p>
+
+<details>
+<summary><b>Providers tab</b> — what the root actually talks to, read from the plan</summary>
+<p align="center">
+  <img src="docs/images/report-providers.png" alt="The Providers tab, listing aws, aws.us, cloudflare, datadog and a module-scoped alias" width="880">
+</p>
+</details>
+
+## Why
+
+A `terraform plan` in a CI log is 900 lines of monospace text where the three
+lines that matter — the ones that destroy a database — look exactly like the
+897 that do not. Existing viewers either want a local browser session or lose
+the attribute-level detail when they squeeze the plan into a comment.
+
+tf-diff-viz reads the plan JSON directly, so it understands the things a naive
+renderer misses:
+
+- **`after_unknown`** — `(known after apply)` is not a removed attribute;
+- **`before_sensitive` / `after_sensitive`** — secrets are redacted *while
+  parsing*, so they never reach any file this action writes;
+- **`replace_paths`** — the exact attribute that forces a replacement is
+  flagged inline;
+- **`action_reason`** — "tainted", "immutable attribute changed", "removed from
+  the configuration" are spelled out instead of inferred;
+- nested blocks, lists and maps, diffed recursively down to the leaf.
+
+## Quick start
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+steps:
+  - uses: actions/checkout@v7
+
+  - uses: hashicorp/setup-terraform@v4
+    with:
+      terraform_wrapper: false # required: the wrapper rewrites stdout
+
+  - run: terraform init -input=false
+    working-directory: infra
+
+  - run: terraform plan -input=false -lock=false -out=tfplan
+    working-directory: infra
+
+  # Reads the binary plan and calls `terraform show -json` for you.
+  - uses: Alex011274/tf-diff-viz@v1
+    id: diff
+    with:
+      plan: infra/tfplan
+      working-directory: infra
+      label: production
+
+  - uses: Alex011274/tf-diff-viz/aggregate@v1
+    with:
+      reports-dir: ${{ steps.diff.outputs.out-dir }}
+```
+
+That is the whole setup. No hosting, no storage bucket, no external service.
+
+## What you get
+
+**One sticky comment**, edited in place on every push rather than piling up.
+It uses GitHub's `diff` syntax highlighting, so the change lines are coloured
+without any HTML:
+
+````markdown
+### ◈ Terraform plan
+
+**2 to add, 2 to change, 1 to replace, 1 to destroy.**
+
+> [!WARNING]
+> 2 resources will be destroyed or replaced.
+
+```diff
+@@ - delete  aws_s3_bucket.legacy_logs @@
+# the resource block was removed from the configuration
+- bucket = "legacy-logs-2019"
+
+@@ ± replace  aws_launch_template.api  (destroy then create) @@
+# an immutable attribute changed, so it must be replaced
+! image_id = "ami-old111" -> "ami-new222"  # forces replacement
++ arn = (known after apply)
+
+@@ ~ update  module.database.aws_db_instance.primary @@
+! allocated_storage = 20 -> 100
+! password = (sensitive value) -> (sensitive value)
+# (1 unchanged attribute hidden)
+```
+````
+
+**Check runs that gate the merge.** Each workspace publishes its own check run,
+so they group into a single block in the pull request. Set `fail-on: destroy`
+and add the check to your branch protection rules, and a plan that would
+destroy something cannot be merged until a human agrees.
+
+**A self-contained HTML report** with two tabs. *Diff* holds the plan itself:
+a workspace sidebar, live search across addresses and attribute values, filters
+per action, destroys and replaces expanded on arrival, deep links and a
+light/dark theme. Embedded IAM policies are pretty printed and shell scripts
+keep their line breaks.
+
+*Providers* answers a question the directory name cannot: what does this root
+actually talk to? A terraform root is not bound to a cloud or a region — it can
+configure several providers at once, aliased or not, across different clouds and
+SaaS APIs. The tab reads every `provider` block out of the plan with its
+aliases, version constraints, literal settings and resource counts, so
+`aws`, `aws.us` and `cloudflare` in one root show up as three distinct entries.
+Settings whose key name looks like a credential are withheld.
+
+One file, zero external requests — it works from a bucket, from an artifact, or
+straight off disk.
+
+**A job summary** carrying the full diff. GitHub allows 1 MB there versus
+64 KB in a comment, so the detail survives even for large plans. If a plan is
+too big for a comment, the comment degrades to resource headers and then to a
+summary table, rather than failing to post.
+
+## Run it locally
+
+The same renderer works from your shell, so you can read a plan the way a
+reviewer will before opening the pull request:
+
+```bash
+cd infra
+tf-diff-viz --run --open
+```
+
+That plans, renders and opens a self-contained HTML file. Nothing leaves your
+machine. Or render a plan you already have:
+
+```bash
+tf-diff-viz tfplan --open
+tf-diff-viz production=envs/production/tfplan staging=envs/staging/tfplan -o plan.html
+```
+
+See [docs/cli.md](docs/cli.md) for installation and the full option list.
+
+## Multiple environments
+
+Most repositories have more than one terraform root. The `discover` action
+reads a workspace map and emits a matrix of only the environments a pull
+request actually touches:
+
+```yaml
+# .tf-diff-viz.yml
+defaults:
+  watch:
+    - modules/** # a shared module change plans every consumer
+
+workspaces:
+  - name: production
+    dir: envs/production
+    # Unknown keys pass through to the matrix leg, for your own credential step.
+    aws_role: arn:aws:iam::222222222222:role/terraform-plan
+  - name: staging
+    dir: envs/staging
+```
+
+```yaml
+jobs:
+  discover:
+    outputs:
+      matrix: ${{ steps.d.outputs.matrix }}
+      has-changes: ${{ steps.d.outputs.has-changes }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: d
+        uses: Alex011274/tf-diff-viz/discover@v1
+
+  plan:
+    needs: discover
+    if: needs.discover.outputs.has-changes == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    # ... plan, then run tf-diff-viz and upload the artifact
+
+  report:
+    needs: [discover, plan]
+    if: always()
+    # ... download artifacts, then run tf-diff-viz/aggregate
+```
+
+The full workflow is in [`examples/matrix.yml`](examples/matrix.yml). A
+workspace that was selected but never reported — because its job failed — is
+called out in the comment and fails the summary check, so a red matrix leg
+cannot disappear.
+
+## Hosting the report
+
+Optional. The job summary and a build artifact already cover most teams. When
+you do want a link, the action writes a directory of static files and you
+publish it however you like:
+
+| Option | Cost | Privacy |
+| --- | --- | --- |
+| Job summary + artifact | free | repository permissions |
+| Cloudflare R2 + Access | 10 GB free, no egress fees | SSO gated |
+| Private S3 + presigned URL | cents | link-holder, expires |
+| GitHub Pages | free | **public, even for private repos** |
+
+Recipes for each, including the lifecycle rules and the presigned-URL caveats,
+are in [docs/hosting.md](docs/hosting.md).
+
+```yaml
+- uses: Alex011274/tf-diff-viz/aggregate@v1
+  with:
+    base-url: https://plans.example.com/pr-123
+```
+
+## Documentation
+
+- [Running it locally](docs/cli.md) — the CLI, for looking at a plan before you
+  push it
+- [Configuration reference](docs/configuration.md) — every input and output of
+  all three actions, plus the `.tf-diff-viz.yml` format
+- [Hosting](docs/hosting.md) — R2, S3, Pages, artifact-only
+- [Security](docs/security.md) — sensitive value handling, permissions, fork
+  pull requests, blocking merges
+- [`examples/`](examples) — runnable workflows, including the fork-safe
+  `workflow_run` split
+
+## Compatibility
+
+Terraform 0.12+ and OpenTofu (set `terraform-bin: tofu`), plan JSON format
+versions 0.1 through 1.2. Runs on the `node24` action runtime.
+
+## Development
+
+```bash
+npm ci
+npm run typecheck
+npm test          # unit tests plus end-to-end runs of the built bundles and CLI
+npm run build     # esbuild -> dist/, aggregate/dist/, discover/dist/, bin/
+node scripts/preview.mjs   # render the fixtures to .preview/index.html
+```
+
+`dist/` is generated and committed, which is how JavaScript actions are
+distributed. CI rebuilds it on every pull request and fails if the committed
+bundle differs from a fresh build, so the shipped code always matches the
+reviewed source.
+
+## License
+
+MIT

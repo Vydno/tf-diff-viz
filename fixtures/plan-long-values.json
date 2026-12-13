@@ -1,0 +1,69 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "resource_changes": [
+    {
+      "address": "aws_iam_role_policy.app",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "app",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "name": "app-policy",
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\"],\"Resource\":\"arn:aws:s3:::app-bucket/*\"}]}",
+          "short": "a"
+        },
+        "after": {
+          "name": "app-policy",
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\",\"s3:PutObject\",\"s3:DeleteObject\"],\"Resource\":[\"arn:aws:s3:::app-bucket/*\",\"arn:aws:s3:::app-bucket-logs/*\"]}]}",
+          "short": "b"
+        },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {},
+        "replace_paths": []
+      }
+    },
+    {
+      "address": "aws_instance.bastion",
+      "mode": "managed",
+      "type": "aws_instance",
+      "name": "bastion",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "user_data": "#!/bin/bash\nset -euo pipefail\napt-get update\napt-get install -y nginx\nsystemctl enable nginx",
+          "tags": { "kubernetes.io/cluster/prod": "owned", "Name": "bastion" }
+        },
+        "after": {
+          "user_data": "#!/bin/bash\nset -euo pipefail\napt-get update\napt-get install -y nginx curl jq\nsystemctl enable nginx\nsystemctl start nginx",
+          "tags": { "kubernetes.io/cluster/prod": "shared", "Name": "bastion" }
+        },
+        "after_unknown": {},
+        "before_sensitive": { "tags": {} },
+        "after_sensitive": { "tags": {} },
+        "replace_paths": [["user_data"]]
+      }
+    },
+    {
+      "address": "aws_lb_target_group.api",
+      "mode": "managed",
+      "type": "aws_lb_target_group",
+      "name": "api",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": { "health_check": [{ "path": "/health", "interval": 30, "matcher": "200" }] },
+        "after": { "health_check": [{ "path": "/healthz", "interval": 10, "matcher": "200-299" }] },
+        "after_unknown": {},
+        "before_sensitive": { "health_check": [{}] },
+        "after_sensitive": { "health_check": [{}] },
+        "replace_paths": []
+      }
+    }
+  ],
+  "output_changes": {}
+}

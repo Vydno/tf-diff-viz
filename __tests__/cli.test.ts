@@ -1,0 +1,219 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
+import { UsageError, parseCliArgs } from "../src/cli/args";
+
+const ROOT = resolve(__dirname, "..");
+const CLI = join(ROOT, "bin", "tf-diff-viz.mjs");
+const fixture = (name: string) => join(ROOT, "fixtures", name);
+
+interface Run {
+  stdout: string;
+  stderr: string;
+  status: number;
+  cwd: string;
+}
+
+function runCli(args: string[], cwd?: string): Run {
+  const dir = cwd ?? mkdtempSync(join(tmpdir(), "tfdv-cli-"));
+  try {
+    const stdout = execFileSync(process.execPath, [CLI, ...args], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return { stdout, stderr: "", status: 0, cwd: dir };
+  } catch (error) {
+    const failure = error as { status?: number; stdout?: string; stderr?: string };
+    return {
+      stdout: failure.stdout ?? "",
+      stderr: failure.stderr ?? "",
+      status: failure.status ?? 1,
+      cwd: dir,
+    };
+  }
+}
+
+/**
+ * A stand-in for the terraform CLI: writes a zip-magic plan file and prints a
+ * fixture for `show -json`. Lets the --run path be exercised without installing
+ * terraform or touching a real cloud account.
+ */
+function stubTerraform(dir: string, planFixture: string): string {
+  const path = join(dir, "fake-terraform");
+  writeFileSync(
+    path,
+    [
+      "#!/bin/sh",
+      'if [ "$1" = "plan" ]; then',
+      "  for arg in \"$@\"; do",
+      "    case \"$arg\" in -out=*) out=\"${arg#-out=}\" ;; esac",
+      "  done",
+      '  printf "PK\\003\\004stub" > "$out"',
+      '  echo "planned in $(pwd)" >&2',
+      '  echo "$@" > "$TFDV_ARGS_LOG"',
+      "  exit 0",
+      "fi",
+      'if [ "$1" = "show" ]; then',
+      '  cat "$TFDV_FIXTURE"',
+      "  exit 0",
+      "fi",
+      "exit 64",
+    ].join("\n"),
+    "utf8",
+  );
+  chmodSync(path, 0o755);
+  void planFixture;
+  return path;
+}
+
+describe("parseCliArgs", () => {
+  it("derives a label from the plan's directory", () => {
+    const parsed = parseCliArgs(["envs/prod/tfplan"]);
+    expect(parsed).not.toBe("help");
+    if (parsed === "help" || parsed === "version") throw new Error("unreachable");
+    expect(parsed.targets[0]).toMatchObject({ label: "prod", path: "envs/prod/tfplan" });
+  });
+
+  it("accepts an explicit label=path form", () => {
+    const parsed = parseCliArgs(["staging=a/b/tfplan"]);
+    if (parsed === "help" || parsed === "version") throw new Error("unreachable");
+    expect(parsed.targets[0]).toMatchObject({ label: "staging", path: "a/b/tfplan" });
+  });
+
+  it("does not mistake a Windows drive letter for a label", () => {
+    const parsed = parseCliArgs(["C:/infra/tfplan"]);
+    if (parsed === "help" || parsed === "version") throw new Error("unreachable");
+    expect(parsed.targets[0]?.path).toBe("C:/infra/tfplan");
+  });
+
+  it("forwards arguments after -- to terraform", () => {
+    const parsed = parseCliArgs(["--run", "--", "-var-file=dev.tfvars", "-target=aws_s3_bucket.a"]);
+    if (parsed === "help" || parsed === "version") throw new Error("unreachable");
+    expect(parsed.terraformArgs).toEqual(["-var-file=dev.tfvars", "-target=aws_s3_bucket.a"]);
+  });
+
+  it("rejects combinations that cannot work", () => {
+    expect(() => parseCliArgs([])).toThrow(/No plan given/);
+    expect(() => parseCliArgs(["--run", "tfplan"])).toThrow(/takes no plan arguments/);
+    expect(() => parseCliArgs(["-C", "infra", "tfplan"])).toThrow(/only applies with --run/);
+    expect(() => parseCliArgs(["tfplan", "--", "-refresh=false"])).toThrow(/needs --run/);
+    expect(() => parseCliArgs(["a/tfplan", "a/tfplan"])).toThrow(/Duplicate workspace label/);
+    expect(() => parseCliArgs(["--max-resources", "0", "tfplan"])).toThrow(/positive integer/);
+    expect(() => parseCliArgs(["--nope"])).toThrow(UsageError);
+  });
+
+  it("plans the current directory by default with --run", () => {
+    const parsed = parseCliArgs(["--run"]);
+    if (parsed === "help" || parsed === "version") throw new Error("unreachable");
+    expect(parsed.targets).toHaveLength(1);
+    expect(parsed.targets[0]?.dir).toBe(resolve("."));
+  });
+});
+
+describe("tf-diff-viz CLI", () => {
+  beforeAll(() => {
+    if (!existsSync(CLI)) throw new Error(`Missing ${CLI}. Run \`npm run build\` first.`);
+  });
+
+  it("prints help and exits cleanly", () => {
+    const result = runCli(["--help"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("visual terraform plan diffs, locally");
+  });
+
+  it("renders a report from plan JSON without needing terraform", () => {
+    const result = runCli([fixture("plan-mixed.json"), "-o", "report.html"]);
+    expect(result.status).toBe(0);
+    const html = readFileSync(join(result.cwd, "report.html"), "utf8");
+    expect(html).toContain("aws_s3_bucket.legacy_logs");
+    expect(result.stdout).toContain("2 to add, 2 to change, 1 to replace, 1 to destroy");
+  });
+
+  it("writes index.html when the output has no .html extension", () => {
+    const result = runCli([fixture("plan-mixed.json"), "-o", "out/dir"]);
+    expect(result.status).toBe(0);
+    expect(existsSync(join(result.cwd, "out", "dir", "index.html"))).toBe(true);
+  });
+
+  it("combines several roots into one report and lists their providers", () => {
+    const result = runCli([
+      `prod=${fixture("plan-mixed.json")}`,
+      `platform=${fixture("plan-multi-provider.json")}`,
+      "-o",
+      "report.html",
+      "--json",
+      "model.json",
+    ]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("providers: aws, aws.us, cloudflare, datadog");
+
+    const html = readFileSync(join(result.cwd, "report.html"), "utf8");
+    expect(html).toContain('data-ws="prod"');
+    expect(html).toContain('data-ws="platform"');
+
+    const model = JSON.parse(readFileSync(join(result.cwd, "model.json"), "utf8"));
+    expect(model.workspaces).toHaveLength(2);
+  });
+
+  it("prints only the path in quiet mode", () => {
+    const result = runCli([fixture("plan-mixed.json"), "-o", "r.html", "--quiet"]);
+    // macOS resolves /var through a symlink, so compare the real paths.
+    expect(result.stdout.trim()).toBe(join(realpathSync(result.cwd), "r.html"));
+  });
+
+  it("runs terraform plan itself and reports the result", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tfdv-run-"));
+    const infra = join(dir, "infra");
+    mkdirSync(infra);
+    const bin = stubTerraform(dir, fixture("plan-mixed.json"));
+    const argsLog = join(dir, "args.txt");
+
+    const stdout = execFileSync(
+      process.execPath,
+      [CLI, "--run", "-C", infra, "--bin", bin, "-o", "report.html", "--", "-var-file=dev.tfvars"],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...process.env, TFDV_FIXTURE: fixture("plan-mixed.json"), TFDV_ARGS_LOG: argsLog },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+
+    expect(stdout).toContain("1 to destroy");
+    expect(existsSync(join(dir, "report.html"))).toBe(true);
+
+    // The plan ran in the requested directory with our extra arguments appended.
+    const passed = readFileSync(argsLog, "utf8");
+    expect(passed).toContain("-input=false");
+    expect(passed).toContain("-var-file=dev.tfvars");
+  });
+
+  it("explains a missing binary instead of crashing", () => {
+    const result = runCli(["--run", "--bin", "/nonexistent/terraform"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("is not on your PATH");
+  });
+
+  it("explains a missing plan file", () => {
+    const result = runCli(["nope.json"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Plan file not found");
+  });
+
+  it("explains a state file handed over as a plan", () => {
+    const result = runCli([fixture("state-not-plan.json")]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("looks like terraform state");
+  });
+});

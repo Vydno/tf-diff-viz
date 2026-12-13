@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Outputs tab</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0969da}a:hover{color:#0550ae}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;padding:0 7px;border:1px solid currentColor;border-radius:2em;white-space:nowrap}
+.t-create{color:#1a7f37}.t-update{color:#9a6700}.t-delete{color:#d1242f}
+.chip{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;padding:0 6px;line-height:18px;border-radius:4px;background:#f6f8fa;border:1px solid #d1d9e0;color:#59636e;white-space:nowrap}
+.btn{font:inherit;font-size:12px;font-weight:500;padding:4px 10px;border:1px solid #d1d9e0;border-radius:6px;background:#f6f8fa;color:#1f2328;cursor:pointer;white-space:nowrap;line-height:18px}
+.btn-on{background:#ddf4ff;border-color:#0969da;color:#0969da;font-weight:600}
+summary{list-style:none;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+.chev{flex:none;color:#6e7781;transition:transform .12s ease}
+details[open]>summary>.chev{transform:rotate(90deg)}
+.tab{font:inherit;font-size:14px;color:#1f2328;background:none;border:0;border-bottom:2px solid transparent;padding:8px 14px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;margin-bottom:-1px}
+.tab-n{display:inline-block;min-width:20px;padding:0 6px;font-size:12px;font-weight:500;line-height:18px;text-align:center;background:rgba(129,139,152,.12);border-radius:2em;color:#1f2328}
+.ot{border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #d1d9e0;border-radius:6px;font-size:13px}
+.ot th,.ot td{text-align:left;vertical-align:top;padding:7px 10px;border-bottom:1px solid #d1d9e0}
+.ot thead th{background:#f6f8fa;font-size:12px;font-weight:600;color:#59636e}
+.ot tbody tr:last-child th,.ot tbody tr:last-child td{border-bottom:0}
+.dl{display:grid;grid-template-columns:28px minmax(0,1fr);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:20px}
+.dl>.g{text-align:center;font-weight:700}
+.dl>.b{padding:0 10px;min-width:0;word-break:break-all}
+.d-add{background:#dafbe1}.d-add>.g{background:#aceebb;color:#1a7f37}
+.d-upd{background:#fff8c5}.d-upd>.g{background:#fae17d;color:#9a6700}
+.d-ctx>.g{color:#6e7781}
+.p{font-weight:600}.eq{color:#6e7781}.bf{color:#d1242f}.af{color:#1a7f37}.sp{color:#6e7781;font-style:italic}
+</style>
+</helmet>
+<div style="width: 1240px; box-sizing: border-box; padding: 28px 32px 36px; background: #ffffff; color: #1f2328; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column; gap: 14px">
+
+<nav aria-label="Plan sections" style="display: flex; gap: 4px; border-bottom: 1px solid #d1d9e0">
+<button type="button" class="tab">Changes <span class="tab-n">261</span></button>
+<button type="button" class="tab" aria-current="page" style="font-weight: 600; border-bottom-color: #fd8c73">Outputs <span class="tab-n">23</span></button>
+<button type="button" class="tab">Drift <span class="tab-n">9</span></button>
+<button type="button" class="tab">Modules <span class="tab-n">6</span></button>
+<button type="button" class="tab">Data reads <span class="tab-n">14</span></button>
+<button type="button" class="tab">Providers <span class="tab-n">3</span></button>
+</nav>
+
+<div style="display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center">
+<label style="flex: 1 1 280px; display: flex"><span style="position: absolute; left: -9999px">Filter outputs</span><input type="search" placeholder="Filter outputs by name or key…" style="width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px 11px; border: 1px solid #d1d9e0; border-radius: 6px"></label>
+<span style="display: inline-flex; border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden"><button type="button" class="btn btn-on" style="border: 0; border-radius: 0">Changed 23</button><button type="button" class="btn" style="border: 0; border-left: 1px solid #d1d9e0; border-radius: 0">All 46</button></span>
+<button type="button" class="btn">Sensitive 5</button>
+<label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #59636e">Sort<select class="btn"><option>Largest first</option><option>Name</option><option>Change</option></select></label>
+</div>
+
+<div style="display: flex; gap: 16px; align-items: flex-start">
+
+<div style="flex: 0 0 620px; display: flex; flex-direction: column; gap: 8px">
+<table class="ot" style="width: 620px">
+<thead>
+<tr><th scope="col" style="width: 42%">Output</th><th scope="col" style="width: 15%">Change</th><th scope="col" style="width: 11%; text-align: right">Size</th><th scope="col" style="width: 32%">Summary</th></tr>
+</thead>
+<tbody>
+<tr><th scope="row" style="background: #ddf4ff; font-weight: 400; box-shadow: inset 3px 0 0 #0969da"><div class="mono" style="font-weight: 600; font-size: 12.5px">irsa_roles</div><div class="mono" style="font-size: 11px; color: #6e7781">map(object)</div></th><td style="background: #ddf4ff"><span class="tag t-update">~ update</span></td><td style="background: #ddf4ff; text-align: right" class="mono">12.6 KB</td><td style="background: #ddf4ff; font-size: 12px">3 keys changed, 1 added</td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">grafana_dashboards</div><div class="mono" style="font-size: 11px; color: #6e7781">map(string)</div></th><td><span class="tag t-update">~ update</span></td><td style="text-align: right" class="mono">88 KB</td><td style="font-size: 12px">3 of 41 keys changed</td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">iam_role_arns</div><div class="mono" style="font-size: 11px; color: #6e7781">map(string)</div></th><td><span class="tag t-update">~ update</span></td><td style="text-align: right" class="mono">4.8 KB</td><td style="font-size: 12px">5 keys changed</td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">cluster_endpoints</div><div class="mono" style="font-size: 11px; color: #6e7781">map(object)</div></th><td><span class="tag t-update">~ update</span></td><td style="text-align: right" class="mono">3.2 KB</td><td style="font-size: 12px">2 keys changed</td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">vpc_config</div><div class="mono" style="font-size: 11px; color: #6e7781">object</div></th><td><span class="tag t-create">+ create</span></td><td style="text-align: right" class="mono">2.4 KB</td><td style="font-size: 12px">new output</td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">node_group_arns</div><div class="mono" style="font-size: 11px; color: #6e7781">list(string)</div></th><td><span class="tag t-update">~ update</span></td><td style="text-align: right" class="mono">1.1 KB</td><td style="font-size: 12px">2 of 6 items changed</td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">monitoring_endpoints</div><div class="mono" style="font-size: 11px; color: #6e7781">map(string)</div></th><td><span class="tag t-create">+ create</span></td><td style="text-align: right" class="mono">640 B</td><td style="font-size: 12px">new output</td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">security_group_ids</div><div class="mono" style="font-size: 11px; color: #6e7781">list(string)</div></th><td><span class="tag t-update">~ update</span></td><td style="text-align: right" class="mono">412 B</td><td style="font-size: 12px">1 item added</td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">route53_zone_ids</div><div class="mono" style="font-size: 11px; color: #6e7781">map(string)</div></th><td><span class="tag t-update">~ update</span></td><td style="text-align: right" class="mono">288 B</td><td style="font-size: 12px">1 key changed</td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">old_nat_ips</div><div class="mono" style="font-size: 11px; color: #6e7781">list(string)</div></th><td><span class="tag t-delete">- delete</span></td><td style="text-align: right" class="mono">96 B</td><td style="font-size: 12px">removed from config</td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">alb_dns_name</div><div class="mono" style="font-size: 11px; color: #6e7781">string</div></th><td><span class="tag t-update">~ update</span></td><td style="text-align: right" class="mono">52 B</td><td style="font-size: 12px">→ <span class="sp">(known after apply)</span></td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">legacy_bucket_name</div><div class="mono" style="font-size: 11px; color: #6e7781">string</div></th><td><span class="tag t-delete">- delete</span></td><td style="text-align: right" class="mono">24 B</td><td style="font-size: 12px">removed from config</td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">kubeconfig</div><div class="mono" style="font-size: 11px; color: #6e7781">string · sensitive</div></th><td><span class="tag t-update">~ update</span></td><td style="text-align: right; color: #6e7781">—</td><td style="font-size: 12px"><span class="sp">(sensitive value)</span></td></tr>
+<tr><th scope="row" style="font-weight: 400"><div class="mono" style="font-weight: 600; font-size: 12.5px">db_connection_string</div><div class="mono" style="font-size: 11px; color: #6e7781">string · sensitive</div></th><td><span class="tag t-update">~ update</span></td><td style="text-align: right; color: #6e7781">—</td><td style="font-size: 12px"><span class="sp">(sensitive value)</span></td></tr>
+</tbody>
+</table>
+<button type="button" class="btn" style="align-self: flex-start">Show 9 more changed outputs</button>
+</div>
+
+<section aria-label="Selected output" style="flex: 1 1 0; min-width: 0; border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 14px; background: #f6f8fa; border-bottom: 1px solid #d1d9e0">
+<span class="mono" style="font-weight: 600">irsa_roles</span><span class="tag t-update">~ update</span><span class="chip">map(object)</span><span class="chip">12.6 KB</span>
+<span style="margin-left: auto; display: inline-flex; border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden"><button type="button" class="btn btn-on" style="border: 0; border-radius: 0">Structure</button><button type="button" class="btn" style="border: 0; border-left: 1px solid #d1d9e0; border-radius: 0">Raw JSON</button></span>
+</div>
+<div style="padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+<p style="margin: 0; font-size: 12px; color: #59636e">18 keys · 3 changed · 1 added · 14 unchanged hidden</p>
+
+<details open style="border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden">
+<summary style="display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: #fff8c5; font-size: 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-weight: 700; color: #9a6700">~</span><span class="mono" style="font-weight: 600">["external-dns"]</span><span style="margin-left: auto; color: #59636e">1 of 3 fields</span>
+</summary>
+<div class="dl d-upd"><span class="g">~</span><span class="b"><span class="p">policy_arns[1]</span> <span class="eq">=</span> <span class="bf">"…/Route53ReadOnly"</span> <span class="eq">→</span> <span class="af">"…/Route53FullAccess"</span></span></div>
+</details>
+
+<details open style="border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden">
+<summary style="display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: #fff8c5; font-size: 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-weight: 700; color: #9a6700">~</span><span class="mono" style="font-weight: 600">["karpenter"]</span><span style="margin-left: auto; color: #59636e">2 of 3 fields</span>
+</summary>
+<div class="dl d-upd"><span class="g">~</span><span class="b"><span class="p">role_arn</span> <span class="eq">=</span> <span class="bf">"…:role/karpenter-prod"</span> <span class="eq">→</span> <span class="sp">(known after apply)</span></span></div>
+<div class="dl d-upd"><span class="g">~</span><span class="b"><span class="p">namespace</span> <span class="eq">=</span> <span class="bf">"karpenter"</span> <span class="eq">→</span> <span class="af">"kube-system"</span></span></div>
+</details>
+
+<details style="border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden">
+<summary style="display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: #fff8c5; font-size: 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-weight: 700; color: #9a6700">~</span><span class="mono" style="font-weight: 600">["loki"]</span><span style="margin-left: auto; color: #59636e">1 of 3 fields · collapsed</span>
+</summary>
+</details>
+
+<details open style="border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden">
+<summary style="display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: #dafbe1; font-size: 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-weight: 700; color: #1a7f37">+</span><span class="mono" style="font-weight: 600">["tempo"]</span><span style="margin-left: auto; color: #59636e">new key</span>
+</summary>
+<div class="dl d-add"><span class="g">+</span><span class="b"><span class="p">namespace</span> <span class="eq">=</span> <span class="af">"observability"</span></span></div>
+<div class="dl d-add"><span class="g">+</span><span class="b"><span class="p">policy_arns</span> <span class="eq">=</span> <span class="af">["…/TempoS3"]</span></span></div>
+<div class="dl d-add"><span class="g">+</span><span class="b"><span class="p">role_arn</span> <span class="eq">=</span> <span class="sp">(known after apply)</span></span></div>
+</details>
+
+<button type="button" style="font: inherit; font-size: 12px; color: #0969da; background: #ddf4ff; border: 1px solid #b6e3ff; border-radius: 6px; padding: 4px 10px; text-align: left; cursor: pointer"><span class="mono">⋯</span> 14 unchanged keys: <span class="mono">alb-controller, argo-cd, cert-manager …</span></button>
+
+<div style="display: flex; gap: 6px; padding-top: 4px; flex-wrap: wrap"><button type="button" class="btn">Previous output <span class="mono">k</span></button><button type="button" class="btn">Next output <span class="mono">j</span></button><button type="button" class="btn" style="margin-left: auto">Copy after value</button></div>
+</div>
+</section>
+
+</div>
+</div>
+</x-dc>
+</body>
+</html>

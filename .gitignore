@@ -1,0 +1,17 @@
+node_modules/
+lib/
+coverage/
+
+# Local preview output from `node scripts/preview.mjs`
+.preview/
+.playwright-mcp/
+
+# Never commit a real plan
+*.tfplan
+*.tfplan.json
+tf-diff-viz-report/
+tf-diff-viz-reports/
+tf-diff-viz-site/
+
+*.log
+.DS_Store

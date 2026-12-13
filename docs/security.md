@@ -1,0 +1,148 @@
+# Security notes
+
+## Sensitive values are redacted before anything is written
+
+Terraform marks sensitive attributes in the plan JSON with the
+`before_sensitive` and `after_sensitive` trees. tf-diff-viz applies those marks
+**during parsing**, in `diffAttributes`, not at render time.
+
+The practical consequence: `tf-diff-viz.json` — the file uploaded as a build
+artifact and passed between jobs — never contains the secret in the first
+place. There is no "render safely" step that could be bypassed by a different
+output format.
+
+The value is still compared, so a secret that did not change is dropped from
+the diff entirely rather than shown as
+`(sensitive value) -> (sensitive value)`.
+
+The sensitivity marks are a tree that mirrors the value, and terraform can mark
+a single leaf deep inside a block. Whenever a value has to be emitted **without**
+descending into it — because terraform marked the whole subtree
+`(known after apply)`, because `max-attributes`/depth limits stopped the walk,
+or because an object was replaced by a scalar — the entire shadow subtree is
+scanned, and the value is redacted if anything anywhere under it is marked. The
+result is deliberately conservative: you may occasionally see a whole block
+rendered as `(sensitive value)` where only one field was secret. Over-redacting
+costs a click; under-redacting publishes a password.
+
+Two important limits:
+
+- **Terraform must know the value is sensitive.** Mark variables and outputs
+  with `sensitive = true`. A password sitting in a plain `string` attribute
+  that no provider marks sensitive is not a secret as far as the plan JSON is
+  concerned, and it will be rendered.
+- **The plan file itself is not redacted.** `tfplan` and its JSON contain
+  everything. Do not upload the raw plan as a public artifact.
+
+## Repository permissions
+
+Grant the narrowest set that does what you need.
+
+| Job | Permission | Why |
+| --- | --- | --- |
+| plan | `contents: read` | check out the code |
+| plan | `checks: write` | publish the per-workspace check run |
+| plan | `id-token: write` | assume a cloud role via OIDC |
+| aggregate | `pull-requests: write` | post and edit the sticky comment |
+| aggregate | `checks: write` | publish the summary check run |
+| aggregate | `actions: read` | only for the `workflow_run` recipe |
+
+`contents: write` is never needed unless you publish to a `gh-pages` branch.
+
+## Pull requests from forks
+
+A `pull_request` run triggered from a fork receives a read-only
+`GITHUB_TOKEN`. Commenting and check runs will fail with
+`Resource not accessible by integration`; tf-diff-viz downgrades those to
+warnings rather than failing the job.
+
+Do **not** reach for `pull_request_target` to fix this. That event runs with
+your repository's secrets while checking out the fork's code, which hands the
+fork's authors your cloud credentials.
+
+Use the two-workflow split in
+[`examples/fork-safe.yml`](../examples/fork-safe.yml): an untrusted workflow
+that only produces artifacts, and a trusted `workflow_run` workflow that
+publishes them without ever checking out fork code.
+
+## Blocking a merge on a destructive plan
+
+Check runs published by tf-diff-viz can gate the merge, the same way Terraform
+Cloud's plan check does:
+
+1. set `fail-on: destroy` on the plan step;
+2. in **Settings → Branches → Branch protection**, add the check run name
+   (for example `terraform plan (prod / eu-west-1)`) to the required status
+   checks.
+
+The check turns red whenever the plan would destroy or replace anything, and
+the pull request cannot be merged until the plan changes or the rule is
+overridden by an administrator.
+
+`fail-on` values:
+
+| Value | Check fails when |
+| --- | --- |
+| `none` | never |
+| `error` (default) | terraform reported an error while planning |
+| `destroy` | anything would be destroyed or replaced, or the plan errored |
+| `changes` | anything would change at all, or the plan errored |
+
+## The report cannot run anything but its own script
+
+`index.html` is one file with one stylesheet and one script, and it carries a
+Content-Security-Policy that names both by SHA-256 hash:
+
+```
+default-src 'none'; script-src 'sha256-…'; style-src 'sha256-…';
+img-src data:; base-uri 'none'; form-action 'none'
+```
+
+So the page makes no network requests at all (no fonts, no CDN, no analytics,
+no beacons), and no other inline script, event handler or `style` attribute
+can execute. Every plan value is HTML-escaped when the page is built; the
+policy is the second line of defence if an escape is ever missed. Links in the
+report are limited to absolute `http(s)` URLs and sent with
+`rel="noopener noreferrer"` and a `no-referrer` policy, so the address of a
+private report does not leak to whatever it links to.
+
+In the pull request comment, plan values sit inside code fences that are
+always longer than any backtick run in the value, so a resource attribute
+cannot close the block and inject markdown, mentions or links.
+
+## Models are rebuilt, not trusted
+
+The aggregate action reads `tf-diff-viz.json` files from artifacts. In the
+fork-safe workflow those files were produced by the pull request's own code,
+so they are treated as hostile input: each one is size-capped, parsed, and
+rebuilt field by field (`src/core/validate.ts`). Unknown keys are dropped,
+enumerations are checked, URLs that are not `http(s)` are removed, slugs are
+regenerated, and symbolic links in the reports directory are not followed.
+
+## Supply chain
+
+**There are no runtime dependencies.** The bundles import only `node:`
+built-ins: the GitHub API client is a small wrapper over `fetch`, and the
+workflow-command, YAML-subset and glob code is in this repository
+(`src/gh/`, `src/discover/`). The build refuses to bundle anything from
+`node_modules`, so a dependency cannot slip in unnoticed. The four
+development dependencies (`typescript`, `esbuild`, `vitest`, `@types/node`)
+are used to build and test and never reach a runner.
+
+The API client only talks to `GITHUB_API_URL` over HTTPS, refuses redirects,
+and sends the token nowhere else. Terraform is started without a shell, with
+arguments passed as an array.
+
+
+The `dist/` bundles are generated from `src/` by `npm run build` and committed,
+which is how JavaScript actions are distributed. CI rebuilds them on every pull
+request and fails if the committed output differs from a fresh build, so the
+shipped bundle always matches the reviewed source.
+
+Pin the action to a tag or a commit sha in your workflows:
+
+```yaml
+- uses: Alex011274/tf-diff-viz@v1
+# or, to pin exactly:
+- uses: Alex011274/tf-diff-viz@0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b
+```

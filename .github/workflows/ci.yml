@@ -1,0 +1,91 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: typecheck, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+
+      - name: dist/ matches the source
+        run: |
+          if ! git diff --quiet -- dist aggregate/dist discover/dist; then
+            echo "::error::The committed bundles are stale. Run 'npm run build' and commit the result."
+            git diff --stat -- dist aggregate/dist discover/dist
+            exit 1
+          fi
+          echo "Bundles are up to date."
+
+  self-test:
+    name: run the action on a fixture
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Report a fixture plan
+        id: report
+        uses: ./
+        with:
+          plan: fixtures/plan-mixed.json
+          label: fixture / mixed
+          check: false
+
+      - name: Assert the outputs
+        run: |
+          test "${{ steps.report.outputs.create }}" = "2"
+          test "${{ steps.report.outputs.delete }}" = "1"
+          test "${{ steps.report.outputs.replace }}" = "1"
+          test "${{ steps.report.outputs.has-changes }}" = "true"
+          test -s "${{ steps.report.outputs.report-file }}"
+          echo "Report: $(wc -c < '${{ steps.report.outputs.report-file }}') bytes"
+
+      - name: Aggregate it
+        id: aggregate
+        uses: ./aggregate
+        with:
+          reports-dir: ${{ steps.report.outputs.out-dir }}
+          comment: none
+          check: false
+
+      - run: test "${{ steps.aggregate.outputs.workspaces }}" = "1"
+
+      - name: Render a multi-provider plan with the CLI
+        run: |
+          node bin/tf-diff-viz.mjs \
+            prod=fixtures/plan-mixed.json \
+            platform=fixtures/plan-multi-provider.json \
+            -o cli-report.html
+          grep -q 'data-panel="providers"' cli-report.html
+          grep -q 'aws.us' cli-report.html
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: example-report
+          path: ${{ steps.aggregate.outputs.out-dir }}
+          retention-days: 7

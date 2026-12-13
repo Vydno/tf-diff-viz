@@ -1,0 +1,106 @@
+# Running it locally
+
+The same renderer that produces the pull request report runs from your shell,
+so you can look at a plan the way a reviewer will before you open the pull
+request.
+
+```bash
+git clone https://github.com/Alex011274/tf-diff-viz
+cd tf-diff-viz && npm ci && npm run build
+npm link            # optional: puts `tf-diff-viz` on your PATH
+```
+
+Without `npm link`, call it directly: `node /path/to/tf-diff-viz/bin/tf-diff-viz.mjs`.
+
+## Plan and look at it in one step
+
+```bash
+cd infra
+tf-diff-viz --run --open
+```
+
+That runs `terraform plan -input=false -out=<temp>`, converts the plan, writes
+a self-contained HTML file and opens it in your browser. Nothing is uploaded
+anywhere.
+
+Arguments after `--` go to terraform:
+
+```bash
+tf-diff-viz --run --open -- -var-file=dev.tfvars -lock=false -target=module.api
+```
+
+`-lock=false` is worth knowing: it keeps a read-only plan from taking the state
+lock, so you cannot block a colleague's apply while you browse a diff.
+
+## Render a plan you already have
+
+```bash
+terraform plan -out=tfplan
+tf-diff-viz tfplan --open
+```
+
+Both forms are accepted: a saved binary plan, which is converted by calling
+`terraform show -json` for you, or JSON you produced earlier. A saved plan can
+only be read from the directory it was created in, after `terraform init`.
+
+## Several roots in one report
+
+```bash
+tf-diff-viz production=envs/production/tfplan staging=envs/staging/tfplan -o plan.html
+```
+
+Or let it plan each one:
+
+```bash
+tf-diff-viz --run -C envs/production -C envs/staging --open
+```
+
+You get one page with a workspace switcher, exactly like the aggregated report
+in CI. Without a `label=` prefix, each workspace is named after the directory
+containing its plan.
+
+## OpenTofu
+
+```bash
+tf-diff-viz --run --bin tofu --open
+```
+
+## Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `-o, --out <path>` | `tf-diff-viz-report` | HTML file, or a directory to write `index.html` into |
+| `--json <path>` | | Also write the normalised model |
+| `--run` | off | Run `terraform plan -out=<temp>` first |
+| `-C, --chdir <dir>` | `.` | Directory to plan in with `--run`; repeat for several roots |
+| `--bin <name>` | `terraform` | Binary to call |
+| `--open` | off | Open the report when it is written |
+| `--data-sources` | off | Include `data` source reads |
+| `--no-drift` | off | Exclude changes made outside terraform |
+| `--max-resources <n>` | `2000` | Cap on changed resources |
+| `--max-attributes <n>` | `500` | Cap on attribute rows per resource |
+| `--title <text>` | `Terraform plan` | Report heading |
+| `--theme <name>` | `terraform` | Colour theme the report opens with: `terraform`, `github` or `aws` |
+| `-q, --quiet` | off | Print only the output path, for scripting |
+
+```bash
+open "$(tf-diff-viz tfplan --quiet)"
+```
+
+## What you are looking at
+
+The report has two tabs.
+
+**Diff** is the plan itself: resources grouped by module, destroys and replaces
+expanded on arrival, live search across addresses and attribute values, filters
+per action. Embedded JSON documents such as IAM policies are pretty printed,
+and shell scripts keep their line breaks instead of showing `\n`.
+
+**Providers** is what the root actually talks to, read from the plan's provider
+blocks: every `provider` block including each alias, its registry address and
+version constraint, its literal settings, and how many resources it owns.
+Values whose key name looks like a credential are withheld, since terraform
+does not mark provider blocks as sensitive.
+
+Sensitive attribute values are redacted before anything is written to disk. See
+[security.md](security.md).

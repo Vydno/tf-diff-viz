@@ -1,0 +1,39 @@
+# Workspace map used by the `discover` action to build the plan matrix.
+# Copy to .tf-diff-viz.yml at the repository root.
+#
+# Note what this file is NOT: it is not a description of your cloud. A terraform
+# root is not bound to a provider, a cloud or a region — it can configure several
+# providers at once, aliased or not, across different clouds and SaaS APIs. That
+# information lives in the plan, and the report reads it from there and shows it
+# on the Providers tab. Keys like `region` below are just values forwarded to
+# your own workflow steps.
+
+defaults:
+  # Globs applied to every workspace. A change to shared modules should plan
+  # every environment that consumes them.
+  watch:
+    - modules/**
+    - .tflint.hcl
+
+workspaces:
+  # `dir` is the only required key. Everything else is optional.
+  - name: staging
+    dir: envs/staging
+
+  - name: production
+    dir: envs/production
+    # Extra triggers on top of `defaults.watch`.
+    watch:
+      - policies/production/**
+
+  # Unknown keys pass straight through to the matrix leg, so you can reference
+  # them as ${{ matrix.aws_role }} in your own credential and setup steps.
+  - name: platform
+    dir: envs/platform
+    aws_role: arn:aws:iam::222222222222:role/terraform-plan
+    aws_region: eu-west-1 # for configure-aws-credentials, not a terraform fact
+
+  # A root that uses `terraform workspace` instead of one directory per env.
+  - name: shared / qa
+    dir: infra/shared
+    workspace: qa

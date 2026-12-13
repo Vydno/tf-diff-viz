@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Terraform Plan Report — dev/eu</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; background: #f6f8fa; color: #1f2328; }
+  header { padding: 20px 28px; background: #fff; border-bottom: 1px solid #d0d7de; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .meta { color: #57606a; font-size: 13px; }
+  .summary { display: flex; gap: 20px; padding: 16px 28px; background: #fff; border-bottom: 1px solid #d0d7de; flex-wrap: wrap; align-items: center; }
+  .stat { font-size: 22px; font-weight: 600; }
+  .stat-label { font-size: 12px; color: #57606a; }
+  .filters { display:flex; gap:8px; margin-left:auto; flex-wrap: wrap; }
+  .filters button { border: 1px solid #d0d7de; background:#fff; border-radius:6px; padding:6px 12px; cursor:pointer; font-size:13px; }
+  .filters button.active { background:#0969da; color:#fff; border-color:#0969da; }
+  main { padding: 20px 28px; max-width: 1100px; margin: 0 auto; }
+  input#search { width: 100%; padding: 8px 12px; margin-bottom: 16px; border:1px solid #d0d7de; border-radius:6px; font-size:14px; box-sizing:border-box; }
+  .module-group { margin-bottom: 24px; }
+  .module-title { font-size: 14px; font-weight: 600; color:#57606a; margin: 18px 0 8px; }
+  details.resource { background:#fff; border:1px solid #d0d7de; border-radius:6px; margin-bottom:8px; }
+  details.resource summary { padding: 10px 14px; cursor: pointer; display:flex; align-items:center; gap:10px; list-style:none; }
+  details.resource summary::-webkit-details-marker { display:none; }
+  .badge { color:#fff; font-size:11px; font-weight:600; padding:2px 8px; border-radius:10px; text-transform:uppercase; }
+  .addr { font-family: ui-monospace, SFMono-Regular, monospace; font-size:13px; }
+  .type { color:#57606a; font-size:12px; margin-left:auto; }
+  table.diff-table { width:100%; border-collapse: collapse; font-family: ui-monospace, monospace; font-size:12px; }
+  table.diff-table th, table.diff-table td { text-align:left; padding:6px 14px; border-top:1px solid #eaeef2; vertical-align: top; }
+  table.diff-table th { color:#57606a; font-weight:600; }
+  td.field { white-space: nowrap; color:#24292f; }
+  td.before { color:#cf222e; white-space:pre-wrap; word-break:break-all; }
+  td.after { color:#2da44e; white-space:pre-wrap; word-break:break-all; }
+  .muted { color:#8b949e; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Terraform Plan Report — dev/eu</h1>
+  <div class="meta">Generated 2026-09-08T10:00:00Z &middot; terraform 1.7.5</div>
+</header>
+<div class="summary">
+  <div><div class="stat">4</div><div class="stat-label">Total</div></div>
+  <div><div class="stat" style="color:#2da44e">1</div><div class="stat-label">Create</div></div>
+  <div><div class="stat" style="color:#bf8700">1</div><div class="stat-label">Update</div></div>
+  <div><div class="stat" style="color:#cf222e">1</div><div class="stat-label">Delete</div></div>
+  <div><div class="stat" style="color:#8250df">1</div><div class="stat-label">Replace</div></div>
+  <div class="filters">
+    <button class="active" data-filter="all">All</button>
+    <button data-filter="create">Create</button>
+    <button data-filter="update">Update</button>
+    <button data-filter="delete">Delete</button>
+    <button data-filter="replace">Replace</button>
+  </div>
+</div>
+<main>
+  <input id="search" placeholder="Search resources by address or type...">
+  <div class="module-group"><div class="module-title">module.asg</div>
+    <details class="resource" data-action="replace">
+      <summary>
+        <span class="badge" style="background:#8250df">replace</span>
+        <span class="addr">aws_launch_template.lt</span>
+        <span class="type">aws_launch_template</span>
+      </summary>
+      
+      <table class="diff-table">
+        <thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+        <tbody>
+        <tr>
+          <td class="field">image_id</td>
+          <td class="before">&quot;ami-old&quot;</td>
+          <td class="after">&quot;ami-new&quot;</td>
+        </tr></tbody>
+      </table>
+    </details></div><div class="module-group"><div class="module-title">module.network</div>
+    <details class="resource" data-action="update">
+      <summary>
+        <span class="badge" style="background:#bf8700">update</span>
+        <span class="addr">aws_security_group.sg</span>
+        <span class="type">aws_security_group</span>
+      </summary>
+      
+      <table class="diff-table">
+        <thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+        <tbody>
+        <tr>
+          <td class="field">description</td>
+          <td class="before">&quot;old&quot;</td>
+          <td class="after">&quot;new&quot;</td>
+        </tr></tbody>
+      </table>
+    </details></div><div class="module-group"><div class="module-title">root module</div>
+    <details class="resource" data-action="create">
+      <summary>
+        <span class="badge" style="background:#2da44e">create</span>
+        <span class="addr">aws_instance.web</span>
+        <span class="type">aws_instance</span>
+      </summary>
+      
+      <table class="diff-table">
+        <thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+        <tbody>
+        <tr>
+          <td class="field">ami</td>
+          <td class="before">null</td>
+          <td class="after">&quot;ami-123&quot;</td>
+        </tr>
+        <tr>
+          <td class="field">instance_type</td>
+          <td class="before">null</td>
+          <td class="after">&quot;t3.micro&quot;</td>
+        </tr></tbody>
+      </table>
+    </details>
+    <details class="resource" data-action="delete">
+      <summary>
+        <span class="badge" style="background:#cf222e">delete</span>
+        <span class="addr">aws_s3_bucket.old</span>
+        <span class="type">aws_s3_bucket</span>
+      </summary>
+      
+      <table class="diff-table">
+        <thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+        <tbody>
+        <tr>
+          <td class="field">bucket</td>
+          <td class="before">&quot;old-bucket&quot;</td>
+          <td class="after">null</td>
+        </tr></tbody>
+      </table>
+    </details></div>
+</main>
+<script>
+  const search = document.getElementById('search');
+  const buttons = document.querySelectorAll('.filters button');
+  let activeFilter = 'all';
+
+  function applyFilters() {
+    const q = search.value.trim().toLowerCase();
+    document.querySelectorAll('details.resource').forEach(el => {
+      const action = el.dataset.action;
+      const text = el.innerText.toLowerCase();
+      const matchesFilter = activeFilter === 'all' || action === activeFilter;
+      const matchesSearch = !q || text.includes(q);
+      el.classList.toggle('hidden', !(matchesFilter && matchesSearch));
+    });
+    document.querySelectorAll('.module-group').forEach(g => {
+      const anyVisible = g.querySelectorAll('details.resource:not(.hidden)').length > 0;
+      g.classList.toggle('hidden', !anyVisible);
+    });
+  }
+
+  buttons.forEach(btn => btn.addEventListener('click', () => {
+    buttons.forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeFilter = btn.dataset.filter;
+    applyFilters();
+  }));
+
+  search.addEventListener('input', applyFilters);
+</script>
+</body>
+</html>
