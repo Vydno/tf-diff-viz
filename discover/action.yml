@@ -1,0 +1,55 @@
+name: "Terraform diff viz — discover"
+description: >-
+  Build a job matrix of the terraform workspaces affected by a pull request, so
+  only the environments that actually changed are planned.
+author: "Vydno"
+
+branding:
+  icon: "git-branch"
+  color: "purple"
+
+inputs:
+  config:
+    description: "Path to the workspace config file."
+    required: false
+    default: ".tf-diff-viz.yml"
+  mode:
+    description: >-
+      `changed` (default) selects only workspaces touched by this pull request.
+      `all` always selects every workspace.
+    required: false
+    default: "changed"
+  base-ref:
+    description: "Base ref or sha to compare against. Defaults to the pull request base."
+    required: false
+  head-ref:
+    description: "Head ref or sha to compare. Defaults to the pull request head."
+    required: false
+  summary:
+    description: "Write the selection table to the job summary."
+    required: false
+    default: "true"
+  github-token:
+    description: >-
+      Token used to compare commits through the API, which works with
+      `fetch-depth: 1`. Without it the action shells out to `git diff`.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  matrix:
+    description: 'Ready for `strategy.matrix`: `{"include": [...]}`.'
+  include:
+    description: "Just the `include` array, for composing your own matrix."
+  workspaces:
+    description: "JSON array of the selected workspace names."
+  all-workspaces:
+    description: "JSON array of every configured workspace name, for `expected-workspaces`."
+  count:
+    description: "Number of selected workspaces."
+  has-changes:
+    description: "`true` when at least one workspace is affected. Guard the plan job with this."
+
+runs:
+  using: "node24"
+  main: "dist/index.mjs"

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Drift tab</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0969da}a:hover{color:#0550ae}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
+.btn{font:inherit;font-size:12px;font-weight:500;padding:4px 10px;border:1px solid #d1d9e0;border-radius:6px;background:#f6f8fa;color:#1f2328;cursor:pointer;white-space:nowrap;line-height:18px}
+summary{list-style:none;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+.chev{flex:none;color:#6e7781;transition:transform .12s ease}
+details[open]>summary>.chev{transform:rotate(90deg)}
+.tab{font:inherit;font-size:14px;color:#1f2328;background:none;border:0;border-bottom:2px solid transparent;padding:8px 14px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;margin-bottom:-1px}
+.tab-n{display:inline-block;min-width:20px;padding:0 6px;font-size:12px;font-weight:500;line-height:18px;text-align:center;background:rgba(129,139,152,.12);border-radius:2em;color:#1f2328}
+.out{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;line-height:18px;padding:0 8px;border-radius:2em;white-space:nowrap;border:1px solid currentColor}
+.o-rev{color:#9a6700}.o-keep{color:#59636e}.o-gone{color:#d1242f}
+.dl{display:grid;grid-template-columns:28px minmax(0,1fr);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:20px}
+.dl>.g{text-align:center;font-weight:700}
+.dl>.b{padding:0 10px;min-width:0;word-break:break-all}
+.d-upd{background:#fff8c5}.d-upd>.g{background:#fae17d;color:#9a6700}
+.p{font-weight:600}.eq{color:#6e7781}.bf{color:#d1242f}.af{color:#1a7f37}
+.row+.row{border-top:1px solid #d1d9e0}
+.r-sum{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 14px}
+</style>
+</helmet>
+<div style="width: 1200px; box-sizing: border-box; padding: 28px 32px 36px; background: #ffffff; color: #1f2328; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column; gap: 14px">
+
+<nav aria-label="Plan sections" style="display: flex; gap: 4px; border-bottom: 1px solid #d1d9e0">
+<button type="button" class="tab">Changes <span class="tab-n">261</span></button>
+<button type="button" class="tab">Outputs <span class="tab-n">23</span></button>
+<button type="button" class="tab" aria-current="page" style="font-weight: 600; border-bottom-color: #fd8c73">Drift <span class="tab-n">9</span></button>
+<button type="button" class="tab">Modules <span class="tab-n">6</span></button>
+<button type="button" class="tab">Data reads <span class="tab-n">14</span></button>
+<button type="button" class="tab">Providers <span class="tab-n">3</span></button>
+</nav>
+
+<p style="margin: 0; font-size: 13px; color: #59636e">9 resources were changed outside Terraform since the last apply. Each row says what this plan does about it.</p>
+
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<button type="button" class="btn">Plan reverts it <b>6</b></button>
+<button type="button" class="btn">Kept by ignore_changes <b>2</b></button>
+<button type="button" class="btn">Deleted outside, will be recreated <b>1</b></button>
+<span style="margin-left: auto; display: flex; gap: 6px"><button type="button" class="btn">Expand all</button></span>
+</div>
+
+<div style="border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden">
+
+<details open class="row">
+<summary class="r-sum">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px; font-weight: 600">aws_security_group.web</span>
+<span style="font-size: 12px; color: #59636e"><span class="mono">description</span> edited outside</span>
+<span style="margin-left: auto" class="out o-rev">Plan reverts it</span>
+</summary>
+<div style="padding: 2px 14px 12px 36px; display: flex; flex-direction: column; gap: 6px">
+<div class="dl d-upd" style="border-radius: 4px; overflow: hidden"><span class="g">~</span><span class="b"><span class="p">description</span> <span class="eq">=</span> <span class="bf">"web sg"</span> <span class="eq">→</span> <span class="af">"web sg (edited in console)"</span></span></div>
+<div style="display: flex; gap: 12px; align-items: center; font-size: 12px; color: #59636e"><span>Real value now: <span class="mono">"web sg (edited in console)"</span> · after apply: <span class="mono">"web sg"</span></span><a href="#">See planned change in Changes</a></div>
+</div>
+</details>
+
+<details open class="row">
+<summary class="r-sum">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.eks.</span><b>aws_eks_node_group.general</b></span>
+<span style="font-size: 12px; color: #59636e"><span class="mono">scaling_config.desired_size</span> changed by autoscaler</span>
+<span style="margin-left: auto" class="out o-keep">Kept by ignore_changes</span>
+</summary>
+<div style="padding: 2px 14px 12px 36px; display: flex; flex-direction: column; gap: 6px">
+<div class="dl d-upd" style="border-radius: 4px; overflow: hidden"><span class="g">~</span><span class="b"><span class="p">scaling_config[0].desired_size</span> <span class="eq">=</span> <span class="bf">3</span> <span class="eq">→</span> <span class="af">5</span></span></div>
+<div style="font-size: 12px; color: #59636e">No action in this plan. Listed so the reviewer knows state and reality differ.</div>
+</div>
+</details>
+
+<details class="row"><summary class="r-sum">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.network.</span><b>aws_route_table.private[0]</b></span>
+<span style="font-size: 12px; color: #59636e">1 route added outside</span>
+<span style="margin-left: auto" class="out o-rev">Plan reverts it</span>
+</summary></details>
+
+<details class="row"><summary class="r-sum">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.iam.</span><b>aws_iam_role.ci</b></span>
+<span style="font-size: 12px; color: #59636e"><span class="mono">assume_role_policy</span> edited (JSON, 2 lines)</span>
+<span style="margin-left: auto" class="out o-rev">Plan reverts it</span>
+</summary></details>
+
+<details class="row"><summary class="r-sum">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.database.</span><b>aws_db_instance.primary</b></span>
+<span style="font-size: 12px; color: #59636e"><span class="mono">maintenance_window</span> changed</span>
+<span style="margin-left: auto" class="out o-rev">Plan reverts it</span>
+</summary></details>
+
+<details class="row"><summary class="r-sum">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px"><b>aws_s3_bucket.assets</b></span>
+<span style="font-size: 12px; color: #59636e"><span class="mono">tags.Owner</span> removed</span>
+<span style="margin-left: auto" class="out o-rev">Plan reverts it</span>
+</summary></details>
+
+<details class="row"><summary class="r-sum">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.monitoring.</span><b>aws_cloudwatch_log_group.app</b></span>
+<span style="font-size: 12px; color: #59636e"><span class="mono">retention_in_days</span> 30 → 90</span>
+<span style="margin-left: auto" class="out o-rev">Plan reverts it</span>
+</summary></details>
+
+<details class="row"><summary class="r-sum">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.eks.</span><b>kubernetes_config_map.aws_auth</b></span>
+<span style="font-size: 12px; color: #59636e"><span class="mono">data.mapRoles</span> edited (YAML, 4 lines)</span>
+<span style="margin-left: auto" class="out o-keep">Kept by ignore_changes</span>
+</summary></details>
+
+<details class="row"><summary class="r-sum">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.network.</span><b>aws_eip.nat[2]</b></span>
+<span style="font-size: 12px; color: #59636e">deleted outside Terraform</span>
+<span style="margin-left: auto" class="out o-gone">Deleted outside, will be recreated</span>
+</summary></details>
+
+</div>
+</div>
+</x-dc>
+</body>
+</html>

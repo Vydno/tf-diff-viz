@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Структура елементів</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0969da}a:hover{color:#0550ae}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
+.node{display:flex;flex-direction:column;gap:2px;padding:6px 0 6px 16px;border-left:1px solid #d1d9e0}
+.nm{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-weight:600;color:#1f2328}
+.ds{font-size:13px;color:#59636e}
+.h2{margin:0;font-size:15px;font-weight:600}
+.rule{display:grid;grid-template-columns:240px minmax(0,1fr);gap:12px;padding:7px 0;border-top:1px solid #d1d9e0;font-size:13px}
+</style>
+</helmet>
+<div style="width: 960px; box-sizing: border-box; padding: 36px 40px 44px; background: #ffffff; color: #1f2328; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column; gap: 26px">
+
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h1 style="margin: 0; font-size: 24px; font-weight: 600">Структура сторінки плану</h1>
+<p style="margin: 0; color: #59636e">Дерево елементів від сторінки до рядка діфу. Кожен рівень можна згорнути окремо, тому план на сотні ресурсів читається зверху вниз за кілька екранів.</p>
+</div>
+
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h2 class="h2">Дерево елементів</h2>
+<div style="display: flex; flex-direction: column">
+<div class="node"><span class="nm">TopBar</span><span class="ds">репо, PR, коміт, тема й темний режим. На телефоні не липне.</span></div>
+<div class="node"><span class="nm">Sidebar</span><span class="ds">липне під TopBar, має власну прокрутку</span>
+<div class="node"><span class="nm">WorkspaceList</span><span class="ds">воркспейси з лічильниками +~±−. Нижче 900 px стає селектом.</span></div>
+<div class="node"><span class="nm">ReviewProgress</span><span class="ds">«61 із 261 reviewed», «модулів повністю: 1 із 6», кнопки «Наступний непереглянутий», «Спершу деструктивні» і «Mark entire plan reviewed». Остання просить підтвердження, поки є непереглянуті destroy/replace. Та сама кнопка дублюється в WorkspaceHeader. Стан у localStorage за ключем плану й коміту.</span></div>
+<div class="node"><span class="nm">Outline</span><span class="ds">дерево модуль › тип з лічильником «переглянуто/усього». Клік скролить до групи й розгортає її. Червоний або фіолетовий лічильник означає, що в групі є destroy чи replace.</span></div>
+</div>
+<div class="node"><span class="nm">WorkspaceHeader</span><span class="ds">назва, dir, версія, час генерації</span>
+<div class="node"><span class="nm">StatChips</span><span class="ds">клік ставить фільтр дії</span></div>
+<div class="node"><span class="nm">RiskBanner</span><span class="ds">список destroy/replace з переходом до кожного й кнопкою «Показати лише ці»</span></div>
+</div>
+<div class="node"><span class="nm">SectionTabs</span><span class="ds">Changes · Outputs · Drift · Modules · Data reads · Providers, кожна з лічильником і власним хешем: <span class="mono">#prod/outputs</span></span>
+<div class="node"><span class="nm">ChangesPanel</span>
+<div class="node"><span class="nm">Toolbar</span><span class="ds">липкий: пошук (<span class="mono">/</span>), фільтри дій, Group by (Module › type / Type / Action / Flat), Expand to (Modules / Types / Resources / Attributes), Hide viewed, Fold repeated</span></div>
+<div class="node"><span class="nm">RepeatedChanges</span><span class="ds">однакові зміни атрибутів, показані один раз: діф, «N ресурсів», List, Mark viewed</span></div>
+<div class="node"><span class="nm">ModuleGroup</span><span class="ds">details: назва, кількість, міні-лічильники, «x із N reviewed» і кнопка «Mark module reviewed» (Shift+V). Коли все переглянуто, кнопка стає «✓ Reviewed», а клік знімає позначку з усього модуля. Липкий заголовок під Toolbar.</span>
+<div class="node"><span class="nm">TypeGroup</span><span class="ds">details: тип, кількість, підсумок «найчастіше змінюється: values (30)»</span>
+<div class="node"><span class="nm">ResourceRow</span><span class="ds">однорядковий summary: дія, адреса (префікс модуля приглушено), чипи змінених атрибутів (до 3, далі «+N»), прапор forces replacement, лічильник, Reviewed</span>
+<div class="node"><span class="nm">ResourceCard</span><span class="ds">тулбар картки: Unified/Split, Wrap, Copy address, Link</span>
+<div class="node"><span class="nm">ReplaceSummary</span><span class="ds">лише для replace: чому, порядок, хто посилається</span></div>
+<div class="node"><span class="nm">ChangedAttrs</span><span class="ds">спершу атрибути, що форсують заміну, далі решта, computed наприкінці</span></div>
+<div class="node"><span class="nm">LongValue</span><span class="ds">JSON/YAML/base64: построковий діф із номерами до/після й згорнутими незміненими рядками</span></div>
+<div class="node"><span class="nm">NestedBlock</span><span class="ds">details на кожен блок (set, root_block_device…), у заголовку «x змінено · y без змін»</span></div>
+<div class="node"><span class="nm">UnchangedAttrs</span><span class="ds">згорнуто, у заголовку перші назви</span></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="node"><span class="nm">OutputsPanel</span><span class="ds">таблиця (назва+тип, дія, розмір, підсумок) зліва, деталі вибраного виходу справа. Фільтри Changed/All, Sensitive, сортування за розміром.</span>
+<div class="node"><span class="nm">OutputDetail</span><span class="ds">Structure / Raw JSON. Ключі map та object як details, незмінені ключі згорнуто, j/k по виходах.</span></div>
+</div>
+<div class="node"><span class="nm">DriftPanel</span><span class="ds">рядок на ресурс із наслідком: «план поверне», «збережено ignore_changes», «видалено поза Terraform». Посилання на відповідну зміну.</span></div>
+<div class="node"><span class="nm">ModulesPanel</span><span class="ds">дерево module calls: джерело, обмеження версії, підтягнута версія, версія на main, ресурси, що змінюються. Фільтри «змінилось відносно main», «major», «без версії». Source і constraint є в плані (<span class="mono">configuration.root_module.module_calls</span>). Фактичної версії в плані немає, вона в <span class="mono">.terraform/modules/modules.json</span> після init. «On main» потребує modules.json з прогону базової гілки.</span></div>
+<div class="node"><span class="nm">DataReadsPanel, ProvidersPanel</span><span class="ds">як зараз, тільки в окремих вкладках</span></div>
+</div>
+</div>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 4px">
+<h2 class="h2" style="margin-bottom: 6px">Що розгорнуто за замовчуванням</h2>
+<div class="rule"><span style="font-weight: 600">Модулі</span><span>до 40 ресурсів у плані розгорнуто все; більше — лише модулі з destroy/replace</span></div>
+<div class="rule"><span style="font-weight: 600">Групи типів</span><span>розгорнуто, якщо в групі до 8 ресурсів або є destroy/replace</span></div>
+<div class="rule"><span style="font-weight: 600">Ресурси</span><span>destroy і replace розгорнуто, решту згорнуто до рядка</span></div>
+<div class="rule"><span style="font-weight: 600">Довгі значення</span><span>понад 20 рядків — лише змінені рядки з 3 рядками контексту</span></div>
+<div class="rule"><span style="font-weight: 600">Computed та незмінене</span><span>завжди згорнуто</span></div>
+<div class="rule"><span style="font-weight: 600">Пошук</span><span>розгортає збіги, якщо їх до 12 (як зараз AUTO_OPEN_LIMIT)</span></div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 4px">
+<h2 class="h2" style="margin-bottom: 6px">Щоб сторінка витримала сотні ресурсів</h2>
+<div class="rule"><span style="font-weight: 600">Ліниве тіло</span><span>HTML тіла картки рендериться в <span class="mono">&lt;template&gt;</span> і вставляється при першому розкритті. DOM на старті тримає лише рядки.</span></div>
+<div class="rule"><span style="font-weight: 600">Пошуковий індекс</span><span>один JSON-масив <span class="mono">[адреса, тип, дія, атрибути]</span> замість <span class="mono">data-search</span> на кожному вузлі</span></div>
+<div class="rule"><span style="font-weight: 600">Стан у URL</span><span>вкладка, фільтр, група й відкритий ресурс у хеші, щоб посилання з PR вело в те саме місце</span></div>
+<div class="rule"><span style="font-weight: 600">Коментар у PR</span><span>лише підсумок, ризики й повторювані зміни, далі посилання на HTML. Сотні ресурсів у markdown не влазять у ліміт коментаря.</span></div>
+</section>
+
+</div>
+</x-dc>
+</body>
+</html>

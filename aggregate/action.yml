@@ -1,0 +1,129 @@
+name: "Terraform diff viz — aggregate"
+description: >-
+  Merge every per-workspace report from a matrix into one visual diff, one
+  pull request comment and one summary check run.
+author: "Vydno"
+
+branding:
+  icon: "layers"
+  color: "purple"
+
+inputs:
+  reports-dir:
+    description: >-
+      Directory containing the downloaded report artifacts. Every
+      `**/tf-diff-viz.json` beneath it is picked up.
+    required: false
+    default: "tf-diff-viz-reports"
+  out-dir:
+    description: "Directory for the combined `index.html` and `tf-diff-viz.json`."
+    required: false
+    default: "tf-diff-viz-site"
+  base-url:
+    description: >-
+      Public URL of the directory the combined report is published to. When set,
+      the comment and check run link to `<base-url>/index.html`. Report links
+      stored in the collected models are always ignored.
+    required: false
+  title:
+    description: "Heading used in the report, the comment and the job summary."
+    required: false
+    default: "Terraform plan"
+
+  theme:
+    description: >-
+      Colour theme the HTML report opens with: `terraform` (HCP Terraform
+      look, the default), `github` or `aws`. All three ship in the file and the
+      reader can switch between them in the page.
+    required: false
+    default: "terraform"
+
+  comment:
+    description: >-
+      Pull request comment strategy. `upsert` (default) edits a single sticky
+      comment in place, `recreate` re-posts it at the bottom, `new` always adds
+      one, `none` disables commenting.
+    required: false
+    default: "upsert"
+  marker:
+    description: "Hidden marker identifying the sticky comment. Change it to run two independent reports on one PR."
+    required: false
+    default: "tf-diff-viz"
+
+  expected-workspaces:
+    description: >-
+      Newline or comma separated workspace names that must report. Missing ones
+      are called out in the comment so a failed matrix leg cannot be missed.
+    required: false
+
+  check:
+    description: "Publish a summary check run. Requires `checks: write`."
+    required: false
+    default: "true"
+  check-name:
+    description: "Name of the summary check run."
+    required: false
+    default: "terraform plan"
+  fail-on:
+    description: "One of `none`, `error` (default), `destroy`, `changes`."
+    required: false
+    default: "error"
+  fail-step:
+    description: "Also fail this workflow step when `fail-on` matches."
+    required: false
+    default: "true"
+
+  job-summary:
+    description: "Write the combined diff to the job summary."
+    required: false
+    default: "true"
+
+  pr-number:
+    description: >-
+      Pull request number to act on. Required on `workflow_run`, where the
+      triggering pull request is not part of the event payload.
+    required: false
+  head-sha:
+    description: >-
+      Commit the check run attaches to. Defaults to the pull request head.
+      Set to `github.event.workflow_run.head_sha` on `workflow_run`.
+    required: false
+
+  github-token:
+    description: "Token used to comment and to publish the check run."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  workspaces:
+    description: "Number of workspace reports that were merged."
+  summary:
+    description: "Sentence such as `2 to add, 1 to destroy`."
+  create:
+    description: "Total number of resources to be created."
+  update:
+    description: "Total number of resources to be updated in place."
+  delete:
+    description: "Total number of resources to be destroyed."
+  replace:
+    description: "Total number of resources to be replaced."
+  total:
+    description: "Total number of changes across every workspace."
+  destructive:
+    description: "Total number of resources to be destroyed or replaced."
+  has-changes:
+    description: "`true` when any workspace changes anything."
+  missing:
+    description: "Comma separated names from `expected-workspaces` that never reported."
+  comment-url:
+    description: "URL of the pull request comment."
+  check-url:
+    description: "URL of the summary check run."
+  out-dir:
+    description: "Absolute path to the combined report directory."
+  report-file:
+    description: "Absolute path to the combined `index.html`."
+
+runs:
+  using: "node24"
+  main: "dist/index.mjs"

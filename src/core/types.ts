@@ -1,0 +1,221 @@
+/**
+ * Domain model for tf-diff-viz.
+ *
+ * A `WorkspaceReport` is the normalised, provider-agnostic representation of a
+ * single `terraform show -json` plan. It is written to disk as
+ * `tf-diff-viz.json` by the report action and re-read by the aggregate action,
+ * so it is a stable serialisation contract: bump `SCHEMA_VERSION` on any
+ * breaking change.
+ */
+
+export const SCHEMA_VERSION = 2;
+
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
+/** Normalised terraform action for a single resource. */
+export type ChangeAction =
+  | "no-op"
+  | "create"
+  | "read"
+  | "update"
+  | "delete"
+  | "replace"
+  | "forget";
+
+/** The action kinds we surface in counters, in display order. */
+export const COUNTED_ACTIONS = [
+  "create",
+  "update",
+  "replace",
+  "delete",
+  "forget",
+  "read",
+] as const;
+
+export type CountedAction = (typeof COUNTED_ACTIONS)[number];
+
+export type Counts = Record<CountedAction, number> & { "no-op": number };
+
+/** How a single leaf attribute changed. */
+export type AttrKind = "add" | "remove" | "update";
+
+export interface AttrChange {
+  /** Human readable path, e.g. `root_block_device[0].encrypted` or `tags["Name"]`. */
+  path: string;
+  /** Raw path segments, kept for programmatic filtering. */
+  segments: (string | number)[];
+  kind: AttrKind;
+  /** `undefined` means "absent", which is distinct from an explicit `null`. */
+  before: JsonValue | undefined;
+  after: JsonValue | undefined;
+  /** Value was redacted because terraform marked it sensitive. */
+  beforeSensitive: boolean;
+  afterSensitive: boolean;
+  /** After value is `(known after apply)`. */
+  unknown: boolean;
+  /** This attribute is listed in `change.replace_paths`. */
+  forcesReplacement: boolean;
+}
+
+export interface ResourceChange {
+  address: string;
+  /** Module address without the resource part, `""` for the root module. */
+  module: string;
+  type: string;
+  name: string;
+  index?: string | number;
+  mode: "managed" | "data";
+  /** Short provider name, e.g. `aws` rather than `registry.terraform.io/hashicorp/aws`. */
+  provider: string;
+  action: ChangeAction;
+  /** Raw `action_reason` from terraform, e.g. `replace_because_cannot_update`. */
+  actionReason?: string;
+  /** Replace ordering: terraform emits `["create","delete"]` for create_before_destroy. */
+  createBeforeDestroy: boolean;
+  /** Set when the plan imports this resource (`terraform plan -generate-config-out`). */
+  importId?: string;
+  /** Set when the resource was moved via a `moved` block. */
+  previousAddress?: string;
+  deposed?: string;
+  attrs: AttrChange[];
+  /** Number of top level attributes that did not change (terraform hides these too). */
+  unchangedCount: number;
+  /** Rendered paths that force replacement, for the resource header. */
+  forcesReplacementPaths: string[];
+  /** True when `attrs` was capped by `maxAttrsPerResource`. */
+  attrsTruncated: boolean;
+}
+
+/** One configuration value on a provider block. */
+export interface ProviderSetting {
+  name: string;
+  /** Literal value from the configuration; absent when computed or redacted. */
+  value?: JsonValue;
+  /** The value is an expression, a reference or a nested block, not a literal. */
+  computed: boolean;
+  /** Withheld because the key name looks like a credential. */
+  redacted: boolean;
+  /** What the expression depends on, e.g. `var.region`. */
+  references?: string[];
+}
+
+/**
+ * A single configured provider: one entry per `provider` block, so the default
+ * and each alias are listed separately.
+ */
+export interface ProviderInstance {
+  /** Opaque key from `configuration.provider_config`. */
+  key: string;
+  /** Short name, e.g. `aws`. */
+  name: string;
+  /** `aws` or `aws.us` — what you would write in `provider = ` . */
+  label: string;
+  alias?: string;
+  /** Registry address, e.g. `registry.terraform.io/hashicorp/aws`. */
+  fullName: string;
+  versionConstraint?: string;
+  /** Module that declares this provider, `""` for the root. */
+  module: string;
+  settings: ProviderSetting[];
+  /** Resources in the plan using this provider, including unchanged ones. */
+  resourceCount: number;
+  /** Of those, how many actually change. */
+  changeCount: number;
+  /** Reconstructed from resources because the plan had no configuration block. */
+  inferred: boolean;
+}
+
+export interface OutputChange {
+  name: string;
+  action: ChangeAction;
+  before: JsonValue | undefined;
+  after: JsonValue | undefined;
+  sensitive: boolean;
+  unknown: boolean;
+}
+
+/** Provenance of the run, used for report headers and comment links. */
+export interface ReportMeta {
+  repo?: string;
+  sha?: string;
+  ref?: string;
+  prNumber?: number;
+  runId?: string;
+  runUrl?: string;
+  actor?: string;
+}
+
+export interface WorkspaceReport {
+  schema: number;
+  /** Display name, e.g. `dev / eu-west-1`. */
+  label: string;
+  /** Filename and anchor safe identifier derived from `label`. */
+  slug: string;
+  /** Terraform root directory this plan came from. */
+  directory?: string;
+  /** `terraform workspace` name, when one is in use. */
+  workspace?: string;
+  terraformVersion: string;
+  formatVersion: string;
+  /** `timestamp` from the plan file (when terraform recorded it). */
+  planTimestamp?: string;
+  generatedAt: string;
+  /** True when terraform reported `errored: true` in the plan. */
+  errored: boolean;
+  counts: Counts;
+  resources: ResourceChange[];
+  /** Out-of-band changes terraform detected during refresh. */
+  drift: ResourceChange[];
+  outputs: OutputChange[];
+  /** Providers this root actually uses, read from the plan configuration. */
+  providers: ProviderInstance[];
+  /** Absolute URL of the published HTML report, when one was published. */
+  reportUrl?: string;
+  meta: ReportMeta;
+  /** Set when the resource list itself was capped. */
+  resourcesTruncated?: { shown: number; total: number };
+}
+
+export interface AggregateReport {
+  schema: number;
+  generatedAt: string;
+  workspaces: WorkspaceReport[];
+  counts: Counts;
+  meta: ReportMeta;
+}
+
+export function emptyCounts(): Counts {
+  return {
+    create: 0,
+    update: 0,
+    replace: 0,
+    delete: 0,
+    forget: 0,
+    read: 0,
+    "no-op": 0,
+  };
+}
+
+export function addCounts(a: Counts, b: Counts): Counts {
+  const out = emptyCounts();
+  for (const key of Object.keys(out) as (keyof Counts)[]) {
+    out[key] = a[key] + b[key];
+  }
+  return out;
+}
+
+/** Total number of changes a human cares about (excludes no-op and read). */
+export function totalChanges(counts: Counts): number {
+  return counts.create + counts.update + counts.replace + counts.delete + counts.forget;
+}
+
+/** Changes that destroy real infrastructure. */
+export function destructiveChanges(counts: Counts): number {
+  return counts.delete + counts.replace;
+}

@@ -1,0 +1,38 @@
+{
+  "name": "tf-diff-viz",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Visual Terraform plan diffs for GitHub Actions \u2014 per-workspace HTML reports, check runs and a single aggregated PR comment.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "all": "npm run typecheck && npm run test && npm run build",
+    "clean": "rm -rf dist aggregate/dist discover/dist lib .preview",
+    "build:debug": "node scripts/build.mjs --no-minify",
+    "report": "node bin/tf-diff-viz.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.5.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.0.0"
+  },
+  "bin": {
+    "tf-diff-viz": "bin/tf-diff-viz.mjs"
+  },
+  "files": [
+    "dist",
+    "aggregate",
+    "discover",
+    "bin",
+    "action.yml",
+    "README.md",
+    "LICENSE"
+  ]
+}

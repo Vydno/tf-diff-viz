@@ -1,0 +1,109 @@
+# Multi-workspace setup: discover which environments a pull request touches,
+# plan them in parallel, then publish one comment and one check run per
+# workspace so they group into a single block in the pull request.
+name: terraform plan
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tf-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    name: pick workspaces
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.discover.outputs.matrix }}
+      has-changes: ${{ steps.discover.outputs.has-changes }}
+      selected: ${{ steps.discover.outputs.workspaces }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: discover
+        uses: Vydno/tf-diff-viz/discover@v1
+        # Reads .tf-diff-viz.yml. Use `mode: all` to always plan everything.
+
+  plan:
+    name: plan ${{ matrix.name }}
+    needs: discover
+    if: needs.discover.outputs.has-changes == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+      id-token: write
+    strategy:
+      # Never let one broken environment hide the diff for the others.
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # `aws_role` and `aws_region` are arbitrary keys from .tf-diff-viz.yml,
+      # passed through for your credential step. tf-diff-viz itself makes no
+      # assumption about which cloud a root uses: it reads the real providers
+      # out of the plan and shows them on the report's Providers tab.
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ matrix.aws_role }}
+          aws-region: ${{ matrix.aws_region }}
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+
+      - run: terraform init -input=false
+        working-directory: ${{ matrix.dir }}
+
+      - run: terraform plan -input=false -lock=false -out=tfplan
+        working-directory: ${{ matrix.dir }}
+
+      - uses: Vydno/tf-diff-viz@v1
+        with:
+          plan: ${{ matrix.dir }}/tfplan
+          working-directory: ${{ matrix.dir }}
+          label: ${{ matrix.name }}
+          slug: ${{ matrix.slug }}
+          # One check run per workspace, all grouped in the PR checks box.
+          check-name: terraform plan (${{ matrix.name }})
+          fail-on: destroy
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tf-diff-viz-${{ matrix.slug }}
+          path: tf-diff-viz-report
+          retention-days: 7
+          if-no-files-found: error
+
+  report:
+    name: comment
+    needs: [discover, plan]
+    # `always()` so a failed plan still produces a comment that says so.
+    if: always() && needs.discover.outputs.has-changes == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: tf-diff-viz-reports
+          pattern: tf-diff-viz-*
+
+      - uses: Vydno/tf-diff-viz/aggregate@v1
+        with:
+          reports-dir: tf-diff-viz-reports
+          # Names that were selected but never reported are called out in the
+          # comment, so a red matrix leg cannot disappear silently.
+          expected-workspaces: ${{ join(fromJSON(needs.discover.outputs.selected), ',') }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: terraform-plan-report
+          path: tf-diff-viz-site
+          retention-days: 14

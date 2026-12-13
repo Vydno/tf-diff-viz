@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Resource card — expanded</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0969da}a:hover{color:#0550ae}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;padding:0 7px;border:1px solid currentColor;border-radius:2em;white-space:nowrap}
+.t-update{color:#9a6700}.t-replace{color:#8250df}
+.chip{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;padding:0 6px;line-height:18px;border-radius:4px;background:#f6f8fa;border:1px solid #d1d9e0;color:#59636e;white-space:nowrap}
+.btn{font:inherit;font-size:12px;font-weight:500;padding:4px 10px;border:1px solid #d1d9e0;border-radius:6px;background:#f6f8fa;color:#1f2328;cursor:pointer;white-space:nowrap;line-height:18px}
+.btn-on{background:#ddf4ff;border-color:#0969da;color:#0969da;font-weight:600}
+summary{list-style:none;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+.chev{flex:none;color:#6e7781;transition:transform .12s ease}
+details[open]>summary>.chev{transform:rotate(90deg)}
+.dl{display:grid;grid-template-columns:28px minmax(0,1fr);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:20px}
+.dl>.g{text-align:center;font-weight:700}
+.dl>.b{padding:0 10px;min-width:0;word-break:break-all}
+.d-add{background:#dafbe1}.d-add>.g{background:#aceebb;color:#1a7f37}
+.d-rem{background:#ffebe9}.d-rem>.g{background:#ffcecb;color:#d1242f}
+.d-upd{background:#fff8c5}.d-upd>.g{background:#fae17d;color:#9a6700}
+.p{font-weight:600}.eq{color:#6e7781}.bf{color:#d1242f}.af{color:#1a7f37}.sp{color:#6e7781;font-style:italic}
+.fr{color:#8250df;font-weight:600;font-size:11px;white-space:nowrap}
+.vw{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#59636e;white-space:nowrap;cursor:pointer}
+.sec{font-size:12px;font-weight:600;color:#59636e;margin:0;display:flex;align-items:center;gap:8px}
+.ln{display:grid;grid-template-columns:44px 44px 22px minmax(0,1fr);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:20px;white-space:pre}
+.ln>.n{text-align:right;padding-right:8px;color:#6e7781;background:#f6f8fa;user-select:none}
+.ln>.s{text-align:center;font-weight:700}
+.ln>.t{padding-right:10px;overflow:hidden}
+.l-add{background:#dafbe1}.l-add>.n{background:#aceebb;color:#1a7f37}.l-add>.s{color:#1a7f37}
+.l-rem{background:#ffebe9}.l-rem>.n{background:#ffcecb;color:#d1242f}.l-rem>.s{color:#d1242f}
+.fold{display:flex;align-items:center;gap:10px;width:100%;font:inherit;font-size:12px;color:#0969da;background:#ddf4ff;border:0;border-top:1px solid #b6e3ff;border-bottom:1px solid #b6e3ff;padding:2px 12px;cursor:pointer;text-align:left}
+.tab-n{display:inline-block;min-width:20px;padding:0 6px;font-size:12px;font-weight:500;line-height:18px;text-align:center;background:rgba(129,139,152,.12);border-radius:2em;color:#1f2328}
+</style>
+</helmet>
+<div style="width: 1040px; box-sizing: border-box; padding: 32px; background: #ffffff; color: #1f2328; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column; gap: 24px">
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h1 style="margin: 0; font-size: 20px; font-weight: 600">One resource, fully open</h1>
+<p style="margin: 0; font-size: 13px; color: #59636e">Inside a card: changed attributes first, nested blocks as their own folds, long values as a line diff with unchanged lines folded.</p>
+</div>
+
+<details open style="border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 9px 14px; background: #f6f8fa; border-bottom: 1px solid #d1d9e0">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="tag t-update">~ Update</span>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.eks.</span><b>helm_release.ingress_nginx</b></span>
+<span style="margin-left: auto; display: flex; gap: 10px; align-items: center"><span style="font-size: 11.5px; color: #6e7781" class="mono">helm · helm_release</span><label class="vw"><input type="checkbox"> Reviewed</label></span>
+</summary>
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px; border-bottom: 1px solid #d1d9e0; font-size: 12px; color: #59636e">
+<span style="display: inline-flex; border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden"><button type="button" class="btn btn-on" style="border: 0; border-radius: 0">Unified</button><button type="button" class="btn" style="border: 0; border-left: 1px solid #d1d9e0; border-radius: 0">Split</button></span>
+<label class="vw"><input type="checkbox"> Wrap long lines</label>
+<label class="vw"><input type="checkbox" checked> Fold repeated changes</label>
+<span style="margin-left: auto; display: flex; gap: 6px"><button type="button" class="btn">Copy address</button><button type="button" class="btn">Link</button></span>
+</div>
+
+<div style="padding: 14px; display: flex; flex-direction: column; gap: 18px">
+
+<section style="display: flex; flex-direction: column; gap: 6px">
+<h2 class="sec">Changed attributes <span class="tab-n">2</span></h2>
+<div class="dl d-upd" style="border-radius: 4px; overflow: hidden"><span class="g">~</span><span class="b"><span class="p">version</span> <span class="eq">=</span> <span class="bf">"4.10.1"</span> <span class="eq">→</span> <span class="af">"4.11.0"</span></span></div>
+<div class="dl d-upd" style="border-radius: 4px; overflow: hidden"><span class="g">~</span><span class="b"><span class="p">values[0]</span> <span class="eq">=</span> <span class="sp">YAML, 186 → 188 lines, shown below</span></span></div>
+<div style="font-size: 12px; color: #59636e; padding-left: 4px">1 repeated change folded: <span class="mono">tags.CostCenter</span> (148 resources) · <a href="#">show here</a></div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px">
+<h2 class="sec">Long value <span class="mono" style="color: #1f2328">values[0]</span></h2>
+<span class="chip">YAML</span><span class="chip">7.9 KB</span>
+<span class="mono" style="font-size: 12px"><span style="color: #d1242f">−4</span> <span style="color: #1a7f37">+6</span></span>
+<span style="margin-left: auto; display: flex; gap: 6px"><button type="button" class="btn">Expand all 188 lines</button><button type="button" class="btn">Copy after</button></span>
+</div>
+<div style="border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden">
+<button type="button" class="fold" style="border-top: 0"><span class="mono">⋯</span> 21 unchanged lines (1–21)</button>
+<div class="ln"><span class="n">22</span><span class="n">22</span><span class="s"></span><span class="t">controller:</span></div>
+<div class="ln"><span class="n">23</span><span class="n">23</span><span class="s"></span><span class="t">  image:</span></div>
+<div class="ln l-rem"><span class="n">24</span><span class="n"></span><span class="s">-</span><span class="t">    tag: "v1.10.1"</span></div>
+<div class="ln l-add"><span class="n"></span><span class="n">24</span><span class="s">+</span><span class="t">    tag: "v1.11.0"</span></div>
+<div class="ln"><span class="n">25</span><span class="n">25</span><span class="s"></span><span class="t">    pullPolicy: IfNotPresent</span></div>
+<button type="button" class="fold"><span class="mono">⋯</span> 46 unchanged lines (26–71)</button>
+<div class="ln"><span class="n">72</span><span class="n">72</span><span class="s"></span><span class="t">  resources:</span></div>
+<div class="ln"><span class="n">73</span><span class="n">73</span><span class="s"></span><span class="t">    requests:</span></div>
+<div class="ln l-rem"><span class="n">74</span><span class="n"></span><span class="s">-</span><span class="t">      cpu: 100m</span></div>
+<div class="ln l-rem"><span class="n">75</span><span class="n"></span><span class="s">-</span><span class="t">      memory: 90Mi</span></div>
+<div class="ln l-add"><span class="n"></span><span class="n">74</span><span class="s">+</span><span class="t">      cpu: 250m</span></div>
+<div class="ln l-add"><span class="n"></span><span class="n">75</span><span class="s">+</span><span class="t">      memory: 256Mi</span></div>
+<div class="ln"><span class="n">76</span><span class="n">76</span><span class="s"></span><span class="t">    limits:</span></div>
+<button type="button" class="fold"><span class="mono">⋯</span> 64 unchanged lines (77–140)</button>
+<div class="ln"><span class="n">141</span><span class="n">141</span><span class="s"></span><span class="t">  metrics:</span></div>
+<div class="ln l-rem"><span class="n">142</span><span class="n"></span><span class="s">-</span><span class="t">    enabled: false</span></div>
+<div class="ln l-add"><span class="n"></span><span class="n">142</span><span class="s">+</span><span class="t">    enabled: true</span></div>
+<div class="ln l-add"><span class="n"></span><span class="n">143</span><span class="s">+</span><span class="t">    serviceMonitor:</span></div>
+<div class="ln l-add"><span class="n"></span><span class="n">144</span><span class="s">+</span><span class="t">      enabled: true</span></div>
+<div class="ln"><span class="n">143</span><span class="n">145</span><span class="s"></span><span class="t">admissionWebhooks:</span></div>
+<button type="button" class="fold" style="border-bottom: 0"><span class="mono">⋯</span> 43 unchanged lines (144–186 before, 146–188 after)</button>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 6px">
+<h2 class="sec">Nested blocks <span class="tab-n">2</span></h2>
+<details open style="border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden">
+<summary style="display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: #f6f8fa; font-size: 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-weight: 600">set</span><span class="mono" style="color: #59636e">name = "controller.replicaCount"</span><span style="margin-left: auto; color: #59636e">1 changed · 1 unchanged</span>
+</summary>
+<div class="dl d-upd"><span class="g">~</span><span class="b"><span class="p">value</span> <span class="eq">=</span> <span class="bf">"2"</span> <span class="eq">→</span> <span class="af">"3"</span></span></div>
+</details>
+<details style="border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden">
+<summary style="display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: #f6f8fa; font-size: 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-weight: 600">metadata</span><span class="sp">(known after apply)</span><span style="margin-left: auto; color: #59636e">computed, collapsed by default</span>
+</summary>
+</details>
+</section>
+
+<details style="border: 1px dashed #d1d9e0; border-radius: 6px">
+<summary style="display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12px; color: #59636e">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+Unchanged attributes <span class="tab-n">17</span><span>chart, namespace, repository, timeout …</span>
+</summary>
+</details>
+
+</div>
+</details>
+
+<details open style="border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 9px 14px; background: #fbefff; border-bottom: 1px solid #d1d9e0">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="tag t-replace">± Replace</span>
+<span class="mono" style="font-size: 13px"><b>aws_launch_template.api</b></span>
+<span style="font-size: 11px; font-weight: 600; color: #8250df; border: 1px solid currentColor; border-radius: 2em; padding: 0 7px; line-height: 18px">destroy then create</span>
+<span style="margin-left: auto; display: flex; gap: 10px; align-items: center"><span style="font-size: 11.5px; color: #6e7781" class="mono">aws · aws_launch_template</span><label class="vw"><input type="checkbox"> Reviewed</label></span>
+</summary>
+<div style="padding: 14px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 10px 12px; border: 1px solid #d1d9e0; border-radius: 6px; font-size: 13px">
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #59636e">Why replaced</span><span><span class="mono">image_id</span> cannot change in place</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #59636e">Order</span><span>Old one is destroyed first, so there is a gap</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #59636e">Referenced by</span><span class="mono" style="font-size: 12px">aws_autoscaling_group.api</span></div>
+</div>
+<section style="display: flex; flex-direction: column; gap: 6px">
+<h2 class="sec">Forces replacement <span class="tab-n">1</span></h2>
+<div class="dl d-upd" style="border-radius: 4px; overflow: hidden"><span class="g">~</span><span class="b"><span class="p">image_id</span> <span class="eq">=</span> <span class="bf">"ami-old111"</span> <span class="eq">→</span> <span class="af">"ami-new222"</span> <span class="fr"># forces replacement</span></span></div>
+</section>
+<section style="display: flex; flex-direction: column; gap: 1px">
+<h2 class="sec" style="margin-bottom: 5px">Other changes <span class="tab-n">1</span> <span style="font-weight: 400">and 3 computed</span></h2>
+<div class="dl d-upd"><span class="g">~</span><span class="b"><span class="p">user_data</span> <span class="eq">=</span> <span class="sp">base64, decoded:</span> <span class="bf">echo old</span> <span class="eq">→</span> <span class="af">echo new</span></span></div>
+<div class="dl d-upd"><span class="g">~</span><span class="b"><span class="p">id</span> <span class="eq">=</span> <span class="bf">"lt-999"</span> <span class="eq">→</span> <span class="sp">(known after apply)</span></span></div>
+<div class="dl d-add"><span class="g">+</span><span class="b"><span class="p">arn</span>, <span class="p">latest_version</span> <span class="eq">=</span> <span class="sp">(known after apply)</span></span></div>
+</section>
+</div>
+</details>
+
+</div>
+</x-dc>
+</body>
+</html>

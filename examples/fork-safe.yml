@@ -1,0 +1,94 @@
+# Pull requests from forks get a read-only GITHUB_TOKEN, so the plan job cannot
+# comment or publish checks. The fix is two workflows: an untrusted one that
+# only produces artifacts, and a trusted one that publishes them.
+#
+# Never grant the plan job cloud credentials on `pull_request_target` — that
+# runs code from the fork with your secrets. This split keeps the privileged
+# half away from fork code entirely.
+
+# ---------------------------------------------------------------------------
+# .github/workflows/terraform-plan.yml  (untrusted, read-only)
+# ---------------------------------------------------------------------------
+name: terraform plan
+
+on:
+  pull_request:
+
+permissions:
+  contents: read # nothing else, on purpose
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+
+      - run: terraform init -input=false -backend=false
+        working-directory: infra
+
+      - run: terraform plan -input=false -lock=false -out=tfplan
+        working-directory: infra
+
+      - uses: Vydno/tf-diff-viz@v1
+        with:
+          plan: infra/tfplan
+          working-directory: infra
+          label: production
+          # No token to use, so keep the privileged side switched off here.
+          check: false
+
+      # The trusted workflow needs to know which pull request this belongs to.
+      - run: |
+          echo "${{ github.event.pull_request.number }}" > tf-diff-viz-report/pr-number
+          echo "${{ github.event.pull_request.head.sha }}" > tf-diff-viz-report/head-sha
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tf-diff-viz-report
+          path: tf-diff-viz-report
+          retention-days: 3
+# ---------------------------------------------------------------------------
+# .github/workflows/terraform-plan-comment.yml  (trusted, write access)
+#
+# Put the block below in its own file. It never checks out the fork's code and
+# only ever reads the artifact, so the write permissions stay safe.
+# ---------------------------------------------------------------------------
+#
+# name: terraform plan comment
+#
+# on:
+#   workflow_run:
+#     workflows: ["terraform plan"]
+#     types: [completed]
+#
+# permissions:
+#   contents: read
+#   actions: read          # download the artifact from the triggering run
+#   pull-requests: write
+#   checks: write
+#
+# jobs:
+#   comment:
+#     runs-on: ubuntu-latest
+#     steps:
+#       - uses: actions/download-artifact@v8
+#         with:
+#           path: tf-diff-viz-reports
+#           pattern: tf-diff-viz-*
+#           run-id: ${{ github.event.workflow_run.id }}
+#           github-token: ${{ github.token }}
+#
+#       - id: meta
+#         run: |
+#           echo "pr=$(cat tf-diff-viz-reports/*/pr-number)" >> "$GITHUB_OUTPUT"
+#           echo "sha=$(cat tf-diff-viz-reports/*/head-sha)" >> "$GITHUB_OUTPUT"
+#
+#       - uses: Vydno/tf-diff-viz/aggregate@v1
+#         with:
+#           reports-dir: tf-diff-viz-reports
+#           pr-number: ${{ steps.meta.outputs.pr }}
+#           head-sha: ${{ steps.meta.outputs.sha }}

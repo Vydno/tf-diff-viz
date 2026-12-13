@@ -1,0 +1,159 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "version_constraint": "~> 5.0",
+        "expressions": {
+          "region": { "constant_value": "eu-west-1" },
+          "assume_role": [{ "role_arn": { "references": ["var.plan_role_arn"] } }],
+          "default_tags": [{ "tags": { "constant_value": { "ManagedBy": "terraform" } } }]
+        }
+      },
+      "aws.us": {
+        "name": "aws",
+        "alias": "us",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "version_constraint": "~> 5.0",
+        "expressions": {
+          "region": { "constant_value": "us-east-1" }
+        }
+      },
+      "cloudflare": {
+        "name": "cloudflare",
+        "full_name": "registry.terraform.io/cloudflare/cloudflare",
+        "version_constraint": ">= 4.0",
+        "expressions": {
+          "api_token": { "references": ["var.cloudflare_token"] }
+        }
+      },
+      "datadog": {
+        "name": "datadog",
+        "full_name": "registry.terraform.io/datadog/datadog",
+        "expressions": {
+          "api_key": { "constant_value": "SHOULD-NEVER-BE-RENDERED" },
+          "app_key": { "references": ["var.datadog_app_key"] },
+          "api_url": { "constant_value": "https://api.datadoghq.eu/" }
+        }
+      },
+      "module.dns:aws.legacy": {
+        "name": "aws",
+        "alias": "legacy",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "module_address": "module.dns",
+        "expressions": { "region": { "constant_value": "us-west-2" } }
+      }
+    },
+    "root_module": {
+      "resources": [
+        { "address": "aws_instance.web", "mode": "managed", "provider_config_key": "aws" },
+        { "address": "aws_s3_bucket.assets", "mode": "managed", "provider_config_key": "aws" },
+        { "address": "aws_instance.dr", "mode": "managed", "provider_config_key": "aws.us" },
+        { "address": "cloudflare_record.www", "mode": "managed", "provider_config_key": "cloudflare" },
+        { "address": "datadog_monitor.cpu", "mode": "managed", "provider_config_key": "datadog" }
+      ],
+      "module_calls": {
+        "dns": {
+          "module": {
+            "resources": [
+              {
+                "address": "aws_route53_record.apex",
+                "mode": "managed",
+                "provider_config_key": "module.dns:aws.legacy"
+              },
+              {
+                "address": "aws_route53_zone.main",
+                "mode": "managed",
+                "provider_config_key": "dns:aws"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_instance.web",
+      "mode": "managed",
+      "type": "aws_instance",
+      "name": "web",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": { "instance_type": "t3.micro" },
+        "after": { "instance_type": "t3.small" },
+        "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {}
+      }
+    },
+    {
+      "address": "aws_s3_bucket.assets[0]",
+      "mode": "managed", "type": "aws_s3_bucket", "name": "assets", "index": 0,
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"], "before": null, "after": { "bucket": "assets-0" },
+        "after_unknown": { "id": true }, "before_sensitive": false, "after_sensitive": {}
+      }
+    },
+    {
+      "address": "aws_s3_bucket.assets[1]",
+      "mode": "managed", "type": "aws_s3_bucket", "name": "assets", "index": 1,
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["no-op"], "before": { "bucket": "assets-1" }, "after": { "bucket": "assets-1" },
+        "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {}
+      }
+    },
+    {
+      "address": "aws_instance.dr",
+      "mode": "managed", "type": "aws_instance", "name": "dr",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"], "before": null, "after": { "instance_type": "t3.small" },
+        "after_unknown": { "id": true }, "before_sensitive": false, "after_sensitive": {}
+      }
+    },
+    {
+      "address": "cloudflare_record.www",
+      "mode": "managed", "type": "cloudflare_record", "name": "www",
+      "provider_name": "registry.terraform.io/cloudflare/cloudflare",
+      "change": {
+        "actions": ["update"], "before": { "value": "1.2.3.4" }, "after": { "value": "5.6.7.8" },
+        "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {}
+      }
+    },
+    {
+      "address": "datadog_monitor.cpu",
+      "mode": "managed", "type": "datadog_monitor", "name": "cpu",
+      "provider_name": "registry.terraform.io/datadog/datadog",
+      "change": {
+        "actions": ["create"], "before": null, "after": { "name": "cpu high" },
+        "after_unknown": { "id": true }, "before_sensitive": false, "after_sensitive": {}
+      }
+    },
+    {
+      "address": "module.dns.aws_route53_record.apex",
+      "module_address": "module.dns",
+      "mode": "managed", "type": "aws_route53_record", "name": "apex",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"], "before": null, "after": { "name": "example.com" },
+        "after_unknown": { "id": true }, "before_sensitive": false, "after_sensitive": {}
+      }
+    },
+    {
+      "address": "module.dns.aws_route53_zone.main",
+      "module_address": "module.dns",
+      "mode": "managed", "type": "aws_route53_zone", "name": "main",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"], "before": { "comment": "old" }, "after": { "comment": "new" },
+        "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {}
+      }
+    }
+  ],
+  "output_changes": {}
+}

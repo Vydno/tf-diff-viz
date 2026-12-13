@@ -1,0 +1,152 @@
+name: "Terraform diff viz — report"
+description: >-
+  Turn a terraform plan into a visual HTML diff, a job summary and a pull
+  request check run. Run this once per workspace, then aggregate the results.
+author: "Vydno"
+
+branding:
+  icon: "layers"
+  color: "purple"
+
+inputs:
+  plan:
+    description: >-
+      Path to the plan. Accepts the JSON from `terraform show -json tfplan`, or
+      a binary plan file, which is converted by calling terraform for you.
+    required: true
+
+  label:
+    description: >-
+      Display name for this workspace, shown in the report, the check run and
+      the pull request comment. Defaults to `workspace`, then
+      `working-directory`.
+    required: false
+  slug:
+    description: "Filename and anchor safe id. Derived from `label` when unset."
+    required: false
+  working-directory:
+    description: "Terraform root directory, recorded in the report and used when calling terraform."
+    required: false
+  workspace:
+    description: "Terraform workspace name, when the root uses `terraform workspace`."
+    required: false
+  terraform-bin:
+    description: "Binary used to convert a binary plan file. Set to `tofu` for OpenTofu."
+    required: false
+    default: "terraform"
+
+  out-dir:
+    description: "Directory for the generated `index.html` and `tf-diff-viz.json`."
+    required: false
+    default: "tf-diff-viz-report"
+  report-url:
+    description: >-
+      Public URL where this report will be published. Used as the check run
+      target so reviewers can jump straight to the visual diff.
+    required: false
+  title:
+    description: "Heading used in the report and the job summary."
+    required: false
+    default: "Terraform plan"
+
+  theme:
+    description: >-
+      Colour theme the HTML report opens with: `terraform` (HCP Terraform
+      look, the default), `github` or `aws`. All three ship in the file and the
+      reader can switch between them in the page.
+    required: false
+    default: "terraform"
+
+  check:
+    description: "Publish a check run for this workspace. Requires `checks: write`."
+    required: false
+    default: "true"
+  check-name:
+    description: "Name of the check run. Defaults to `terraform plan (<label>)`."
+    required: false
+  fail-on:
+    description: >-
+      When the check run fails, which blocks merging if it is a required check.
+      One of `none`, `error` (default), `destroy`, `changes`.
+    required: false
+    default: "error"
+  fail-step:
+    description: "Also fail this workflow step when `fail-on` matches."
+    required: false
+    default: "true"
+
+  job-summary:
+    description: "Write the diff to the job summary, which allows 1 MB instead of a comment's 64 KB."
+    required: false
+    default: "true"
+
+  include-data-sources:
+    description: "Include `data` source reads, which are usually noise."
+    required: false
+    default: "false"
+  include-drift:
+    description: "Include changes terraform detected outside of terraform during refresh."
+    required: false
+    default: "true"
+  max-resources:
+    description: "Maximum number of changed resources kept in the report."
+    required: false
+    default: "2000"
+  max-attributes:
+    description: "Maximum number of attribute rows kept per resource."
+    required: false
+    default: "500"
+
+  pr-number:
+    description: >-
+      Pull request number to act on. Required on `workflow_run`, where the
+      triggering pull request is not part of the event payload.
+    required: false
+  head-sha:
+    description: >-
+      Commit the check run attaches to. Defaults to the pull request head.
+      Set to `github.event.workflow_run.head_sha` on `workflow_run`.
+    required: false
+
+  github-token:
+    description: "Token used to publish the check run."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  slug:
+    description: "Filename safe id for this workspace."
+  label:
+    description: "Display name for this workspace."
+  out-dir:
+    description: "Absolute path to the generated report directory."
+  report-file:
+    description: "Absolute path to the generated `index.html`."
+  model-file:
+    description: "Absolute path to `tf-diff-viz.json`, the input for the aggregate action."
+  summary:
+    description: "Sentence such as `2 to add, 1 to destroy`."
+  create:
+    description: "Number of resources to be created."
+  update:
+    description: "Number of resources to be updated in place."
+  delete:
+    description: "Number of resources to be destroyed."
+  replace:
+    description: "Number of resources to be replaced."
+  read:
+    description: "Number of data sources to be read."
+  total:
+    description: "Total number of changes, excluding no-ops and data reads."
+  destructive:
+    description: "Number of resources to be destroyed or replaced."
+  has-changes:
+    description: "`true` when the plan changes anything."
+  errored:
+    description: "`true` when terraform reported an error while planning."
+  check-url:
+    description: "URL of the published check run."
+
+runs:
+  using: "node24"
+  main: "dist/index.mjs"

@@ -1,0 +1,236 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "timestamp": "2026-09-08T09:12:44Z",
+  "errored": false,
+  "resource_changes": [
+    {
+      "address": "aws_instance.web",
+      "mode": "managed",
+      "type": "aws_instance",
+      "name": "web",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "id": "i-0a1b2c3d",
+          "ami": "ami-0c94855b",
+          "instance_type": "t3.micro",
+          "monitoring": false,
+          "tags": { "Name": "web", "Env": "dev" },
+          "root_block_device": [{ "volume_size": 20, "volume_type": "gp3", "encrypted": false }],
+          "vpc_security_group_ids": ["sg-111", "sg-222"]
+        },
+        "after": {
+          "id": "i-0a1b2c3d",
+          "ami": "ami-0c94855b",
+          "instance_type": "t3.small",
+          "monitoring": true,
+          "tags": { "Name": "web", "Env": "dev", "Owner": "platform-team" },
+          "root_block_device": [{ "volume_size": 40, "volume_type": "gp3", "encrypted": true }],
+          "vpc_security_group_ids": ["sg-111", "sg-333"]
+        },
+        "after_unknown": {},
+        "before_sensitive": { "tags": {}, "root_block_device": [{}], "vpc_security_group_ids": [] },
+        "after_sensitive": { "tags": {}, "root_block_device": [{}], "vpc_security_group_ids": [] },
+        "replace_paths": []
+      }
+    },
+    {
+      "address": "aws_launch_template.api",
+      "mode": "managed",
+      "type": "aws_launch_template",
+      "name": "api",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "action_reason": "replace_because_cannot_update",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": {
+          "id": "lt-999",
+          "name": "api-template",
+          "image_id": "ami-old111",
+          "user_data": "IyEvYmluL2Jhc2gKZWNobyBvbGQ="
+        },
+        "after": {
+          "name": "api-template",
+          "image_id": "ami-new222",
+          "user_data": "IyEvYmluL2Jhc2gKZWNobyBuZXc="
+        },
+        "after_unknown": { "id": true, "arn": true, "latest_version": true },
+        "before_sensitive": {},
+        "after_sensitive": {},
+        "replace_paths": [["image_id"]]
+      }
+    },
+    {
+      "address": "module.database.aws_db_instance.primary",
+      "module_address": "module.database",
+      "mode": "managed",
+      "type": "aws_db_instance",
+      "name": "primary",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "id": "db-abc",
+          "allocated_storage": 20,
+          "instance_class": "db.t3.micro",
+          "password": "hunter2-old",
+          "backup_retention_period": 1
+        },
+        "after": {
+          "id": "db-abc",
+          "allocated_storage": 100,
+          "instance_class": "db.t3.medium",
+          "password": "hunter2-new",
+          "backup_retention_period": 7
+        },
+        "after_unknown": {},
+        "before_sensitive": { "password": true },
+        "after_sensitive": { "password": true },
+        "replace_paths": []
+      }
+    },
+    {
+      "address": "module.network.aws_nat_gateway.main[0]",
+      "module_address": "module.network",
+      "mode": "managed",
+      "type": "aws_nat_gateway",
+      "name": "main",
+      "index": 0,
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": { "connectivity_type": "public", "tags": { "Name": "nat-a" } },
+        "after_unknown": {
+          "id": true,
+          "allocation_id": true,
+          "network_interface_id": true,
+          "private_ip": true,
+          "public_ip": true,
+          "subnet_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": { "tags": {} },
+        "replace_paths": []
+      }
+    },
+    {
+      "address": "aws_s3_bucket.legacy_logs",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "legacy_logs",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "action_reason": "delete_because_no_resource_config",
+      "change": {
+        "actions": ["delete"],
+        "before": {
+          "id": "legacy-logs-2019",
+          "bucket": "legacy-logs-2019",
+          "force_destroy": false,
+          "tags": { "Retention": "expired" }
+        },
+        "after": null,
+        "after_unknown": {},
+        "before_sensitive": { "tags": {} },
+        "after_sensitive": false,
+        "replace_paths": []
+      }
+    },
+    {
+      "address": "aws_iam_role.runner",
+      "previous_address": "aws_iam_role.ci_runner",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "runner",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["no-op"],
+        "before": { "id": "runner", "name": "runner" },
+        "after": { "id": "runner", "name": "runner" },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {},
+        "replace_paths": []
+      }
+    },
+    {
+      "address": "aws_ecr_repository.app",
+      "mode": "managed",
+      "type": "aws_ecr_repository",
+      "name": "app",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": { "name": "app", "image_tag_mutability": "IMMUTABLE" },
+        "after_unknown": { "id": true, "arn": true, "repository_url": true },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "importing": { "id": "app" },
+        "replace_paths": []
+      }
+    },
+    {
+      "address": "data.aws_ami.ubuntu",
+      "mode": "data",
+      "type": "aws_ami",
+      "name": "ubuntu",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["read"],
+        "before": null,
+        "after": {},
+        "after_unknown": { "id": true, "image_id": true },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "replace_paths": []
+      }
+    }
+  ],
+  "resource_drift": [
+    {
+      "address": "aws_security_group.web",
+      "mode": "managed",
+      "type": "aws_security_group",
+      "name": "web",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": { "id": "sg-111", "description": "web sg" },
+        "after": { "id": "sg-111", "description": "web sg (edited in console)" },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {},
+        "replace_paths": []
+      }
+    }
+  ],
+  "output_changes": {
+    "alb_dns_name": {
+      "actions": ["update"],
+      "before": "old-alb-123.eu-west-1.elb.amazonaws.com",
+      "after": null,
+      "after_unknown": true,
+      "before_sensitive": false,
+      "after_sensitive": false
+    },
+    "db_connection_string": {
+      "actions": ["update"],
+      "before": "postgres://user:pass@old-host/db",
+      "after": "postgres://user:pass@new-host/db",
+      "after_unknown": false,
+      "before_sensitive": true,
+      "after_sensitive": true
+    },
+    "unchanged_output": {
+      "actions": ["no-op"],
+      "before": "stable",
+      "after": "stable",
+      "after_unknown": false,
+      "before_sensitive": false,
+      "after_sensitive": false
+    }
+  }
+}

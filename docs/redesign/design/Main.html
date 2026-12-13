@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Terraform plan — prod changes</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0969da}a:hover{color:#0550ae}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;padding:0 7px;border:1px solid currentColor;border-radius:2em;white-space:nowrap}
+.t-create{color:#1a7f37}.t-update{color:#9a6700}.t-delete{color:#d1242f}.t-replace{color:#8250df}.t-read{color:#0969da}
+.c-create{color:#1a7f37}.c-update{color:#9a6700}.c-delete{color:#d1242f}.c-replace{color:#8250df}.c-read{color:#0969da}.c-zero{color:#6e7781}
+.chip{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;padding:0 6px;line-height:18px;border-radius:4px;background:#f6f8fa;border:1px solid #d1d9e0;color:#59636e;white-space:nowrap}
+.chip-more{background:transparent;border-style:dashed}
+.btn{font:inherit;font-size:12px;font-weight:500;padding:4px 10px;border:1px solid #d1d9e0;border-radius:6px;background:#f6f8fa;color:#1f2328;cursor:pointer;white-space:nowrap;line-height:18px}
+.btn:hover{border-color:#818b98}
+.btn-on{background:#ddf4ff;border-color:#0969da;color:#0969da;font-weight:600}
+summary{list-style:none;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+.chev{flex:none;color:#6e7781;transition:transform .12s ease}
+details[open]>summary>.chev{transform:rotate(90deg)}
+.dl{display:grid;grid-template-columns:28px minmax(0,1fr);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:20px}
+.dl>.g{text-align:center;font-weight:700}
+.dl>.b{padding:0 10px;min-width:0;word-break:break-all}
+.d-add{background:#dafbe1}.d-add>.g{background:#aceebb;color:#1a7f37}
+.d-rem{background:#ffebe9}.d-rem>.g{background:#ffcecb;color:#d1242f}
+.d-upd{background:#fff8c5}.d-upd>.g{background:#fae17d;color:#9a6700}
+.p{font-weight:600}.eq{color:#6e7781}.bf{color:#d1242f}.af{color:#1a7f37}.sp{color:#6e7781;font-style:italic}
+.fr{color:#8250df;font-weight:600;font-size:11px;white-space:nowrap}
+.vw{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#59636e;white-space:nowrap;cursor:pointer}
+.row+.row{border-top:1px solid #d1d9e0}
+.tree-btn{display:flex;align-items:center;gap:6px;width:100%;font:inherit;font-size:13px;color:#1f2328;background:none;border:0;border-radius:6px;padding:4px 8px;cursor:pointer;text-align:left}
+.tree-btn:hover{background:rgba(129,139,152,.1)}
+.kbd{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;padding:0 5px;border:1px solid #d1d9e0;border-bottom-width:2px;border-radius:4px;background:#f6f8fa;color:#1f2328}
+.tab{font:inherit;font-size:14px;color:#1f2328;background:none;border:0;border-bottom:2px solid transparent;padding:8px 14px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;margin-bottom:-1px}
+.tab-n{display:inline-block;min-width:20px;padding:0 6px;font-size:12px;font-weight:500;line-height:18px;text-align:center;background:rgba(129,139,152,.12);border-radius:2em}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #ffffff; color: #1f2328; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.5">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 12px 20px; background: #f6f8fa; border-bottom: 1px solid #d1d9e0">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600"><span class="mono" aria-hidden="true">◈</span><span>Terraform plan</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: #59636e"><span>acme/infrastructure</span><a href="https://github.com/acme/infrastructure/pull/482">#482</a><span class="mono">88f26c6</span></div>
+<div style="margin-left: auto; display: flex; gap: 8px; align-items: center">
+<label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #59636e"><span>Theme</span><select class="btn" aria-label="Colour theme"><option>GitHub</option><option>Terraform</option><option>AWS</option></select></label>
+<button type="button" class="btn">Dark</button>
+</div>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; align-items: flex-start">
+
+<aside style="flex: 1 1 280px; max-width: 100%; box-sizing: border-box; padding: 16px 12px 32px; border-right: 1px solid #d1d9e0; display: flex; flex-direction: column; gap: 20px">
+
+<section style="display: flex; flex-direction: column; gap: 4px">
+<h2 style="margin: 0 8px 4px; font-size: 12px; font-weight: 600; color: #59636e">Workspaces (4)</h2>
+<button type="button" class="tree-btn" style="background: rgba(129,139,152,.1); box-shadow: inset 3px 0 0 #0969da"><span style="font-weight: 600">prod</span><span class="mono" style="margin-left: auto; font-size: 11px"><span class="c-create">+38</span> <span class="c-update">~212</span> <span class="c-replace">±4</span> <span class="c-delete">-7</span></span></button>
+<button type="button" class="tree-btn"><span>platform</span><span class="mono" style="margin-left: auto; font-size: 11px"><span class="c-create">+4</span> <span class="c-update">~3</span></span></button>
+<button type="button" class="tree-btn"><span>long values</span><span class="mono" style="margin-left: auto; font-size: 11px"><span class="c-update">~3</span></span></button>
+<button type="button" class="tree-btn"><span>dev</span><span class="mono c-zero" style="margin-left: auto; font-size: 11px">no changes</span></button>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid #d1d9e0; border-radius: 6px">
+<div style="display: flex; align-items: baseline; gap: 6px"><h2 style="margin: 0; font-size: 12px; font-weight: 600; color: #59636e">Review</h2><span style="margin-left: auto; font-size: 12px"><b>61</b> of 261 reviewed</span></div>
+<div style="height: 8px; border-radius: 4px; background: #eaeef2; overflow: hidden" role="img" aria-label="23 percent reviewed"><div style="width: 23%; height: 100%; background: #1a7f37"></div></div>
+<div style="font-size: 12px; color: #59636e">1 of 6 modules fully reviewed</div>
+<div style="display: flex; gap: 6px; flex-wrap: wrap">
+<button type="button" class="btn">Next unreviewed <span class="kbd">n</span></button>
+<button type="button" class="btn">Destructive first</button>
+</div>
+<button type="button" class="btn" style="width: 100%">Mark entire plan reviewed</button>
+<p style="margin: 0; font-size: 11px; color: #6e7781">Asks to confirm while any destroy or replace is still unreviewed (9 now: 2 destroys in module.network are already reviewed).</p>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 2px">
+<div style="display: flex; align-items: center; gap: 6px; margin: 0 8px 6px"><h2 style="margin: 0; font-size: 12px; font-weight: 600; color: #59636e">Outline</h2><span style="margin-left: auto; font-size: 11px; color: #6e7781">module › type</span></div>
+<label style="margin: 0 0 6px"><span style="position: absolute; left: -9999px">Filter outline</span><input type="search" placeholder="Filter outline…" style="width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 5px 9px; border: 1px solid #d1d9e0; border-radius: 6px"></label>
+<button type="button" class="tree-btn"><svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="mono" style="font-size: 12px">root module</span><span style="margin-left: auto; font-size: 11px; color: #6e7781">6/24</span></button>
+<button type="button" class="tree-btn" style="background: rgba(129,139,152,.1)"><svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style="transform: rotate(90deg)"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="mono" style="font-size: 12px; font-weight: 600">module.eks</span><span style="margin-left: auto; font-size: 11px; color: #6e7781">14/87</span></button>
+<div style="display: flex; flex-direction: column; gap: 1px; padding-left: 22px">
+<button type="button" class="tree-btn" style="font-size: 12px"><span class="mono">aws_eks_node_group</span><span class="mono c-replace" style="font-size: 11px">±2</span><span style="margin-left: auto; font-size: 11px; color: #6e7781">1/6</span></button>
+<button type="button" class="tree-btn" style="font-size: 12px"><span class="mono">aws_security_group_rule</span><span style="margin-left: auto; font-size: 11px; color: #6e7781">13/48</span></button>
+<button type="button" class="tree-btn" style="font-size: 12px"><span class="mono">kubernetes_config_map</span><span style="margin-left: auto; font-size: 11px; color: #6e7781">0/3</span></button>
+<button type="button" class="tree-btn" style="font-size: 12px"><span class="mono">helm_release</span><span style="margin-left: auto; font-size: 11px; color: #6e7781">0/30</span></button>
+</div>
+<button type="button" class="tree-btn"><svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="mono" style="font-size: 12px">module.network</span><span class="mono c-delete" style="font-size: 11px">-2</span><span style="margin-left: auto; font-size: 11px; color: #1a7f37; font-weight: 600">✓ 41/41</span></button>
+<button type="button" class="tree-btn"><svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="mono" style="font-size: 12px">module.database</span><span class="mono c-replace" style="font-size: 11px">±1</span><span class="mono c-delete" style="font-size: 11px">-1</span><span style="margin-left: auto; font-size: 11px; color: #6e7781">0/18</span></button>
+<button type="button" class="tree-btn"><svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="mono" style="font-size: 12px">module.iam</span><span class="mono c-delete" style="font-size: 11px">-3</span><span style="margin-left: auto; font-size: 11px; color: #6e7781">0/64</span></button>
+<button type="button" class="tree-btn"><svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="mono" style="font-size: 12px">module.monitoring</span><span style="margin-left: auto; font-size: 11px; color: #6e7781">0/27</span></button>
+<p style="margin: 8px 8px 0; font-size: 11px; color: #6e7781">Red and purple counts mark groups that hold destroy or replace.</p>
+</section>
+
+</aside>
+
+<main style="flex: 999 1 760px; min-width: 0; box-sizing: border-box; padding: 24px 28px 48px; max-width: 1180px">
+
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px"><h1 style="margin: 0; font-size: 22px; font-weight: 600">prod</h1><span style="margin-left: auto; font-size: 12px; color: #59636e">61 of 261 reviewed</span><button type="button" class="btn">Mark plan reviewed</button></div>
+<div style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: #59636e"><span>dir <span class="mono">envs/prod</span></span><span>terraform <span class="mono">1.9.8</span></span><span>generated <span class="mono">2026-12-13T11:34:40Z</span></span></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 12px">
+<button type="button" class="btn" style="font-size: 12.5px; padding: 5px 12px"><b class="c-create mono">+ 38</b> to add</button>
+<button type="button" class="btn" style="font-size: 12.5px; padding: 5px 12px"><b class="c-update mono">~ 212</b> to change</button>
+<button type="button" class="btn" style="font-size: 12.5px; padding: 5px 12px"><b class="c-replace mono">± 4</b> to replace</button>
+<button type="button" class="btn" style="font-size: 12.5px; padding: 5px 12px"><b class="c-delete mono">- 7</b> to destroy</button>
+<button type="button" class="btn" style="font-size: 12.5px; padding: 5px 12px"><b class="c-read mono">&lt;= 14</b> to read</button>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border: 1px solid rgba(255,129,130,.4); background: #ffebe9; border-radius: 6px; font-size: 13px">
+<strong>11 resources will be destroyed or replaced.</strong>
+<span style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center">
+<a href="#" class="mono" style="font-size: 12px">aws_launch_template.api</a><span class="eq">·</span>
+<a href="#" class="mono" style="font-size: 12px">module.eks.aws_eks_node_group.system</a><span class="eq">·</span>
+<a href="#" class="mono" style="font-size: 12px">module.eks.aws_eks_node_group.gpu</a><span class="eq">·</span>
+<span style="color: #59636e">+8 more</span>
+</span>
+<button type="button" class="btn" style="margin-left: auto">Show only these 11</button>
+</div>
+
+<nav aria-label="Plan sections" style="display: flex; gap: 4px; border-bottom: 1px solid #d1d9e0; margin: 18px 0 0; overflow-x: auto">
+<button type="button" class="tab" aria-current="page" style="font-weight: 600; border-bottom-color: #fd8c73">Changes <span class="tab-n">261</span></button>
+<button type="button" class="tab">Outputs <span class="tab-n">23</span></button>
+<button type="button" class="tab">Drift <span class="tab-n">9</span></button>
+<button type="button" class="tab">Modules <span class="tab-n">6</span></button>
+<button type="button" class="tab">Data reads <span class="tab-n">14</span></button>
+<button type="button" class="tab">Providers <span class="tab-n">3</span></button>
+</nav>
+
+<div style="display: flex; flex-direction: column; gap: 10px; margin: 0 -28px 16px; padding: 12px 28px; background: #ffffff; border-bottom: 1px solid #d1d9e0">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<label style="flex: 1 1 280px; min-width: 200px; display: flex"><span style="position: absolute; left: -9999px">Filter resources</span><input type="search" placeholder="Filter by address, type or attribute…   ( / )" style="width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px 11px; border: 1px solid #d1d9e0; border-radius: 6px"></label>
+<div style="display: flex; gap: 6px; flex-wrap: wrap">
+<button type="button" class="btn">create 38</button>
+<button type="button" class="btn">update 212</button>
+<button type="button" class="btn">replace 4</button>
+<button type="button" class="btn">destroy 7</button>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 12px; color: #59636e">
+<span style="display: flex; align-items: center; gap: 6px">Group by
+<span style="display: inline-flex; border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden"><button type="button" class="btn btn-on" style="border: 0; border-radius: 0">Module › type</button><button type="button" class="btn" style="border: 0; border-left: 1px solid #d1d9e0; border-radius: 0">Type</button><button type="button" class="btn" style="border: 0; border-left: 1px solid #d1d9e0; border-radius: 0">Action</button><button type="button" class="btn" style="border: 0; border-left: 1px solid #d1d9e0; border-radius: 0">Flat</button></span>
+</span>
+<span style="display: flex; align-items: center; gap: 6px">Expand to
+<span style="display: inline-flex; border: 1px solid #d1d9e0; border-radius: 6px; overflow: hidden"><button type="button" class="btn" style="border: 0; border-radius: 0">Modules</button><button type="button" class="btn btn-on" style="border: 0; border-left: 1px solid #d1d9e0; border-radius: 0">Types</button><button type="button" class="btn" style="border: 0; border-left: 1px solid #d1d9e0; border-radius: 0">Resources</button><button type="button" class="btn" style="border: 0; border-left: 1px solid #d1d9e0; border-radius: 0">Attributes</button></span>
+</span>
+<label class="vw"><input type="checkbox"> Hide reviewed</label>
+<label class="vw"><input type="checkbox" checked> Fold repeated changes</label>
+<span style="margin-left: auto; display: flex; gap: 6px; align-items: center"><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">o</span> open <span class="kbd">v</span> reviewed</span>
+</div>
+</div>
+
+<details open style="border: 1px solid #d1d9e0; border-radius: 6px; margin-bottom: 20px">
+<summary style="display: flex; align-items: center; gap: 10px; padding: 9px 14px; background: #f6f8fa; border-radius: 6px 6px 0 0">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span style="font-weight: 600">Repeated changes</span><span class="tab-n">3</span>
+<span style="font-size: 12px; color: #59636e">Identical attribute changes, shown once. Resource rows below list only what is unique to them.</span>
+</summary>
+<div class="row" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 14px">
+<div class="dl d-add" style="flex: 1 1 360px; border-radius: 4px; overflow: hidden"><span class="g">+</span><span class="b"><span class="p">tags.CostCenter</span> <span class="eq">=</span> <span class="af">"platform"</span></span></div>
+<span style="font-size: 12px"><b>148</b> resources · 5 modules</span>
+<button type="button" class="btn">List</button><button type="button" class="btn">Mark reviewed</button>
+</div>
+<div class="row" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 14px">
+<div class="dl d-upd" style="flex: 1 1 360px; border-radius: 4px; overflow: hidden"><span class="g">~</span><span class="b"><span class="p">description</span> <span class="eq">=</span> <span class="bf">""</span> <span class="eq">→</span> <span class="af">"Managed by Terraform"</span></span></div>
+<span style="font-size: 12px"><b>36</b> <span class="mono">aws_security_group_rule</span></span>
+<button type="button" class="btn">List</button><button type="button" class="btn">Mark reviewed</button>
+</div>
+<div class="row" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 14px">
+<div class="dl d-upd" style="flex: 1 1 360px; border-radius: 4px; overflow: hidden"><span class="g">~</span><span class="b"><span class="p">version</span> <span class="eq">=</span> <span class="bf">"1.14.2"</span> <span class="eq">→</span> <span class="af">"1.15.0"</span></span></div>
+<span style="font-size: 12px"><b>12</b> <span class="mono">helm_release</span></span>
+<button type="button" class="btn">List</button><button type="button" class="btn">Mark reviewed</button>
+</div>
+</details>
+
+<div style="display: flex; flex-direction: column; gap: 12px">
+
+<details style="border: 1px solid #d1d9e0; border-radius: 6px">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; background: #f6f8fa; border-radius: 6px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span style="font-weight: 600">root module</span><span class="tab-n">24</span>
+<span class="mono" style="font-size: 12px"><span class="c-create">+3</span> <span class="c-update">~19</span> <span class="c-replace">±1</span> <span class="c-delete">-1</span></span>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span style="font-size: 12px; color: #59636e">6 of 24 reviewed</span><button type="button" class="btn">Mark module reviewed</button></span>
+</summary>
+</details>
+
+<details open style="border: 1px solid #d1d9e0; border-radius: 6px">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; background: #f6f8fa; border-bottom: 1px solid #d1d9e0; border-radius: 6px 6px 0 0">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-weight: 600">module.eks</span><span class="tab-n">87</span>
+<span class="mono" style="font-size: 12px"><span class="c-create">+12</span> <span class="c-update">~73</span> <span class="c-replace">±2</span></span>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span style="font-size: 12px; color: #59636e">14 of 87 reviewed</span><button type="button" class="btn">Mark module reviewed</button></span>
+</summary>
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 12px">
+
+<details open style="border: 1px solid #d1d9e0; border-radius: 6px">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 7px 12px; border-bottom: 1px solid #d1d9e0">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px; font-weight: 600">aws_eks_node_group</span><span class="tab-n">6</span>
+<span class="mono" style="font-size: 12px"><span class="c-update">~4</span> <span class="c-replace">±2</span></span>
+<span style="margin-left: auto; font-size: 12px; color: #59636e">1 of 6 reviewed</span>
+</summary>
+
+<details open class="row">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 7px 12px; background: #fbefff">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="tag t-replace">± Replace</span>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.eks.</span><b>aws_eks_node_group.system</b></span>
+<span class="chip">ami_type</span><span class="chip">instance_types[0]</span><span class="chip">scaling_config</span>
+<span class="fr">forces replacement</span>
+<span style="margin-left: auto; display: flex; gap: 12px; align-items: center"><span class="mono" style="font-size: 12px"><span class="c-update">~4</span> <span class="c-create">+1</span></span><label class="vw"><input type="checkbox"> Reviewed</label></span>
+</summary>
+<div style="padding: 10px 12px 12px 34px; display: flex; flex-direction: column; gap: 1px">
+<div class="dl d-upd"><span class="g">~</span><span class="b"><span class="p">ami_type</span> <span class="eq">=</span> <span class="bf">"AL2_x86_64"</span> <span class="eq">→</span> <span class="af">"AL2023_x86_64_STANDARD"</span> <span class="fr"># forces replacement</span></span></div>
+<div class="dl d-upd"><span class="g">~</span><span class="b"><span class="p">instance_types[0]</span> <span class="eq">=</span> <span class="bf">"m6i.large"</span> <span class="eq">→</span> <span class="af">"m7i.large"</span> <span class="fr"># forces replacement</span></span></div>
+<div class="dl d-upd"><span class="g">~</span><span class="b"><span class="p">scaling_config[0].desired_size</span> <span class="eq">=</span> <span class="bf">3</span> <span class="eq">→</span> <span class="af">4</span></span></div>
+<div class="dl d-upd"><span class="g">~</span><span class="b"><span class="p">id</span> <span class="eq">=</span> <span class="bf">"prod:system"</span> <span class="eq">→</span> <span class="sp">(known after apply)</span></span></div>
+<div class="dl d-add"><span class="g">+</span><span class="b"><span class="p">arn</span> <span class="eq">=</span> <span class="sp">(known after apply)</span></span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 6px 0 0; font-size: 12px; color: #59636e"><span>+ 1 repeated change folded (<span class="mono">tags.CostCenter</span>)</span><button type="button" class="btn">Show 23 unchanged</button><button type="button" class="btn">Open full card</button></div>
+</div>
+</details>
+
+<details class="row">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 7px 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="tag t-replace">± Replace</span>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.eks.</span><b>aws_eks_node_group.gpu</b></span>
+<span class="chip">ami_type</span><span class="chip">launch_template.version</span>
+<span class="fr">forces replacement</span>
+<span style="margin-left: auto; display: flex; gap: 12px; align-items: center"><span class="mono" style="font-size: 12px"><span class="c-update">~3</span></span><label class="vw"><input type="checkbox"> Reviewed</label></span>
+</summary>
+</details>
+
+<details class="row" style="opacity: .55">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 7px 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="tag t-update">~ Update</span>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.eks.</span><b>aws_eks_node_group.general</b></span>
+<span class="chip">scaling_config.max_size</span><span class="chip">labels["pool"]</span>
+<span style="margin-left: auto; display: flex; gap: 12px; align-items: center"><span class="mono" style="font-size: 12px"><span class="c-update">~2</span></span><label class="vw"><input type="checkbox" checked> Reviewed</label></span>
+</summary>
+</details>
+
+<details class="row">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 7px 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="tag t-update">~ Update</span>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.eks.</span><b>aws_eks_node_group.spot</b></span>
+<span class="chip">instance_types</span><span class="chip">taint[0].effect</span><span class="chip">labels</span><span class="chip chip-more">+3</span>
+<span style="margin-left: auto; display: flex; gap: 12px; align-items: center"><span class="mono" style="font-size: 12px"><span class="c-update">~5</span> <span class="c-create">+1</span></span><label class="vw"><input type="checkbox"> Reviewed</label></span>
+</summary>
+</details>
+
+<details class="row">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 7px 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="tag t-update">~ Update</span>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.eks.</span><b>aws_eks_node_group.batch</b></span>
+<span class="chip" style="border-style: dashed; background: transparent">only repeated changes</span>
+<span style="margin-left: auto; display: flex; gap: 12px; align-items: center"><span class="mono" style="font-size: 12px"><span class="c-create">+1</span></span><label class="vw"><input type="checkbox"> Reviewed</label></span>
+</summary>
+</details>
+
+<details class="row">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 7px 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="tag t-update">~ Update</span>
+<span class="mono" style="font-size: 13px"><span style="color: #6e7781">module.eks.</span><b>aws_eks_node_group.ingress</b></span>
+<span class="chip">update_config.max_unavailable</span>
+<span style="margin-left: auto; display: flex; gap: 12px; align-items: center"><span class="mono" style="font-size: 12px"><span class="c-update">~1</span></span><label class="vw"><input type="checkbox"> Reviewed</label></span>
+</summary>
+</details>
+</details>
+
+<details style="border: 1px solid #d1d9e0; border-radius: 6px">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 7px 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px; font-weight: 600">aws_security_group_rule</span><span class="tab-n">48</span>
+<span class="mono" style="font-size: 12px"><span class="c-create">+12</span> <span class="c-update">~36</span></span>
+<span style="font-size: 12px; color: #59636e">36 change only <span class="mono">description</span> (folded above)</span>
+<span style="margin-left: auto; font-size: 12px; color: #59636e">13 of 48 reviewed</span>
+</summary>
+</details>
+
+<details style="border: 1px solid #d1d9e0; border-radius: 6px">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 7px 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px; font-weight: 600">kubernetes_config_map</span><span class="tab-n">3</span>
+<span class="mono" style="font-size: 12px"><span class="c-update">~3</span></span>
+<span style="font-size: 12px; color: #59636e">changes in <span class="mono">data</span> (3 long values)</span>
+<span style="margin-left: auto; font-size: 12px; color: #59636e">0 of 3 reviewed</span>
+</summary>
+</details>
+
+<details style="border: 1px solid #d1d9e0; border-radius: 6px">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 7px 12px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-size: 13px; font-weight: 600">helm_release</span><span class="tab-n">30</span>
+<span class="mono" style="font-size: 12px"><span class="c-update">~30</span></span>
+<span style="font-size: 12px; color: #59636e">most changed: <span class="mono">values</span> (30), <span class="mono">version</span> (12)</span>
+<span style="margin-left: auto; font-size: 12px; color: #59636e">0 of 30 reviewed</span>
+</summary>
+</details>
+
+</div>
+</details>
+
+<details style="border: 1px solid #d1d9e0; border-radius: 6px">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; background: #f6f8fa; border-radius: 6px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-weight: 600">module.network</span><span class="tab-n">41</span>
+<span class="mono" style="font-size: 12px"><span class="c-create">+8</span> <span class="c-update">~31</span> <span class="c-delete">-2</span></span>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span style="font-size: 12px; color: #1a7f37; font-weight: 600">41 of 41 reviewed</span><button type="button" class="btn" aria-pressed="true" style="background: #dafbe1; border-color: #1a7f37; color: #1a7f37">✓ Reviewed</button></span>
+</summary>
+</details>
+
+<details style="border: 1px solid #d1d9e0; border-radius: 6px">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; background: #f6f8fa; border-radius: 6px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-weight: 600">module.database</span><span class="tab-n">18</span>
+<span class="mono" style="font-size: 12px"><span class="c-update">~16</span> <span class="c-replace">±1</span> <span class="c-delete">-1</span></span>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span style="font-size: 12px; color: #59636e">0 of 18 reviewed</span><button type="button" class="btn">Mark module reviewed</button></span>
+</summary>
+</details>
+
+<details style="border: 1px solid #d1d9e0; border-radius: 6px">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; background: #f6f8fa; border-radius: 6px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-weight: 600">module.iam</span><span class="tab-n">64</span>
+<span class="mono" style="font-size: 12px"><span class="c-create">+15</span> <span class="c-update">~46</span> <span class="c-delete">-3</span></span>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span style="font-size: 12px; color: #59636e">0 of 64 reviewed</span><button type="button" class="btn">Mark module reviewed</button></span>
+</summary>
+</details>
+
+<details style="border: 1px solid #d1d9e0; border-radius: 6px">
+<summary style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; background: #f6f8fa; border-radius: 6px">
+<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span class="mono" style="font-weight: 600">module.monitoring</span><span class="tab-n">27</span>
+<span class="mono" style="font-size: 12px"><span class="c-update">~27</span></span>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span style="font-size: 12px; color: #59636e">0 of 27 reviewed</span><button type="button" class="btn">Mark module reviewed</button></span>
+</summary>
+</details>
+
+</div>
+
+<footer style="margin-top: 28px; padding-top: 16px; border-top: 1px solid #d1d9e0; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12px; color: #6e7781">
+<span><span class="kbd">j</span> / <span class="kbd">k</span> next / previous resource</span>
+<span><span class="kbd">[</span> / <span class="kbd">]</span> previous / next module</span>
+<span><span class="kbd">o</span> open or close</span>
+<span><span class="kbd">v</span> mark reviewed</span>
+<span><span class="kbd">Shift</span> + <span class="kbd">v</span> mark module reviewed</span>
+<span><span class="kbd">/</span> filter</span>
+<span style="margin-left: auto">Generated by <b>tf-diff-viz</b> · sensitive values are redacted</span>
+</footer>
+
+</main>
+</div>
+</div>
+</x-dc>
+</body>
+</html>
