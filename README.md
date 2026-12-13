@@ -107,12 +107,18 @@ so they group into a single block in the pull request. Set `fail-on: destroy`
 and add the check to your branch protection rules, and a plan that would
 destroy something cannot be merged until a human agrees.
 
-**A self-contained HTML report** with a tab per section. *Changes* holds the plan itself:
-a workspace sidebar, live search across addresses and attribute values, filters
-per action, destroys and replaces expanded on arrival, deep links and a
-light/dark theme. Embedded IAM policies are pretty printed and shell scripts
-keep their line breaks. Outputs, drift and data source reads each get a tab of
-their own.
+**A self-contained HTML report** with a tab per section. *Changes* holds the plan itself,
+folded by module, then resource type, then resource. *Group by* regroups it by
+type, by action or not at all, and *Expand to* opens every fold down to modules,
+types, resources or attributes. A sidebar lists the workspaces and outlines the
+current one's modules and types, marking those that destroy or replace; the
+outline is there even for a single workspace. A banner links the first three
+destroys and replaces by address, and *Show only these* narrows the view to them.
+Destroys and replaces are open on arrival when there are at most 10 of them.
+Live search covers addresses and attribute values, alongside filters per
+action, deep links and a light/dark theme. Embedded IAM policies are pretty
+printed and shell scripts keep their line breaks. Outputs, drift and data
+source reads each get a tab of their own.
 
 *Providers* answers a question the directory name cannot: what does this root
 actually talk to? A terraform root is not bound to a cloud or a region — it can

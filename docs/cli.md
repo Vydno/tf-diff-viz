@@ -93,10 +93,17 @@ Each workspace has a row of tabs: Changes, Outputs, Drift, Data reads and
 Providers, each with a count. A tab whose section is empty is left out; Changes
 is always there. A link of the form `#<workspace>/<tab>` opens that tab.
 
-**Changes** is the plan itself: resources grouped by module, destroys and replaces
-expanded on arrival, live search across addresses and attribute values, filters
-per action. Embedded JSON documents such as IAM policies are pretty printed,
-and shell scripts keep their line breaks instead of showing `\n`.
+**Changes** is the plan itself, folded by module, then resource type, then
+resource. *Group by* regroups it by type, by action or not at all; *Expand to*
+opens every fold down to modules, types, resources or attributes. The sidebar
+outlines the workspace's modules and types, with counts of destroys and replaces
+on those that have them; it is shown even when there is only one workspace. A
+banner above the changes links the first three destroys and replaces by address
+and has a *Show only these* button that filters the view down to them. Destroys
+and replaces are open on arrival when there are at most 10 of them; with more,
+their cards start closed. Search covers addresses and attribute values, and
+filters work per action. Embedded JSON documents such as IAM policies are pretty
+printed, and shell scripts keep their line breaks instead of showing `\n`.
 
 **Outputs** and **Drift** list changed outputs and the changes terraform found
 outside terraform during refresh. **Data reads** lists the data sources the plan

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parsePlan } from "../src/core/parse";
 import { renderHtml } from "../src/core/render/html";
 import { STYLESHEET } from "../src/core/render/theme";
-import { CLIENT_SCRIPT } from "../src/core/render/client";
+import { CLIENT_SCRIPT, CLIENT_SOURCE } from "../src/core/render/client";
 import { assignReportUrls, sanitizeWorkspaceReport as sanitizeModel } from "../src/core/validate";
 import { addCounts, emptyCounts, totalChanges, type AggregateReport, type WorkspaceReport } from "../src/core/types";
 
@@ -119,9 +119,16 @@ describe("renderHtml", () => {
     expect(html).toMatch(/<span class="dl-p">policy<\/span><\/div><pre>/);
   });
 
-  it("shows the sidebar only when there is more than one workspace", () => {
-    expect(renderHtml(aggregate([mixed()]))).not.toContain('class="sidebar"');
-    expect(renderHtml(aggregate([mixed(), longValues()]))).toContain('class="sidebar"');
+  it("lists workspaces in the sidebar only when there is more than one", () => {
+    const single = renderHtml(aggregate([mixed()]));
+    // One workspace still gets the outline, but no workspace list.
+    expect(single).toContain('class="sidebar"');
+    expect(single).toContain('class="outline-box"');
+    expect(single).not.toContain('class="ws-link"');
+    expect(renderHtml(aggregate([mixed(), longValues()]))).toContain('class="ws-link"');
+    // Nothing to outline and nothing to switch to: no sidebar at all.
+    const clean = parsePlan(fixture("plan-no-changes.json"), { label: "prod" });
+    expect(renderHtml(aggregate([clean]))).not.toContain('class="sidebar"');
   });
 
   it("renders an explicit empty state for a plan with no changes", () => {
@@ -225,6 +232,33 @@ describe("report hardening", () => {
     expect(html).not.toMatch(/\son[a-z]+="/);
     expect(html.match(/<script/g)).toHaveLength(1);
     expect(html).not.toMatch(/(src|href)="(https?:)?\/\//);
+  });
+
+  it("ships the client and stylesheet without comment lines, still valid and hashed as shipped", async () => {
+    const { Script } = await import("node:vm");
+    const fullLine = /^\s*(\/\/|\/\*)/m;
+    expect(CLIENT_SOURCE).toMatch(fullLine);
+    expect(CLIENT_SCRIPT).not.toMatch(fullLine);
+    expect(STYLESHEET).not.toMatch(fullLine);
+    expect(CLIENT_SCRIPT).not.toMatch(/^[ \t]/m);
+    expect(CLIENT_SCRIPT.length).toBeLessThan(CLIENT_SOURCE.length * 0.8);
+    expect(() => new Script(CLIENT_SCRIPT)).not.toThrow();
+
+    const html = renderHtml(aggregate([parsePlan(fixture("plan-mixed.json"), { label: "dev" })]));
+    expect(html).toContain(`<script>${CLIENT_SCRIPT}</script>`);
+    expect(html).toContain(`<style>${STYLESHEET}</style>`);
+  });
+
+  it("strips only whole comment lines and blocks, never code beside them", async () => {
+    const { stripComments } = await import("../src/core/render/strip");
+    expect(stripComments("\n  // gone\n  a(); // kept\n\n  /* gone\n     too */\n  b();\n", true)).toBe(
+      "a(); // kept\nb();\n",
+    );
+    // A block with code after its end, or one opened after code, is left alone.
+    expect(stripComments("/* x */ c();\n/* y\n*/ d();\n", true)).toBe("/* x */ c();\n/* y\n*/ d();\n");
+    expect(stripComments("e(); /* open\n// inside\n*/\n", true)).toBe("e(); /* open\n// inside\n*/\n\n");
+    // Stylesheets have no line comments.
+    expect(stripComments("  a { b: c; }\n  // d\n", false)).toBe("a { b: c; }\n// d\n");
   });
 
   it("drops links that are not plain http(s)", async () => {
@@ -507,6 +541,38 @@ describe("section tabs", () => {
   });
 });
 
+describe("skip link", () => {
+  // Workspaces named after the target must not take its id.
+  const html = renderHtml(
+    aggregate([
+      parsePlan(fixture("plan-mixed.json"), { label: "main" }),
+      parsePlan(fixture("plan-mixed.json"), { label: "skip" }),
+    ]),
+  );
+  const body = html.slice(html.indexOf("<body>"));
+
+  it("is the first focusable element and lands on the main content", () => {
+    const first = /<(a|button|input|select|textarea|summary)\b[^>]*>/.exec(body)?.[0];
+    expect(first).toBe('<a class="skip-link" href="#main">');
+    expect(body).toContain('<a class="skip-link" href="#main">Skip to changes</a>');
+    expect(body.indexOf('<main id="main" tabindex="-1">')).toBeGreaterThan(body.indexOf('<aside class="sidebar">'));
+  });
+
+  it("owns its target id", () => {
+    expect(html.match(/\sid="main"/g)).toHaveLength(1);
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("moves focus in the client without touching the hash", () => {
+    const handler = /var skip = origin\.closest\("\.skip-link"\);[\s\S]*?return;\n\s*\}/.exec(CLIENT_SOURCE)?.[0] ?? "";
+    expect(handler).toContain("event.preventDefault()");
+    expect(handler).toContain(".focus()");
+    expect(handler).not.toMatch(/location|hash|history/);
+    expect(STYLESHEET).toMatch(/\.skip-link:not\(:focus\) \{[^}]*clip: rect\(0 0 0 0\)/);
+  });
+});
+
 describe("untrusted data reads", () => {
   it("are rebuilt like resources, and the markdown flag only survives as true", () => {
     const raw = JSON.parse(JSON.stringify(mixed())) as Record<string, unknown>;
@@ -523,9 +589,41 @@ describe("untrusted data reads", () => {
   });
 });
 
+describe("untrusted counts", () => {
+  it("never report fewer changes than the model's own lists show", () => {
+    const raw = JSON.parse(JSON.stringify(mixed())) as Record<string, unknown>;
+    raw["counts"] = { create: 0, update: 0, replace: 0, delete: 0, forget: 0, read: 0, "no-op": 0 };
+    const ws = sanitizeModel(raw);
+    expect(ws.counts.delete).toBeGreaterThanOrEqual(1);
+    expect(ws.counts.replace).toBeGreaterThanOrEqual(1);
+    expect(ws.counts.read).toBe(1);
+    expect(ws.counts).toEqual({ ...mixed().counts, "no-op": 0 });
+    const html = renderHtml(aggregate([ws]));
+    expect(html).toContain(`<div class="banner danger risk">`);
+    expect(html).toContain("<strong>2 resource(s) will be destroyed or replaced.</strong>");
+  });
+
+  it("keep larger declared counts, as a truncated model has", () => {
+    const plan = fixture("plan-mixed.json");
+    const truncated = parsePlan(plan, { label: "dev", maxResources: 1 });
+    expect(truncated.resourcesTruncated?.total).toBeGreaterThan(1);
+    const ws = sanitizeModel(JSON.parse(JSON.stringify(truncated)));
+    expect(ws.resources).toHaveLength(1);
+    expect(ws.counts).toEqual(truncated.counts);
+    expect(ws.counts).toEqual(parsePlan(plan, { label: "dev" }).counts);
+  });
+
+  it("leave well-formed models unchanged", () => {
+    for (const name of ["plan-mixed.json", "plan-long-values.json", "plan-no-changes.json", "plan-multi-provider.json"]) {
+      const ws = parsePlan(fixture(name), { label: "x" });
+      expect(sanitizeModel(JSON.parse(JSON.stringify(ws))).counts).toEqual(ws.counts);
+    }
+  });
+});
+
 describe("client hash routing", () => {
   // parseHash is pure string work; lift it out of the client script and run it.
-  const source = /\n {2}function parseHash\(hash, slugs\) \{[\s\S]*?\n {2}\}\n/.exec(CLIENT_SCRIPT)?.[0] ?? "";
+  const source = /\n {2}function parseHash\(hash, slugs\) \{[\s\S]*?\n {2}\}\n/.exec(CLIENT_SOURCE)?.[0] ?? "";
   const parseHash = new Function(`${source}; return parseHash;`)() as (
     hash: string,
     slugs: string[],

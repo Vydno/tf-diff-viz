@@ -3,10 +3,13 @@ import { parseSkin } from "../src/core/render/skins";
 import { parsePlan } from "../src/core/parse";
 import { renderHtml } from "../src/core/render/html";
 import { addCounts, emptyCounts, type AggregateReport } from "../src/core/types";
+import { generateLargePlan } from "./gen-large-plan";
 
 const load = (file: string) => JSON.parse(readFileSync(`fixtures/${file}`, "utf8"));
 
 const workspaces = [
+  // Generated here rather than committed: about 300 resources across six modules.
+  parsePlan(generateLargePlan(), { label: "platform-large", directory: "envs/platform-large" }),
   parsePlan(load("plan-mixed.json"), { label: "prod", directory: "envs/prod" }),
   parsePlan(load("plan-multi-provider.json"), { label: "platform", directory: "envs/platform" }),
   parsePlan(load("plan-long-values.json"), { label: "long values", directory: "envs/edge" }),

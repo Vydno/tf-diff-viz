@@ -1,12 +1,19 @@
 /**
  * Client side behaviour for the standalone report: theme, workspace switching,
  * section tabs and `#<workspace>/<tab>/<anchor>` links, search and action
- * filters.
+ * filters, Group by and Expand to in the Changes tab, the outline and the
+ * risk banner.
+ *
+ * Plan text only ever reaches the page through `textContent` and attribute
+ * comparisons: never markup, never a selector.
  *
  * Deliberately dependency free and ES5-compatible so the report opens from
  * `file://` in whatever browser the reviewer happens to have.
  */
-export const CLIENT_SCRIPT = String.raw`
+import { stripComments } from "./strip";
+
+/** The client as written, comments and all. Tests lift pure functions out of it. */
+export const CLIENT_SOURCE = String.raw`
 (function () {
   "use strict";
 
@@ -102,10 +109,39 @@ export const CLIENT_SCRIPT = String.raw`
 
   var AUTO_OPEN_LIMIT = 12;
 
-  // Search, the action filter and "Expand all" only ever act on the Changes
-  // panel; outputs, drift and data reads are not what they are filtering.
+  // Search, the action filter, Group by and Expand to only ever act on the
+  // Changes panel; outputs, drift and data reads are not what they arrange.
   function changesPanel(section) {
     return section.querySelector('[role="tabpanel"][data-panel="changes"]');
+  }
+
+  // The action filter is "all" or the actions to show, sorted and separated by
+  // spaces. Pure string work, so the test suite can run it on its own.
+  function filterHas(filter, action) {
+    if (!filter || filter === "all") return true;
+    return (" " + filter + " ").indexOf(" " + action + " ") !== -1;
+  }
+
+  // A pill adds its action to the filter or takes it out again; with none
+  // left, everything shows.
+  function toggleFilter(filter, action) {
+    var list = !filter || filter === "all" ? [] : filter.split(" ");
+    var out = [];
+    var had = false;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] === action) had = true;
+      else if (list[i]) out.push(list[i]);
+    }
+    if (!had) out.push(action);
+    out.sort();
+    return out.length === 0 ? "all" : out.join(" ");
+  }
+
+  // Open every fold between an element and the panel holding it.
+  function openAncestors(el, stop) {
+    for (var node = el.parentNode; node && node !== stop; node = node.parentNode) {
+      if (node.tagName === "DETAILS" && !node.open) node.open = true;
+    }
   }
 
   function applyFilters(section) {
@@ -115,34 +151,326 @@ export const CLIENT_SCRIPT = String.raw`
     var query = input ? input.value.trim().toLowerCase() : "";
     var filter = section.getAttribute("data-filter") || "all";
     var resources = panel.querySelectorAll(".res");
-    var visible = 0;
+    var hits = [];
     var i;
 
     for (i = 0; i < resources.length; i++) {
       var res = resources[i];
-      var haystack = res.getAttribute("data-search") || "";
-      var matchesAction = filter === "all" || res.getAttribute("data-action") === filter;
-      var matchesQuery = query === "" || haystack.indexOf(query) !== -1;
-      var show = matchesAction && matchesQuery;
-      res.hidden = !show;
-      if (show) visible++;
+      var show = filterHas(filter, res.getAttribute("data-action")) &&
+        (query === "" || (res.getAttribute("data-search") || "").indexOf(query) !== -1);
+      if (res.hidden === show) res.hidden = !show;
+      if (show) hits.push(res);
     }
 
-    var groups = panel.querySelectorAll(".module");
+    // A group with nothing left to show goes too. Counts in its summary stay
+    // the totals: they describe the plan, not the filter.
+    var groups = panel.querySelectorAll(".grp");
     for (i = 0; i < groups.length; i++) {
-      groups[i].hidden = groups[i].querySelectorAll(".res:not([hidden])").length === 0;
+      var empty = !groups[i].querySelector(".res:not([hidden])");
+      if (groups[i].hidden !== empty) groups[i].hidden = empty;
     }
 
-    // Searching is usually a hunt for a specific attribute, so open the hits -
-    // but only when the result set is small enough to stay readable.
-    if (query !== "" && visible > 0 && visible <= AUTO_OPEN_LIMIT) {
-      for (i = 0; i < resources.length; i++) {
-        if (!resources[i].hidden) resources[i].open = true;
+    // Searching is usually a hunt for a specific attribute, so open the hits
+    // and the groups around them - but only when the result set is small
+    // enough to stay readable.
+    if (query !== "" && hits.length > 0 && hits.length <= AUTO_OPEN_LIMIT) {
+      for (i = 0; i < hits.length; i++) {
+        hits[i].open = true;
+        openAncestors(hits[i], panel);
       }
     }
 
-    var empty = panel.querySelector(".no-results");
-    if (empty) empty.style.display = visible === 0 ? "block" : "none";
+    var none = panel.querySelector(".no-results");
+    if (none) none.style.display = hits.length === 0 ? "block" : "none";
+  }
+
+  function setFilter(section, filter) {
+    section.setAttribute("data-filter", filter);
+    var panel = changesPanel(section);
+    var pills = panel ? panel.querySelectorAll(".pill") : [];
+    for (var i = 0; i < pills.length; i++) {
+      var on = filter !== "all" && filterHas(filter, pills[i].getAttribute("data-filter"));
+      pills[i].setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    applyFilters(section);
+  }
+
+  function clearFilters(section) {
+    var panel = changesPanel(section);
+    var input = panel ? panel.querySelector(".search") : null;
+    if (input) input.value = "";
+    setFilter(section, "all");
+  }
+
+  /* ---------- Group by and Expand to ---------- */
+
+  // The page arrives grouped module > type. Any other grouping moves the same
+  // cards into groups built here, and going back puts every card where it was,
+  // so ids, open state and filters travel with the cards.
+  var ACTION_ORDER = ["delete", "replace", "forget", "update", "create"];
+  var ACTION_LABEL = { "delete": "destroy", "replace": "replace", "forget": "forget", "update": "update", "create": "create" };
+  // Glyph and verb per action, in the order the server writes group counts.
+  var TALLY = [
+    ["create", "+", "to add"],
+    ["update", "~", "to change"],
+    ["replace", "±", "to replace"],
+    ["delete", "-", "to destroy"],
+    ["forget", "⊘", "to forget"]
+  ];
+  // Built groups open like a type group does on arrival.
+  var TYPE_OPEN_LIMIT = 8;
+
+  function actionRank(action) {
+    for (var i = 0; i < ACTION_ORDER.length; i++) {
+      if (ACTION_ORDER[i] === action) return i;
+    }
+    return ACTION_ORDER.length;
+  }
+
+  // Plan order, as in the PR comment: destroys first, then by address. Rows
+  // are plain objects ({ type, action, address, i }), so the test suite can
+  // run this and bucketRows without a page.
+  function planOrder(rows) {
+    var sorted = rows.slice();
+    sorted.sort(function (a, b) {
+      return actionRank(a.action) - actionRank(b.action) || a.address.localeCompare(b.address) || a.i - b.i;
+    });
+    return sorted;
+  }
+
+  // Rows for a Group by mode other than "module", as [{ key, rows }] in
+  // display order: types by name, actions destroys first, "flat" one group.
+  function bucketRows(rows, mode) {
+    var sorted = planOrder(rows);
+    if (mode === "flat") return [{ key: "", rows: sorted }];
+    var groups = [];
+    var byKey = {};
+    for (var i = 0; i < sorted.length; i++) {
+      var key = mode === "type" ? sorted[i].type : sorted[i].action;
+      // Prefixed, so a type named "__proto__" stays an ordinary key.
+      var slot = byKey["k" + key];
+      if (!slot) {
+        slot = { key: key, rows: [] };
+        byKey["k" + key] = slot;
+        groups.push(slot);
+      }
+      slot.rows.push(sorted[i]);
+    }
+    groups.sort(mode === "type"
+      ? function (a, b) { return a.key.localeCompare(b.key); }
+      : function (a, b) { return actionRank(a.key) - actionRank(b.key); });
+    return groups;
+  }
+
+  // Whether an Expand to level opens a fold: "mod" is a module group, "group"
+  // any other group, "res" a resource card.
+  function levelOpens(level, kind) {
+    if (level === "attributes") return true;
+    if (level === "resources") return kind !== "res";
+    if (level === "types") return kind === "mod";
+    return false;
+  }
+
+  var states = [];
+
+  function stateOf(section) {
+    for (var i = 0; i < states.length; i++) {
+      if (states[i].section === section) return states[i];
+    }
+    var panel = changesPanel(section);
+    var st = {
+      section: section,
+      panel: panel,
+      tree: panel ? panel.querySelector(".tree") : null,
+      alt: null,
+      rows: null,
+      hints: {},
+      mode: "module",
+      level: ""
+    };
+    states.push(st);
+    return st;
+  }
+
+  // Every card of the server-rendered tree in its order, with the group it
+  // lives in there. Read once, before anything has moved.
+  function rowsOf(st) {
+    if (st.rows) return st.rows;
+    var rows = [];
+    var groups = st.tree ? st.tree.querySelectorAll(".grp-type") : [];
+    for (var g = 0; g < groups.length; g++) {
+      var type = groups[g].getAttribute("data-type") || "";
+      if (st.hints["k" + type] === undefined) {
+        // The first group of a type that spans several modules carries the
+        // hint over all of them; a type in one module has only its own.
+        var own = groups[g].querySelector(".hint");
+        st.hints["k" + type] = groups[g].hasAttribute("data-type-hint")
+          ? groups[g].getAttribute("data-type-hint")
+          : own ? own.textContent : "";
+      }
+      var body = groups[g].querySelector(".grp-body");
+      var cards = body ? body.children : [];
+      for (var c = 0; c < cards.length; c++) {
+        var addr = cards[c].querySelector(".addr");
+        rows.push({
+          el: cards[c],
+          home: body,
+          type: type,
+          action: cards[c].getAttribute("data-action") || "",
+          address: addr ? addr.textContent : "",
+          i: rows.length
+        });
+      }
+    }
+    st.rows = rows;
+    return rows;
+  }
+
+  function addSpan(parent, cls, text) {
+    var el = document.createElement("span");
+    el.className = cls;
+    el.textContent = text;
+    parent.appendChild(el);
+    return el;
+  }
+
+  // Same markup as a server-rendered group, written with textContent only.
+  function buildGroup(kind, name, nameClass, rows, hint) {
+    var group = document.createElement("details");
+    group.className = "grp grp-" + kind;
+    var summary = document.createElement("summary");
+    summary.className = "grp-sum";
+    addSpan(summary, "chev", "▶");
+    addSpan(summary, "grp-name" + nameClass, name);
+    addSpan(addSpan(summary, "badge", String(rows.length)), "sr", rows.length === 1 ? " resource" : " resources");
+    var counts = {};
+    var i;
+    for (i = 0; i < rows.length; i++) counts["k" + rows[i].action] = (counts["k" + rows[i].action] || 0) + 1;
+    var mini = document.createElement("span");
+    mini.className = "mini";
+    for (i = 0; i < TALLY.length; i++) {
+      var n = counts["k" + TALLY[i][0]] || 0;
+      if (n > 0) addSpan(addSpan(mini, "c-" + TALLY[i][0], TALLY[i][1] + n), "sr", " " + TALLY[i][2]);
+    }
+    if (mini.firstChild) summary.appendChild(mini);
+    if (hint) addSpan(summary, "hint", hint);
+    var body = document.createElement("div");
+    body.className = "grp-body";
+    for (i = 0; i < rows.length; i++) body.appendChild(rows[i].el);
+    group.appendChild(summary);
+    group.appendChild(body);
+    return group;
+  }
+
+  function holdsOpenCard(rows) {
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].el.open) return true;
+    }
+    return false;
+  }
+
+  function defaultOpen(rows) {
+    if (rows.length <= TYPE_OPEN_LIMIT || holdsOpenCard(rows)) return true;
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].action === "delete" || rows[i].action === "replace") return true;
+    }
+    return false;
+  }
+
+  function pressOnly(panel, attr, value) {
+    var buttons = panel.querySelectorAll("[" + attr + "]");
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].setAttribute("aria-pressed", buttons[i].getAttribute(attr) === value ? "true" : "false");
+    }
+  }
+
+  function regroup(section, mode) {
+    var st = stateOf(section);
+    if (!st.tree || mode === st.mode) return;
+    var rows = rowsOf(st);
+    var i;
+    // Cards only move between containers that are off screen at the time,
+    // so the page is laid out once rather than per card.
+    st.tree.hidden = true;
+    if (st.alt) {
+      st.alt.parentNode.removeChild(st.alt);
+      st.alt = null;
+    }
+    if (mode === "module") {
+      for (i = 0; i < rows.length; i++) rows[i].home.appendChild(rows[i].el);
+      var groups = st.tree.querySelectorAll(".grp");
+      for (i = 0; i < groups.length; i++) {
+        if (st.level) groups[i].open = levelOpens(st.level, groups[i].classList.contains("grp-mod") ? "mod" : "group");
+      }
+      // Regrouping never buries a card that is open.
+      if (!st.level) {
+        for (i = 0; i < rows.length; i++) {
+          if (rows[i].el.open) openAncestors(rows[i].el, st.tree);
+        }
+      }
+      st.tree.hidden = false;
+    } else {
+      var alt = document.createElement("div");
+      alt.className = "tree tree-alt";
+      var buckets = bucketRows(rows, mode);
+      for (i = 0; i < buckets.length; i++) {
+        var bucket = buckets[i];
+        if (mode === "flat") {
+          for (var r = 0; r < bucket.rows.length; r++) alt.appendChild(bucket.rows[r].el);
+          continue;
+        }
+        var group = mode === "type"
+          ? buildGroup("type", bucket.key, "", bucket.rows, st.hints["k" + bucket.key] || "")
+          : buildGroup("act", ACTION_LABEL.hasOwnProperty(bucket.key) ? ACTION_LABEL[bucket.key] : bucket.key, " c-" + bucket.key, bucket.rows, "");
+        group.open = st.level ? levelOpens(st.level, "group") : defaultOpen(bucket.rows);
+        alt.appendChild(group);
+      }
+      st.tree.parentNode.insertBefore(alt, st.tree.nextSibling);
+      st.alt = alt;
+    }
+    st.mode = mode;
+    pressOnly(st.panel, "data-group", mode);
+    applyFilters(section);
+  }
+
+  function setLevel(st, level) {
+    st.level = level;
+    pressOnly(st.panel, "data-level", level);
+    var expand = st.panel.querySelector(".js-expand");
+    if (expand) {
+      var all = level === "attributes";
+      expand.setAttribute("data-state", all ? "open" : "closed");
+      expand.textContent = all ? "Collapse all" : "Expand all";
+    }
+  }
+
+  // Expand to: every fold of the current grouping, filtered or not, so the
+  // level still holds once the filter is cleared.
+  function applyLevel(section, level) {
+    var st = stateOf(section);
+    var root = st.alt || st.tree;
+    if (!root) return;
+    var groups = root.querySelectorAll(".grp");
+    var i;
+    for (i = 0; i < groups.length; i++) {
+      groups[i].open = levelOpens(level, groups[i].classList.contains("grp-mod") ? "mod" : "group");
+    }
+    var open = levelOpens(level, "res");
+    var cards = root.querySelectorAll(".res");
+    for (i = 0; i < cards.length; i++) {
+      if (cards[i].open !== open) cards[i].open = open;
+    }
+    setLevel(st, level);
+  }
+
+  // Expand all / Collapse all: the extremes of Expand to, for what is visible.
+  function expandAll(section, open) {
+    var st = stateOf(section);
+    var root = st.alt || st.tree;
+    if (!root) return;
+    var items = root.querySelectorAll(".grp:not([hidden]), .res:not([hidden])");
+    for (var i = 0; i < items.length; i++) items[i].open = open;
+    setLevel(st, open ? "attributes" : "modules");
   }
 
   /* ---------- section tabs ---------- */
@@ -229,6 +557,7 @@ export const CLIENT_SCRIPT = String.raw`
     return { ws: ws, tab: rest.slice(0, cut), anchor: rest.slice(cut + 1) };
   }
 
+
   /* ---------- wiring ---------- */
 
   function onTabKey(section, event) {
@@ -261,15 +590,22 @@ export const CLIENT_SCRIPT = String.raw`
     var pills = panel ? panel.querySelectorAll(".pill") : [];
     for (var i = 0; i < pills.length; i++) {
       pills[i].addEventListener("click", function (event) {
-        var pill = event.currentTarget;
-        var value = pill.getAttribute("data-filter");
-        var current = section.getAttribute("data-filter") || "all";
-        var next = current === value ? "all" : value;
-        section.setAttribute("data-filter", next);
-        for (var j = 0; j < pills.length; j++) {
-          pills[j].setAttribute("aria-pressed", pills[j].getAttribute("data-filter") === next ? "true" : "false");
-        }
-        applyFilters(section);
+        var value = event.currentTarget.getAttribute("data-filter");
+        setFilter(section, toggleFilter(section.getAttribute("data-filter") || "all", value));
+      });
+    }
+
+    var modes = panel ? panel.querySelectorAll("[data-group]") : [];
+    for (var m = 0; m < modes.length; m++) {
+      modes[m].addEventListener("click", function (event) {
+        regroup(section, event.currentTarget.getAttribute("data-group"));
+      });
+    }
+
+    var levels = panel ? panel.querySelectorAll("[data-level]") : [];
+    for (var l = 0; l < levels.length; l++) {
+      levels[l].addEventListener("click", function (event) {
+        applyLevel(section, event.currentTarget.getAttribute("data-level"));
       });
     }
 
@@ -285,17 +621,110 @@ export const CLIENT_SCRIPT = String.raw`
     var expand = panel ? panel.querySelector(".js-expand") : null;
     if (expand) {
       expand.addEventListener("click", function () {
-        var open = expand.getAttribute("data-state") !== "open";
-        var items = panel.querySelectorAll(".res:not([hidden])");
-        for (var i = 0; i < items.length; i++) items[i].open = open;
-        expand.setAttribute("data-state", open ? "open" : "closed");
-        expand.textContent = open ? "Collapse all" : "Expand all";
+        expandAll(section, expand.getAttribute("data-state") !== "open");
       });
     }
   }
 
   var sections = document.querySelectorAll(".ws");
   for (var s = 0; s < sections.length; s++) wireSection(sections[s]);
+
+  /* ---------- outline ---------- */
+
+  // Which outline nodes a filter keeps: a module that matches keeps all its
+  // types, a type that matches keeps its module, and "expand" says a type
+  // matched by name, so a folded type list has to show. Pure, for the tests.
+  function outlineMatch(query, moduleName, typeNames) {
+    var q = query.trim().toLowerCase();
+    var moduleHit = q === "" || moduleName.toLowerCase().indexOf(q) !== -1;
+    var types = [];
+    var any = false;
+    for (var i = 0; i < typeNames.length; i++) {
+      var hit = q !== "" && typeNames[i].toLowerCase().indexOf(q) !== -1;
+      if (hit) any = true;
+      types.push(moduleHit || hit);
+    }
+    return { module: moduleHit || any, types: types, expand: any };
+  }
+
+  function nameOf(el) {
+    var name = el ? el.querySelector(".ol-name") : null;
+    return name ? name.textContent : "";
+  }
+
+  function outlineQuery() {
+    var input = document.querySelector(".ol-filter");
+    return input ? input.value.trim() : "";
+  }
+
+  // A module's type list and its toggle always agree. "data-open" keeps the
+  // reader's own choice outside filtering; while a filter is typed, a type it
+  // matches opens the list, unless the reader toggles that module, which
+  // holds ("data-pick") until the filter is cleared and "data-open" applies
+  // again.
+  function showTypes(mod, open) {
+    var toggle = mod.querySelector(".ol-toggle");
+    var list = mod.querySelector(".ol-types");
+    if (toggle) toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (list) list.hidden = !open;
+  }
+
+  function readerOpen(mod) {
+    if (!mod.hasAttribute("data-open")) {
+      var toggle = mod.querySelector(".ol-toggle");
+      mod.setAttribute("data-open", toggle && toggle.getAttribute("aria-expanded") === "true" ? "true" : "false");
+    }
+    return mod.getAttribute("data-open") === "true";
+  }
+
+  function filterOutline() {
+    var query = outlineQuery();
+    var modules = document.querySelectorAll(".outline .ol-mod");
+    for (var i = 0; i < modules.length; i++) {
+      var mod = modules[i];
+      var items = mod.querySelectorAll(".ol-types > li");
+      var names = [];
+      for (var j = 0; j < items.length; j++) names.push(nameOf(items[j]));
+      var match = outlineMatch(query, nameOf(mod.querySelector(".ol-row")), names);
+      mod.hidden = !match.module;
+      for (j = 0; j < items.length; j++) items[j].hidden = !match.types[j];
+      var open = readerOpen(mod);
+      if (query === "") mod.removeAttribute("data-pick");
+      else if (mod.hasAttribute("data-pick")) open = mod.getAttribute("data-pick") === "true";
+      else open = open || match.expand;
+      showTypes(mod, open);
+    }
+  }
+
+  function toggleOutline(toggle) {
+    var mod = toggle.closest(".ol-mod");
+    if (!mod) return;
+    readerOpen(mod);
+    var open = toggle.getAttribute("aria-expanded") !== "true";
+    mod.setAttribute(outlineQuery() === "" ? "data-open" : "data-pick", open ? "true" : "false");
+    showTypes(mod, open);
+  }
+
+  var outlineFilter = document.querySelector(".ol-filter");
+  if (outlineFilter) {
+    outlineFilter.addEventListener("input", filterOutline);
+    outlineFilter.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") { outlineFilter.value = ""; filterOutline(); }
+    });
+  }
+
+  // The outline of the workspace on screen; a workspace with no changes has none.
+  function syncOutline(slug) {
+    var trees = document.querySelectorAll(".outline");
+    var found = false;
+    for (var i = 0; i < trees.length; i++) {
+      var on = trees[i].getAttribute("data-ws") === slug;
+      trees[i].hidden = !on;
+      if (on) found = true;
+    }
+    var box = document.querySelector(".outline-box");
+    if (box) box.hidden = !found;
+  }
 
   /* ---------- workspace navigation ---------- */
 
@@ -325,6 +754,7 @@ export const CLIENT_SCRIPT = String.raw`
 
     var picker = document.getElementById("ws-picker");
     if (picker && picker.value !== slug) picker.value = slug;
+    syncOutline(slug);
     // Each workspace keeps the tab it was left on.
     if (updateHash) writeHash(target);
     return true;
@@ -346,6 +776,44 @@ export const CLIENT_SCRIPT = String.raw`
     });
   }
 
+  /* ---------- bringing a card or group into view ---------- */
+
+  function isFiltered(el, stop) {
+    for (var node = el; node && node !== stop; node = node.parentNode) {
+      if (node.hidden) return true;
+    }
+    return false;
+  }
+
+  // The top bar and the Changes toolbar stay pinned over the page wherever
+  // they are sticky (not on a phone), so a target has to land below them.
+  function pinnedHeight(section) {
+    var total = 0;
+    var bars = [document.querySelector(".topbar"), section.querySelector('[role="tabpanel"]:not([hidden]) .toolbar')];
+    for (var i = 0; i < bars.length; i++) {
+      if (bars[i] && window.getComputedStyle(bars[i]).position === "sticky") {
+        total += bars[i].getBoundingClientRect().height;
+      }
+    }
+    return total;
+  }
+
+  // Show one card or group: its tab, the module tree if it is a group of that
+  // tree, no filter hiding it, every fold around it open, scrolled to the top.
+  function reveal(section, target) {
+    var panel = target.closest('[role="tabpanel"]');
+    if (panel) selectTab(section, panel.getAttribute("data-panel"));
+    if (panel && panel.getAttribute("data-panel") === "changes") {
+      var st = stateOf(section);
+      if (st.mode !== "module" && target.classList.contains("grp")) regroup(section, "module");
+      if (isFiltered(target, panel)) clearFilters(section);
+    }
+    if (target.tagName === "DETAILS") target.open = true;
+    openAncestors(target, panel || section);
+    var top = target.getBoundingClientRect().top + window.pageYOffset - pinnedHeight(section) - 8;
+    window.scrollTo(0, Math.max(0, top));
+  }
+
   /* ---------- deep links ---------- */
 
   function openFromHash() {
@@ -355,9 +823,9 @@ export const CLIENT_SCRIPT = String.raw`
     if (!link.ws && !link.anchor) return;
 
     var section = link.ws ? sectionFor(link.ws) : null;
-    // An anchor names one card, and the panel holding it decides the tab
-    // whatever the link says. It must sit in the workspace the link names, if
-    // it names one.
+    // An anchor names one card or group, and the panel holding it decides the
+    // tab whatever the link says. It must sit in the workspace the link
+    // names, if it names one.
     var target = link.anchor ? document.getElementById(link.anchor) : null;
     var owner = target && target.closest ? target.closest(".ws") : null;
     if (!owner || (section && owner !== section)) target = null;
@@ -366,18 +834,86 @@ export const CLIENT_SCRIPT = String.raw`
     if (!section) return;
 
     selectWorkspace(section.getAttribute("data-ws"), false);
-    var panel = target ? target.closest('[role="tabpanel"]') : null;
-    selectTab(section, panel ? panel.getAttribute("data-panel") : link.tab);
-    if (!target) return;
-    if (target.tagName === "DETAILS") target.open = true;
-    if (target.scrollIntoView) target.scrollIntoView({ block: "center" });
+    if (target) reveal(section, target);
+    else selectTab(section, link.tab);
   }
 
   if (sections.length > 0) {
     selectWorkspace(sections[0].getAttribute("data-ws"), false);
     openFromHash();
+    // An older "#<anchor>" link is also a plain element id, so once the page
+    // has loaded the browser scrolls to it on its own, flush with the top
+    // edge and under the sticky bars. Scroll again after that, unless the
+    // reader has gone somewhere else in the meantime.
+    var landing = window.location.hash;
+    if (landing) {
+      window.addEventListener("load", function () {
+        setTimeout(function () {
+          if (window.location.hash === landing) openFromHash();
+        }, 0);
+      });
+    }
   }
   window.addEventListener("hashchange", openFromHash);
+
+  /* ---------- outline, risk banner and skip link ---------- */
+
+  document.addEventListener("click", function (event) {
+    var origin = event.target;
+    if (!origin || !origin.closest) return;
+
+    // The skip link only moves focus. Its "#main" is no workspace or card,
+    // so it never becomes the location hash the links here are read from.
+    var skip = origin.closest(".skip-link");
+    if (skip) {
+      event.preventDefault();
+      var main = document.getElementById((skip.getAttribute("href") || "").slice(1));
+      if (main) main.focus();
+      return;
+    }
+
+    var toggle = origin.closest(".ol-toggle");
+    if (toggle) {
+      toggleOutline(toggle);
+      return;
+    }
+
+    var node = origin.closest(".ol-link");
+    if (node) {
+      var id = node.getAttribute("data-target");
+      var group = id ? document.getElementById(id) : null;
+      var owner = group ? group.closest(".ws") : null;
+      if (!owner) return;
+      reveal(owner, group);
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", hashFor(owner.getAttribute("data-ws"), "changes", id));
+      }
+      return;
+    }
+
+    // Banner links are ordinary hash links; following the same one twice
+    // changes nothing, so resolve it here instead.
+    var jump = origin.closest(".js-jump");
+    if (jump) {
+      event.preventDefault();
+      var before = window.location.hash;
+      window.location.hash = jump.getAttribute("href");
+      if (window.location.hash === before) openFromHash();
+      return;
+    }
+
+    var only = origin.closest(".js-only-risky");
+    if (only) {
+      var section = only.closest(".ws");
+      if (!section) return;
+      var panel = changesPanel(section);
+      var input = panel ? panel.querySelector(".search") : null;
+      if (input) input.value = "";
+      selectTab(section, "changes");
+      writeHash(section);
+      setFilter(section, "delete replace");
+    }
+  });
 
   /* ---------- copy a link to a single resource ---------- */
 
@@ -405,3 +941,6 @@ export const CLIENT_SCRIPT = String.raw`
   });
 })();
 `;
+
+/** What the report embeds and hashes: the client without comments or indentation. */
+export const CLIENT_SCRIPT = stripComments(CLIENT_SOURCE, true);

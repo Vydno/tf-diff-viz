@@ -125,6 +125,16 @@ function plan(): unknown {
         },
       },
       {
+        // A destroy is linked from the risk banner and marked in the outline.
+        address: hostile("destroy.address"),
+        module_address: hostile("destroy.module"),
+        mode: "managed",
+        type: hostile("destroy.type"),
+        name: "doomed",
+        provider_name: "registry.terraform.io/hashicorp/aws",
+        change: { actions: ["delete"], before: { id: "x" }, after: null, ...unchanged },
+      },
+      {
         address: hostile("data-read.address"),
         module_address: hostile("data-read.module"),
         mode: "data",
@@ -253,7 +263,7 @@ function buildReport(): { report: AggregateReport; title: string; version: strin
 const ALLOWED_TAGS = new Set([
   "html", "head", "meta", "title", "link", "style", "body", "header", "div", "span", "a", "select",
   "option", "button", "main", "aside", "nav", "h1", "h2", "h3", "section", "details", "summary",
-  "p", "code", "strong", "b", "pre", "input", "label", "footer", "script",
+  "p", "code", "strong", "b", "pre", "input", "label", "footer", "script", "ul", "li",
 ]);
 
 /** Elements whose content is raw text: a second one means a plan value opened it. */
@@ -327,7 +337,13 @@ function check(html: string): { failures: string[]; tags: number; attributes: nu
       }
       if (value !== undefined && /[<>]/.test(value)) failures.push(`${where} value holds a raw < or >`);
       if (attrName === "href" && value !== undefined) {
-        const ok = /^https?:\/\//.test(value) || (name === "link" && value.startsWith("data:image/svg+xml,"));
+        // A same-page fragment cannot navigate away or run script; still, it
+        // must be fully percent-encoded, as `encodeURIComponent` leaves it
+        // (its one quote then escaped by `escapeHtml`).
+        const ok =
+          /^https?:\/\//.test(value) ||
+          (name === "link" && value.startsWith("data:image/svg+xml,")) ||
+          (name === "a" && /^#(?:[A-Za-z0-9\-_.!~*()%/]|&#39;)*$/.test(value));
         if (!ok) failures.push(`${where} points somewhere unsafe: ${JSON.stringify(value.slice(0, 80))}`);
       }
     }

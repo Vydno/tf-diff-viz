@@ -118,6 +118,10 @@ so they are treated as hostile input: each one is size-capped, parsed, and
 rebuilt field by field (`src/core/validate.ts`). Unknown keys are dropped,
 enumerations are checked, URLs that are not `http(s)` are removed, slugs are
 regenerated, and symbolic links in the reports directory are not followed.
+A model's change counts are raised to at least what its own resource lists
+show, so its summary and risk banner agree with the resources it lists; this
+is a consistency check, not a security boundary, since in the fork-safe
+workflow the plan itself comes from the pull request's code.
 
 Report links are never taken from a model. The aggregate action builds every
 "open the report" link from its own `base-url` input, and omits the links when

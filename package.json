@@ -16,7 +16,8 @@
     "clean": "rm -rf dist aggregate/dist discover/dist lib .preview",
     "build:debug": "node scripts/build.mjs --no-minify",
     "report": "node bin/tf-diff-viz.mjs",
-    "xss-check": "node scripts/xss-check.mjs"
+    "xss-check": "node scripts/xss-check.mjs",
+    "browser-check": "node scripts/browser-check.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.5.0",
