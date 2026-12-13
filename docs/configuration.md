@@ -29,9 +29,9 @@ Three actions, used together or separately:
 | `fail-on` | `error` | `none`, `error`, `destroy` or `changes`. See [security.md](security.md). |
 | `fail-step` | `true` | Also fail the workflow step when `fail-on` matches. |
 | `job-summary` | `true` | Write the diff to the job summary (1 MB budget). |
-| `include-data-sources` | `false` | Include `data` source reads. |
+| `include-data-sources` | `false` | Also list `data` source reads in the PR comment, job summary and check run. The HTML report always shows them in its Data reads tab. |
 | `include-drift` | `true` | Include changes terraform found outside terraform. |
-| `max-resources` | `2000` | Cap on changed resources kept in the report. |
+| `max-resources` | `2000` | Cap on changed resources kept in the report, applied separately to data source reads. |
 | `max-attributes` | `500` | Cap on attribute rows per resource. |
 | `pr-number` | from the event | Required on `workflow_run`. |
 | `head-sha` | pull request head | Commit the check attaches to. |
@@ -122,7 +122,7 @@ example.
 
 ## The Providers tab
 
-The report's second tab is built from `configuration.provider_config` in the
+The Providers tab of the report is built from `configuration.provider_config` in the
 plan, so it describes what the root really uses rather than what a directory
 name suggests. One entry per `provider` block: the default and every alias are
 listed separately, each with its registry address, version constraint, literal

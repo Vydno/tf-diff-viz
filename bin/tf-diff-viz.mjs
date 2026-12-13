@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import{spawn as Kt,spawnSync as Ft}from"node:child_process";import{mkdtempSync as Gt}from"node:fs";import{mkdir as Be,readFile as Yt,writeFile as Ke}from"node:fs/promises";import{tmpdir as Xt}from"node:os";import{extname as Zt,join as M,resolve as G}from"node:path";import{pathToFileURL as Qt}from"node:url";function y(e){return typeof e=="object"&&e!==null&&!Array.isArray(e)}function I(e,t){if(e===t)return!0;if(e===null||t===null||e===void 0||t===void 0||typeof e!=typeof t)return!1;if(Array.isArray(e)||Array.isArray(t))return!Array.isArray(e)||!Array.isArray(t)||e.length!==t.length?!1:e.every((r,n)=>I(r,t[n]));if(typeof e=="object"){let r=e,n=t,a=Object.keys(r),o=Object.keys(n);return a.length!==o.length?!1:a.every(d=>Object.hasOwn(n,d)&&I(r[d],n[d]))}return!1}var rt=/^[A-Za-z_][A-Za-z0-9_]*$/;function ue(e){let t="";for(let r of e)typeof r=="number"?t+=`[${r}]`:rt.test(r)?t+=t===""?r:`.${r}`:t+=`[${JSON.stringify(r)}]`;return t}function J(e){return e.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,80)||"workspace"}function fe(e,t){if(!t.has(e))return t.add(e),e;for(let r=2;;r++){let n=`${e}-${r}`;if(!t.has(n))return t.add(n),n}}function q(e){if(typeof e!="string"||e.length>2048)return;let t;try{t=new URL(e.trim())}catch{return}if(!(t.protocol!=="https:"&&t.protocol!=="http:")&&!(t.username||t.password))return t.href.replace(/[()<>[\]\s"'`]/g,r=>encodeURIComponent(r).replace(/[()']/g,n=>`%${n.charCodeAt(0).toString(16).toUpperCase()}`))}function ge(e){return e.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;")}function te(e,t){return e.length<=t?e:`${e.slice(0,Math.max(0,t-1))}\u2026`}var nt=12,at=500;function A(e,t){return e===!0?!0:e===!1||e===null||e===void 0?!1:Array.isArray(e)?typeof t=="number"?e[t]??!1:!1:y(e)&&Object.hasOwn(e,String(t))?e[String(t)]:!1}var ot=64;function T(e,t=0){return e===!0?!0:e===!1||e===null||e===void 0?!1:t>=ot?!0:Array.isArray(e)?e.some(r=>T(r,t+1)):y(e)?Object.values(e).some(r=>T(r,t+1)):!1}function be(e){return y(e)||Array.isArray(e)}function st(e,t){let r=e===void 0,n=t===void 0;return r&&!n?"add":!r&&n?"remove":"update"}function it(e,t){return t.some(r=>r.length>0&&r.length<=e.length&&r.every((n,a)=>String(n)===String(e[a])))}function he(e,t,r,n,a,o={}){let d=o.replacePaths??[],c=o.maxDepth??nt,l=o.maxAttrs??at,i=[],u=!1,f=(h,v,k,$,C,S)=>{if(i.length>=l){u=!0;return}let E=T(C),H=T(S);i.push({path:ue(h),segments:[...h],kind:$?v===void 0?"add":"update":st(v,k),before:E?void 0:v,after:H||$?void 0:k,beforeSensitive:E,afterSensitive:H,unknown:$,forcesReplacement:it(h,d)})},p=(h,v,k,$,C,S,E)=>{if(u)return;let H=$===!0,Ze=C===!0,Qe=S===!0;if(H){f(h,v,k,!0,C,S);return}if(Ze||Qe){I(v,k)||f(h,v,k,!1,C,S);return}if(!be(v)&&!be(k)||E>=c){I(v,k)||f(h,v,k,!1,C,S);return}let X=Array.isArray(v),Z=Array.isArray(k),Q=y(v),ee=y(k),et=(X||v==null)&&(Z||k==null)&&(X||Z),tt=(Q||v==null)&&(ee||k==null)&&(Q||ee);if(et){let R=X?v:[],_=Z?k:[],V=Math.max(R.length,_.length);for(let m=0;m<V;m++){if(u)return;p([...h,m],m<R.length?R[m]:void 0,m<_.length?_[m]:void 0,A($,m),A(C,m),A(S,m),E+1)}return}if(tt){let R=Q?v:{},_=ee?k:{},V=new Set([...Object.keys(R),...Object.keys(_)]);if(y($))for(let m of Object.keys($))V.add(m);for(let m of[...V].sort()){if(u)return;p([...h,m],Object.hasOwn(R,m)?R[m]:void 0,Object.hasOwn(_,m)?_[m]:void 0,A($,m),A(C,m),A(S,m),E+1)}return}I(v,k)||f(h,v,k,!1,C,S)},g=y(e)?e:{},b=y(t)?t:{},w=new Set([...Object.keys(g),...Object.keys(b)]);if(y(r))for(let h of Object.keys(r))w.add(h);let pe=0;for(let h of[...w].sort()){let v=i.length;p([h],Object.hasOwn(g,h)?g[h]:void 0,Object.hasOwn(b,h)?b[h]:void 0,A(r,h),A(n,h),A(a,h),1),i.length===v&&!u&&pe++}return{attrs:i,unchangedCount:pe,truncated:u}}var ct=/(secret|password|passwd|token|credential|private|auth|api[_-]?key|access[_-]?key|client[_-]?secret|session|signature|certificate)/i,dt=200;function lt(e,t){if(ct.test(e))return{name:e,redacted:!0,computed:!1};if(y(t)){let r=t;if(Object.hasOwn(r,"constant_value")){let n=r.constant_value,a=typeof n=="string"?n:JSON.stringify(n);return a!==void 0&&a.length>dt?{name:e,redacted:!1,computed:!0}:{name:e,redacted:!1,computed:!1,value:n??null}}if(Array.isArray(r.references)&&r.references.length>0)return{name:e,redacted:!1,computed:!0,references:r.references}}return{name:e,redacted:!1,computed:!0}}function me(e,t,r){if(e){for(let n of e.resources??[])!n.address||!n.provider_config_key||r.set(`${t}${n.address}`,n.provider_config_key);for(let[n,a]of Object.entries(e.module_calls??{}))me(a?.module,`${t}module.${n}.`,r)}}function pt(e){return e.replace(/\[[^\]]*\]$/,"")}function ut(e,t){return t?`${e}.${t}`:e}function ve(e,t){let r=y(e)?e:{},n=r.provider_config??{},a=t,o=new Map;for(let[l,i]of Object.entries(n)){let u=i.name??l.split(":").pop()?.split(".")[0]??l,f={key:l,name:u,label:ut(u,i.alias),fullName:i.full_name??"",module:i.module_address??"",settings:Object.entries(i.expressions??{}).map(([p,g])=>lt(p,g)).sort((p,g)=>p.name.localeCompare(g.name)),resourceCount:0,changeCount:0,inferred:!1};i.alias&&(f.alias=i.alias),i.version_constraint&&(f.versionConstraint=i.version_constraint),o.set(l,f)}let d=new Map;me(r.root_module,"",d);let c=l=>{for(let[i,u]of o)if(u.name===l&&!u.alias&&u.module==="")return i;for(let[i,u]of o)if(u.name===l)return i};for(let l of a){let i=l.address;if(!i)continue;let u=(l.provider_name??"").split("/").pop()??"",f=d.get(pt(i)),p=f&&o.has(f)?f:void 0;p??=c(u),p===void 0&&(p=u||"(unknown)",o.has(p)||o.set(p,{key:p,name:u||"(unknown)",label:u||"(unknown)",fullName:l.provider_name??"",module:"",settings:[],resourceCount:0,changeCount:0,inferred:!0}));let g=o.get(p);!g.fullName&&l.provider_name&&(g.fullName=l.provider_name),g.resourceCount+=1;let b=l.change?.actions??[];b.length===0||b.length===1&&b[0]==="no-op"||(g.changeCount+=1)}return[...o.values()].sort((l,i)=>i.changeCount-l.changeCount||l.module.localeCompare(i.module)||l.label.localeCompare(i.label))}var N=["create","update","replace","delete","forget","read"];function P(){return{create:0,update:0,replace:0,delete:0,forget:0,read:0,"no-op":0}}function xe(e,t){let r=P();for(let n of Object.keys(r))r[n]=e[n]+t[n];return r}function L(e){return e.create+e.update+e.replace+e.delete+e.forget}function re(e){return e.delete+e.replace}var O=class extends Error{};function we(e){let t=e??[];if(t.length===0||t.length===1&&t[0]==="no-op")return{action:"no-op",createBeforeDestroy:!1};if(t.length===1){let a=t[0];if(a==="create"||a==="read"||a==="update"||a==="delete"||a==="forget")return{action:a,createBeforeDestroy:!1}}let r=t.includes("create"),n=t.includes("delete");return r&&n?{action:"replace",createBeforeDestroy:t[0]==="create"}:n?{action:"delete",createBeforeDestroy:!1}:r?{action:"create",createBeforeDestroy:!1}:t.includes("forget")?{action:"forget",createBeforeDestroy:!1}:{action:"update",createBeforeDestroy:!1}}function ft(e){if(!e)return"";let t=e.split("/");return t[t.length-1]??""}function ke(e,t){let r=e.change??{},{action:n,createBeforeDestroy:a}=we(r.actions),{attrs:o,unchangedCount:d,truncated:c}=he(r.before,r.after,r.after_unknown,r.before_sensitive,r.after_sensitive,{replacePaths:r.replace_paths??[],maxAttrs:t}),l=e.module_address??"",i={address:e.address??"(unknown)",module:l,type:e.type??"",name:e.name??"",mode:e.mode==="data"?"data":"managed",provider:ft(e.provider_name),action:n,createBeforeDestroy:a,attrs:o,unchangedCount:d,attrsTruncated:c,forcesReplacementPaths:o.filter(u=>u.forcesReplacement).map(u=>u.path)};return e.index!==void 0&&(i.index=e.index),e.action_reason&&(i.actionReason=e.action_reason),e.previous_address&&e.previous_address!==e.address&&(i.previousAddress=e.previous_address),r.importing?.id&&(i.importId=r.importing.id),e.deposed&&(i.deposed=e.deposed),i}function gt(e,t){let{action:r}=we(t.actions),n=T(t.before_sensitive)||T(t.after_sensitive),a=t.after_unknown===!0;return{name:e,action:r,before:n?void 0:t.before,after:n||a?void 0:t.after,sensitive:n,unknown:a}}var ye={delete:0,replace:1,forget:2,update:3,create:4,read:5,"no-op":6};function $e(e,t){if(!y(e))throw new O("Plan JSON root is not an object.");let r=e;if(!Array.isArray(r.resource_changes))throw r.values!==void 0?new O("This file looks like terraform state, not a plan. Run `terraform show -json <planfile>` against a saved plan (`terraform plan -out=tfplan`), not `terraform show -json` with no argument."):new O("Plan JSON has no `resource_changes` array. Expected the output of `terraform show -json <planfile>`.");let n=t.maxAttrsPerResource??500,a=t.maxResources??2e3,o=t.includeDataSources??!1,d=P(),c=[];for(let g of r.resource_changes){let b=ke(g,n);d[b.action]+=1,b.action!=="no-op"&&(b.mode==="data"&&!o||c.push(b))}c.sort((g,b)=>{let w=ye[g.action]-ye[b.action];return w!==0?w:g.address.localeCompare(b.address)});let l=c.slice(0,a),i=[];if((t.includeDrift??!0)&&Array.isArray(r.resource_drift))for(let g of r.resource_drift){let b=ke(g,n);b.action!=="no-op"&&i.push(b)}let u=[];if(y(r.output_changes)){for(let[g,b]of Object.entries(r.output_changes)){let w=gt(g,b);w.action!=="no-op"&&u.push(w)}u.sort((g,b)=>g.name.localeCompare(b.name))}let f=(t.now??(()=>new Date))(),p={schema:2,label:t.label,slug:t.slug??J(t.label),terraformVersion:r.terraform_version??"unknown",formatVersion:r.format_version??"unknown",generatedAt:f.toISOString(),errored:r.errored===!0,counts:d,resources:l,drift:i,outputs:u,providers:ve(r.configuration,r.resource_changes),meta:t.meta??{}};return t.directory&&(p.directory=t.directory),t.workspace&&(p.workspace=t.workspace),r.timestamp&&(p.planTimestamp=r.timestamp),c.length>l.length&&(p.resourcesTruncated={shown:l.length,total:c.length}),p}import{createHash as At}from"node:crypto";var z=["terraform","github","aws"],W="terraform",Ae={terraform:"Terraform",github:"GitHub",aws:"AWS"};function Re(e){let t=(e??"").trim().toLowerCase();if(t==="")return W;if(z.includes(t))return t;throw new Error(`Invalid theme "${e}". Expected one of: ${z.join(", ")}.`)}var _e='ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace',Te='-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',Oe={"font-ui":Te,"font-mono":_e,bg:"#ffffff","bg-sunken":"#fafafa",surface:"#ffffff","surface-alt":"#f1f2f3",border:"#dedfe3","border-strong":"#b1b2b7",text:"#0c0c0e","text-muted":"#3b3d45","text-faint":"#656a76",accent:"#1060ff","accent-contrast":"#ffffff",focus:"#1060ff",link:"#1060ff",create:"#00781e",update:"#9e4b00",delete:"#c00005",replace:"#911ced",read:"#0c56e9",forget:"#656a76","create-bg":"#f2fbf6","update-bg":"#fff9e8","delete-bg":"#fff5f5","replace-bg":"#f9f2ff","read-bg":"#f2f8ff","forget-bg":"#f1f2f3","topbar-bg":"#0c0c0e","topbar-text":"#efeff1","topbar-muted":"#b2b6bd","topbar-border":"#3b3d45","topbar-link":"#8ac5ff",mark:"#a067da",shadow:"0 1px 1px rgba(101, 106, 118, 0.05), 0 2px 2px rgba(101, 106, 118, 0.05)",radius:"6px","radius-sm":"5px","radius-btn":"5px"},bt={...Oe,bg:"#15181e","bg-sunken":"#0d0e12",surface:"#15181e","surface-alt":"#1e2128",border:"#373a42","border-strong":"#656a76",text:"#efeff1","text-muted":"#c2c5cb","text-faint":"#8c909c",accent:"#2b89ff",focus:"#2b89ff",link:"#6aa9ff",create:"#4cc45a",update:"#f0a030",delete:"#ff6b70",replace:"#c18bff",read:"#6aa9ff",forget:"#8c909c","create-bg":"rgba(76, 196, 90, 0.12)","update-bg":"rgba(240, 160, 48, 0.12)","delete-bg":"rgba(255, 107, 112, 0.12)","replace-bg":"rgba(193, 139, 255, 0.12)","read-bg":"rgba(106, 169, 255, 0.12)","forget-bg":"rgba(140, 144, 156, 0.16)","topbar-bg":"#000000","topbar-border":"#373a42","topbar-link":"#6aa9ff",shadow:"0 1px 2px rgba(0, 0, 0, 0.5)"},Ee={"font-ui":Te,"font-mono":_e,bg:"#ffffff","bg-sunken":"#ffffff",surface:"#ffffff","surface-alt":"#f6f8fa",border:"#d1d9e0","border-strong":"#818b98",text:"#1f2328","text-muted":"#59636e","text-faint":"#6e7781",accent:"#0969da","accent-contrast":"#ffffff",focus:"#0969da",link:"#0969da",create:"#1a7f37",update:"#9a6700",delete:"#d1242f",replace:"#8250df",read:"#0969da",forget:"#59636e","create-bg":"#dafbe1","update-bg":"#fff8c5","delete-bg":"#ffebe9","replace-bg":"#fbefff","read-bg":"#ddf4ff","forget-bg":"#f6f8fa","topbar-bg":"#f6f8fa","topbar-text":"#1f2328","topbar-muted":"#59636e","topbar-border":"#d1d9e0","topbar-link":"#0969da",mark:"#1f2328",shadow:"0 1px 0 rgba(31, 35, 40, 0.04)",radius:"6px","radius-sm":"6px","radius-btn":"6px"},ht={...Ee,bg:"#0d1117","bg-sunken":"#0d1117",surface:"#0d1117","surface-alt":"#151b23",border:"#3d444d","border-strong":"#656c76",text:"#f0f6fc","text-muted":"#9198a1","text-faint":"#7d8590",accent:"#4493f8",focus:"#1f6feb",link:"#4493f8",create:"#3fb950",update:"#d29922",delete:"#f85149",replace:"#ab7df8",read:"#4493f8",forget:"#9198a1","create-bg":"rgba(46, 160, 67, 0.15)","update-bg":"rgba(187, 128, 9, 0.15)","delete-bg":"rgba(248, 81, 73, 0.15)","replace-bg":"rgba(171, 125, 248, 0.15)","read-bg":"rgba(56, 139, 253, 0.15)","forget-bg":"rgba(101, 108, 118, 0.2)","topbar-bg":"#010409","topbar-text":"#f0f6fc","topbar-muted":"#9198a1","topbar-border":"#3d444d","topbar-link":"#4493f8",mark:"#f0f6fc",shadow:"0 0 0 transparent"},Ie={"font-ui":'"Amazon Ember", "Open Sans", "Helvetica Neue", Roboto, Arial, sans-serif',"font-mono":'Monaco, Menlo, Consolas, "Courier Prime", Courier, "Courier New", monospace',bg:"#ffffff","bg-sunken":"#ffffff",surface:"#ffffff","surface-alt":"#f9f9fa",border:"#c6c6cd","border-strong":"#8c8c94",text:"#0f141a","text-muted":"#424650","text-faint":"#656871",accent:"#006ce0","accent-contrast":"#ffffff",focus:"#006ce0",link:"#006ce0",create:"#00802f",update:"#855900",delete:"#db0000",replace:"#7300e5",read:"#006ce0",forget:"#656871","create-bg":"#effff1","update-bg":"#fffef0","delete-bg":"#fff5f5","replace-bg":"#f7f0ff","read-bg":"#f0fbff","forget-bg":"#f3f3f7","topbar-bg":"#161d26","topbar-text":"#dedee3","topbar-muted":"#a4a4ad","topbar-border":"#424650","topbar-link":"#75cfff",mark:"#ff9900",shadow:"0 0 0 transparent",radius:"16px","radius-sm":"8px","radius-btn":"20px"},mt={...Ie,bg:"#161d26","bg-sunken":"#161d26",surface:"#161d26","surface-alt":"#1b232d",border:"#424650","border-strong":"#656871",text:"#dedee3","text-muted":"#c6c6cd","text-faint":"#8c8c94",accent:"#42b4ff","accent-contrast":"#0f141a",focus:"#42b4ff",link:"#42b4ff",create:"#2bb534",update:"#fbd332",delete:"#ff7a7a",replace:"#bf80ff",read:"#42b4ff",forget:"#a4a4ad","create-bg":"rgba(43, 181, 52, 0.12)","update-bg":"rgba(251, 211, 50, 0.1)","delete-bg":"rgba(255, 122, 122, 0.12)","replace-bg":"rgba(191, 128, 255, 0.12)","read-bg":"rgba(66, 180, 255, 0.12)","forget-bg":"rgba(164, 164, 173, 0.12)","topbar-bg":"#0f141a"},Ce={terraform:{light:Oe,dark:bt},github:{light:Ee,dark:ht},aws:{light:Ie,dark:mt}},vt=String.raw`
+import{spawn as or,spawnSync as sr}from"node:child_process";import{mkdtempSync as ir}from"node:fs";import{mkdir as Qe,readFile as cr,writeFile as et}from"node:fs/promises";import{tmpdir as lr}from"node:os";import{extname as dr,join as U,resolve as Y}from"node:path";import{pathToFileURL as ur}from"node:url";function w(e){return typeof e=="object"&&e!==null&&!Array.isArray(e)}function j(e,t){if(e===t)return!0;if(e===null||t===null||e===void 0||t===void 0||typeof e!=typeof t)return!1;if(Array.isArray(e)||Array.isArray(t))return!Array.isArray(e)||!Array.isArray(t)||e.length!==t.length?!1:e.every((r,n)=>j(r,t[n]));if(typeof e=="object"){let r=e,n=t,a=Object.keys(r),o=Object.keys(n);return a.length!==o.length?!1:a.every(d=>Object.hasOwn(n,d)&&j(r[d],n[d]))}return!1}var lt=/^[A-Za-z_][A-Za-z0-9_]*$/;function he(e){let t="";for(let r of e)typeof r=="number"?t+=`[${r}]`:lt.test(r)?t+=t===""?r:`.${r}`:t+=`[${JSON.stringify(r)}]`;return t}function J(e){return e.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,80)||"workspace"}function be(e,t){if(!t.has(e))return t.add(e),e;for(let r=2;;r++){let n=`${e}-${r}`;if(!t.has(n))return t.add(n),n}}function B(e){if(typeof e!="string"||e.length>2048)return;let t;try{t=new URL(e.trim())}catch{return}if(!(t.protocol!=="https:"&&t.protocol!=="http:")&&!(t.username||t.password))return t.href.replace(/[()<>[\]\s"'`]/g,r=>encodeURIComponent(r).replace(/[()']/g,n=>`%${n.charCodeAt(0).toString(16).toUpperCase()}`))}function me(e){return e.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;")}function re(e,t){return e.length<=t?e:`${e.slice(0,Math.max(0,t-1))}\u2026`}var dt=12,ut=500;function R(e,t){return e===!0?!0:e===!1||e===null||e===void 0?!1:Array.isArray(e)?typeof t=="number"?e[t]??!1:!1:w(e)&&Object.hasOwn(e,String(t))?e[String(t)]:!1}var pt=64;function O(e,t=0){return e===!0?!0:e===!1||e===null||e===void 0?!1:t>=pt?!0:Array.isArray(e)?e.some(r=>O(r,t+1)):w(e)?Object.values(e).some(r=>O(r,t+1)):!1}function ve(e){return w(e)||Array.isArray(e)}function ft(e,t){let r=e===void 0,n=t===void 0;return r&&!n?"add":!r&&n?"remove":"update"}function gt(e,t){return t.some(r=>r.length>0&&r.length<=e.length&&r.every((n,a)=>String(n)===String(e[a])))}function xe(e,t,r,n,a,o={}){let d=o.replacePaths??[],i=o.maxDepth??dt,c=o.maxAttrs??ut,l=[],p=!1,g=(f,b,x,S,C,A)=>{if(l.length>=c){p=!0;return}let I=O(C),V=O(A);l.push({path:he(f),segments:[...f],kind:S?b===void 0?"add":"update":ft(b,x),before:I?void 0:b,after:V||S?void 0:x,beforeSensitive:I,afterSensitive:V,unknown:S,forcesReplacement:gt(f,d)})},u=(f,b,x,S,C,A,I)=>{if(p)return;let V=S===!0,ot=C===!0,st=A===!0;if(V){g(f,b,x,!0,C,A);return}if(ot||st){j(b,x)||g(f,b,x,!1,C,A);return}if(!ve(b)&&!ve(x)||I>=i){j(b,x)||g(f,b,x,!1,C,A);return}let Z=Array.isArray(b),Q=Array.isArray(x),ee=w(b),te=w(x),it=(Z||b==null)&&(Q||x==null)&&(Z||Q),ct=(ee||b==null)&&(te||x==null)&&(ee||te);if(it){let T=Z?b:[],_=Q?x:[],W=Math.max(T.length,_.length);for(let h=0;h<W;h++){if(p)return;u([...f,h],h<T.length?T[h]:void 0,h<_.length?_[h]:void 0,R(S,h),R(C,h),R(A,h),I+1)}return}if(ct){let T=ee?b:{},_=te?x:{},W=new Set([...Object.keys(T),...Object.keys(_)]);if(w(S))for(let h of Object.keys(S))W.add(h);for(let h of[...W].sort()){if(p)return;u([...f,h],Object.hasOwn(T,h)?T[h]:void 0,Object.hasOwn(_,h)?_[h]:void 0,R(S,h),R(C,h),R(A,h),I+1)}return}j(b,x)||g(f,b,x,!1,C,A)},v=w(e)?e:{},y=w(t)?t:{},$=new Set([...Object.keys(v),...Object.keys(y)]);if(w(r))for(let f of Object.keys(r))$.add(f);let k=0;for(let f of[...$].sort()){let b=l.length;u([f],Object.hasOwn(v,f)?v[f]:void 0,Object.hasOwn(y,f)?y[f]:void 0,R(r,f),R(n,f),R(a,f),1),l.length===b&&!p&&k++}return{attrs:l,unchangedCount:k,truncated:p}}var ht=/(secret|password|passwd|token|credential|private|auth|api[_-]?key|access[_-]?key|client[_-]?secret|session|signature|certificate)/i,bt=200;function mt(e,t){if(ht.test(e))return{name:e,redacted:!0,computed:!1};if(w(t)){let r=t;if(Object.hasOwn(r,"constant_value")){let n=r.constant_value,a=typeof n=="string"?n:JSON.stringify(n);return a!==void 0&&a.length>bt?{name:e,redacted:!1,computed:!0}:{name:e,redacted:!1,computed:!1,value:n??null}}if(Array.isArray(r.references)&&r.references.length>0)return{name:e,redacted:!1,computed:!0,references:r.references}}return{name:e,redacted:!1,computed:!0}}function ke(e,t,r){if(e){for(let n of e.resources??[])!n.address||!n.provider_config_key||r.set(`${t}${n.address}`,n.provider_config_key);for(let[n,a]of Object.entries(e.module_calls??{}))ke(a?.module,`${t}module.${n}.`,r)}}function vt(e){return e.replace(/\[[^\]]*\]$/,"")}function xt(e,t){return t?`${e}.${t}`:e}function we(e,t){let r=w(e)?e:{},n=r.provider_config??{},a=t,o=new Map;for(let[c,l]of Object.entries(n)){let p=l.name??c.split(":").pop()?.split(".")[0]??c,g={key:c,name:p,label:xt(p,l.alias),fullName:l.full_name??"",module:l.module_address??"",settings:Object.entries(l.expressions??{}).map(([u,v])=>mt(u,v)).sort((u,v)=>u.name.localeCompare(v.name)),resourceCount:0,changeCount:0,inferred:!1};l.alias&&(g.alias=l.alias),l.version_constraint&&(g.versionConstraint=l.version_constraint),o.set(c,g)}let d=new Map;ke(r.root_module,"",d);let i=c=>{for(let[l,p]of o)if(p.name===c&&!p.alias&&p.module==="")return l;for(let[l,p]of o)if(p.name===c)return l};for(let c of a){let l=c.address;if(!l)continue;let p=(c.provider_name??"").split("/").pop()??"",g=d.get(vt(l)),u=g&&o.has(g)?g:void 0;u??=i(p),u===void 0&&(u=p||"(unknown)",o.has(u)||o.set(u,{key:u,name:p||"(unknown)",label:p||"(unknown)",fullName:c.provider_name??"",module:"",settings:[],resourceCount:0,changeCount:0,inferred:!0}));let v=o.get(u);!v.fullName&&c.provider_name&&(v.fullName=c.provider_name),v.resourceCount+=1;let y=c.change?.actions??[];y.length===0||y.length===1&&y[0]==="no-op"||(v.changeCount+=1)}return[...o.values()].sort((c,l)=>l.changeCount-c.changeCount||c.module.localeCompare(l.module)||c.label.localeCompare(l.label))}var L=["create","update","replace","delete","forget","read"];function D(){return{create:0,update:0,replace:0,delete:0,forget:0,read:0,"no-op":0}}function ye(e,t){let r=D();for(let n of Object.keys(r))r[n]=e[n]+t[n];return r}function N(e){return e.create+e.update+e.replace+e.delete+e.forget}function ne(e){return e.delete+e.replace}var E=class extends Error{};function Ae(e){let t=e??[];if(t.length===0||t.length===1&&t[0]==="no-op")return{action:"no-op",createBeforeDestroy:!1};if(t.length===1){let a=t[0];if(a==="create"||a==="read"||a==="update"||a==="delete"||a==="forget")return{action:a,createBeforeDestroy:!1}}let r=t.includes("create"),n=t.includes("delete");return r&&n?{action:"replace",createBeforeDestroy:t[0]==="create"}:n?{action:"delete",createBeforeDestroy:!1}:r?{action:"create",createBeforeDestroy:!1}:t.includes("forget")?{action:"forget",createBeforeDestroy:!1}:{action:"update",createBeforeDestroy:!1}}function kt(e){if(!e)return"";let t=e.split("/");return t[t.length-1]??""}function $e(e,t){let r=e.change??{},{action:n,createBeforeDestroy:a}=Ae(r.actions),{attrs:o,unchangedCount:d,truncated:i}=xe(r.before,r.after,r.after_unknown,r.before_sensitive,r.after_sensitive,{replacePaths:r.replace_paths??[],maxAttrs:t}),c=e.module_address??"",l={address:e.address??"(unknown)",module:c,type:e.type??"",name:e.name??"",mode:e.mode==="data"?"data":"managed",provider:kt(e.provider_name),action:n,createBeforeDestroy:a,attrs:o,unchangedCount:d,attrsTruncated:i,forcesReplacementPaths:o.filter(p=>p.forcesReplacement).map(p=>p.path)};return e.index!==void 0&&(l.index=e.index),e.action_reason&&(l.actionReason=e.action_reason),e.previous_address&&e.previous_address!==e.address&&(l.previousAddress=e.previous_address),r.importing?.id&&(l.importId=r.importing.id),e.deposed&&(l.deposed=e.deposed),l}function wt(e,t){let{action:r}=Ae(t.actions),n=O(t.before_sensitive)||O(t.after_sensitive),a=t.after_unknown===!0;return{name:e,action:r,before:n?void 0:t.before,after:n||a?void 0:t.after,sensitive:n,unknown:a}}var Se={delete:0,replace:1,forget:2,update:3,create:4,read:5,"no-op":6};function Ce(e,t){let r=Se[e.action]-Se[t.action];return r!==0?r:e.address.localeCompare(t.address)}function Re(e,t){if(!w(e))throw new E("Plan JSON root is not an object.");let r=e;if(!Array.isArray(r.resource_changes))throw r.values!==void 0?new E("This file looks like terraform state, not a plan. Run `terraform show -json <planfile>` against a saved plan (`terraform plan -out=tfplan`), not `terraform show -json` with no argument."):new E("Plan JSON has no `resource_changes` array. Expected the output of `terraform show -json <planfile>`.");let n=t.maxAttrsPerResource??500,a=t.maxResources??2e3,o=t.includeDataSources??!1,d=D(),i=[],c=[];for(let $ of r.resource_changes){let k=$e($,n);d[k.action]+=1,k.action!=="no-op"&&(k.mode==="data"||k.action==="read"?c.push(k):i.push(k))}i.sort(Ce),c.sort(Ce);let l=i.slice(0,a),p=c.slice(0,a),g=[];if((t.includeDrift??!0)&&Array.isArray(r.resource_drift))for(let $ of r.resource_drift){let k=$e($,n);k.action!=="no-op"&&g.push(k)}let u=[];if(w(r.output_changes)){for(let[$,k]of Object.entries(r.output_changes)){let f=wt($,k);f.action!=="no-op"&&u.push(f)}u.sort(($,k)=>$.name.localeCompare(k.name))}let v=(t.now??(()=>new Date))(),y={schema:2,label:t.label,slug:t.slug??J(t.label),terraformVersion:r.terraform_version??"unknown",formatVersion:r.format_version??"unknown",generatedAt:v.toISOString(),errored:r.errored===!0,counts:d,resources:l,dataReads:p,drift:g,outputs:u,providers:we(r.configuration,r.resource_changes),meta:t.meta??{}};return o&&(y.dataReadsInMarkdown=!0),t.directory&&(y.directory=t.directory),t.workspace&&(y.workspace=t.workspace),r.timestamp&&(y.planTimestamp=r.timestamp),i.length>l.length&&(y.resourcesTruncated={shown:l.length,total:i.length}),y}import{createHash as jt}from"node:crypto";var z=["terraform","github","aws"],q="terraform",Oe={terraform:"Terraform",github:"GitHub",aws:"AWS"};function Ee(e){let t=(e??"").trim().toLowerCase();if(t==="")return q;if(z.includes(t))return t;throw new Error(`Invalid theme "${e}". Expected one of: ${z.join(", ")}.`)}var Ie='ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace',je='-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',Ne={"font-ui":je,"font-mono":Ie,bg:"#ffffff","bg-sunken":"#fafafa",surface:"#ffffff","surface-alt":"#f1f2f3",border:"#dedfe3","border-strong":"#b1b2b7",text:"#0c0c0e","text-muted":"#3b3d45","text-faint":"#656a76",accent:"#1060ff","accent-contrast":"#ffffff",focus:"#1060ff",link:"#1060ff",create:"#00781e",update:"#9e4b00",delete:"#c00005",replace:"#911ced",read:"#0c56e9",forget:"#656a76","create-bg":"#f2fbf6","update-bg":"#fff9e8","delete-bg":"#fff5f5","replace-bg":"#f9f2ff","read-bg":"#f2f8ff","forget-bg":"#f1f2f3","topbar-bg":"#0c0c0e","topbar-text":"#efeff1","topbar-muted":"#b2b6bd","topbar-border":"#3b3d45","topbar-link":"#8ac5ff",mark:"#a067da",shadow:"0 1px 1px rgba(101, 106, 118, 0.05), 0 2px 2px rgba(101, 106, 118, 0.05)",radius:"6px","radius-sm":"5px","radius-btn":"5px"},yt={...Ne,bg:"#15181e","bg-sunken":"#0d0e12",surface:"#15181e","surface-alt":"#1e2128",border:"#373a42","border-strong":"#656a76",text:"#efeff1","text-muted":"#c2c5cb","text-faint":"#8c909c",accent:"#2b89ff",focus:"#2b89ff",link:"#6aa9ff",create:"#4cc45a",update:"#f0a030",delete:"#ff6b70",replace:"#c18bff",read:"#6aa9ff",forget:"#8c909c","create-bg":"rgba(76, 196, 90, 0.12)","update-bg":"rgba(240, 160, 48, 0.12)","delete-bg":"rgba(255, 107, 112, 0.12)","replace-bg":"rgba(193, 139, 255, 0.12)","read-bg":"rgba(106, 169, 255, 0.12)","forget-bg":"rgba(140, 144, 156, 0.16)","topbar-bg":"#000000","topbar-border":"#373a42","topbar-link":"#6aa9ff",shadow:"0 1px 2px rgba(0, 0, 0, 0.5)"},Pe={"font-ui":je,"font-mono":Ie,bg:"#ffffff","bg-sunken":"#ffffff",surface:"#ffffff","surface-alt":"#f6f8fa",border:"#d1d9e0","border-strong":"#818b98",text:"#1f2328","text-muted":"#59636e","text-faint":"#6e7781",accent:"#0969da","accent-contrast":"#ffffff",focus:"#0969da",link:"#0969da",create:"#1a7f37",update:"#9a6700",delete:"#d1242f",replace:"#8250df",read:"#0969da",forget:"#59636e","create-bg":"#dafbe1","update-bg":"#fff8c5","delete-bg":"#ffebe9","replace-bg":"#fbefff","read-bg":"#ddf4ff","forget-bg":"#f6f8fa","topbar-bg":"#f6f8fa","topbar-text":"#1f2328","topbar-muted":"#59636e","topbar-border":"#d1d9e0","topbar-link":"#0969da",mark:"#1f2328",shadow:"0 1px 0 rgba(31, 35, 40, 0.04)",radius:"6px","radius-sm":"6px","radius-btn":"6px"},$t={...Pe,bg:"#0d1117","bg-sunken":"#0d1117",surface:"#0d1117","surface-alt":"#151b23",border:"#3d444d","border-strong":"#656c76",text:"#f0f6fc","text-muted":"#9198a1","text-faint":"#7d8590",accent:"#4493f8",focus:"#1f6feb",link:"#4493f8",create:"#3fb950",update:"#d29922",delete:"#f85149",replace:"#ab7df8",read:"#4493f8",forget:"#9198a1","create-bg":"rgba(46, 160, 67, 0.15)","update-bg":"rgba(187, 128, 9, 0.15)","delete-bg":"rgba(248, 81, 73, 0.15)","replace-bg":"rgba(171, 125, 248, 0.15)","read-bg":"rgba(56, 139, 253, 0.15)","forget-bg":"rgba(101, 108, 118, 0.2)","topbar-bg":"#010409","topbar-text":"#f0f6fc","topbar-muted":"#9198a1","topbar-border":"#3d444d","topbar-link":"#4493f8",mark:"#f0f6fc",shadow:"0 0 0 transparent"},Le={"font-ui":'"Amazon Ember", "Open Sans", "Helvetica Neue", Roboto, Arial, sans-serif',"font-mono":'Monaco, Menlo, Consolas, "Courier Prime", Courier, "Courier New", monospace',bg:"#ffffff","bg-sunken":"#ffffff",surface:"#ffffff","surface-alt":"#f9f9fa",border:"#c6c6cd","border-strong":"#8c8c94",text:"#0f141a","text-muted":"#424650","text-faint":"#656871",accent:"#006ce0","accent-contrast":"#ffffff",focus:"#006ce0",link:"#006ce0",create:"#00802f",update:"#855900",delete:"#db0000",replace:"#7300e5",read:"#006ce0",forget:"#656871","create-bg":"#effff1","update-bg":"#fffef0","delete-bg":"#fff5f5","replace-bg":"#f7f0ff","read-bg":"#f0fbff","forget-bg":"#f3f3f7","topbar-bg":"#161d26","topbar-text":"#dedee3","topbar-muted":"#a4a4ad","topbar-border":"#424650","topbar-link":"#75cfff",mark:"#ff9900",shadow:"0 0 0 transparent",radius:"16px","radius-sm":"8px","radius-btn":"20px"},St={...Le,bg:"#161d26","bg-sunken":"#161d26",surface:"#161d26","surface-alt":"#1b232d",border:"#424650","border-strong":"#656871",text:"#dedee3","text-muted":"#c6c6cd","text-faint":"#8c8c94",accent:"#42b4ff","accent-contrast":"#0f141a",focus:"#42b4ff",link:"#42b4ff",create:"#2bb534",update:"#fbd332",delete:"#ff7a7a",replace:"#bf80ff",read:"#42b4ff",forget:"#a4a4ad","create-bg":"rgba(43, 181, 52, 0.12)","update-bg":"rgba(251, 211, 50, 0.1)","delete-bg":"rgba(255, 122, 122, 0.12)","replace-bg":"rgba(191, 128, 255, 0.12)","read-bg":"rgba(66, 180, 255, 0.12)","forget-bg":"rgba(164, 164, 173, 0.12)","topbar-bg":"#0f141a"},Te={terraform:{light:Ne,dark:yt},github:{light:Pe,dark:$t},aws:{light:Le,dark:St}},Ct=String.raw`
 [data-skin="terraform"] .tab .n { opacity: 1; background: var(--forget-bg); border-radius: 5px; padding: 1px 6px; }
 [data-skin="terraform"] .tag { font-family: var(--font-ui); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: capitalize; border-radius: 5px; }
 [data-skin="terraform"] .pill, [data-skin="terraform"] .stat { border-radius: 5px; }
@@ -7,7 +7,7 @@ import{spawn as Kt,spawnSync as Ft}from"node:child_process";import{mkdtempSync a
 [data-skin="terraform"] .banner { border-left-width: 1px; border-radius: 6px; border-color: rgba(187, 90, 0, 0.35); }
 [data-skin="terraform"] .banner.danger { border-color: rgba(229, 34, 40, 0.35); }
 [data-skin="terraform"] .module > h3 { border-bottom-style: solid; }
-`,xt=String.raw`
+`,At=String.raw`
 [data-skin="github"] .ws-head h1 { font-weight: 600; letter-spacing: 0; }
 [data-skin="github"] .tab { font-size: 14px; font-weight: 400; color: var(--text); border-radius: 0; }
 [data-skin="github"] .tab:hover { background: none; border-bottom-color: var(--border); }
@@ -43,9 +43,9 @@ import{spawn as Kt,spawnSync as Ft}from"node:child_process";import{mkdtempSync a
 [data-skin="github"] .ws-link.active { background: rgba(129, 139, 152, 0.1); border-color: transparent; box-shadow: none; }
 [data-skin="github"] .ws-link.active::before { content: ""; position: absolute; left: -1px; top: 8px; bottom: 8px; width: 4px; border-radius: 6px; background: var(--accent); }
 [data-skin="github"] .module > h3 { font-family: var(--font-ui); font-size: 14px; color: var(--text); border-bottom: 1px solid var(--border); }
-`,kt=String.raw`
+`,Rt=String.raw`
 [data-skin="aws"] .ws-head h1 { font-size: 24px; font-weight: 700; letter-spacing: 0; }
-[data-skin="aws"] .tab { position: relative; font-size: 16px; font-weight: 700; border-bottom-width: 4px; margin-bottom: -2px; border-radius: 0; }
+[data-skin="aws"] .tab { position: relative; font-size: 16px; font-weight: 700; border-bottom-width: 4px; border-radius: 0; }
 [data-skin="aws"] .tab:hover { background: none; color: var(--accent); }
 [data-skin="aws"] .tab[aria-selected="true"] { background: none; color: var(--accent); border-bottom-color: var(--accent); }
 [data-skin="aws"] .tab + .tab::before { content: ""; position: absolute; left: 0; top: 25%; height: 50%; border-left: 1px solid var(--border); }
@@ -68,15 +68,15 @@ import{spawn as Kt,spawnSync as Ft}from"node:child_process";import{mkdtempSync a
 [data-skin="aws"] .ws-link:hover .name { color: var(--accent); }
 [data-skin="aws"] .ws-link.active .name { color: var(--accent); font-weight: 700; }
 [data-skin="aws"] .module > h3 { font-family: var(--font-ui); font-size: 18px; font-weight: 700; color: var(--text); border-bottom: none; }
-`;function je(){return[vt,xt,kt].map(e=>e.trim()).join(`
+`;function De(){return[Ct,At,Rt].map(e=>e.trim()).join(`
 
-`)}function Se(e,t){let r=Object.entries(t).map(([n,a])=>`  --${n}: ${a};`).join(`
+`)}function _e(e,t){let r=Object.entries(t).map(([n,a])=>`  --${n}: ${a};`).join(`
 `);return`${e} {
 ${r}
-}`}function Ne(){let e=[];for(let t of z){let r=t===W?`:root, [data-skin="${t}"]`:`[data-skin="${t}"]`;e.push(Se(r,Ce[t].light)),e.push(Se(`[data-skin="${t}"][data-theme="dark"]`,Ce[t].dark))}return e.join(`
+}`}function ze(){let e=[];for(let t of z){let r=t===q?`:root, [data-skin="${t}"]`:`[data-skin="${t}"]`;e.push(_e(r,Te[t].light)),e.push(_e(`[data-skin="${t}"][data-theme="dark"]`,Te[t].dark))}return e.join(`
 
-`)}var Pe="(known after apply)",ae="(sensitive value)",D={create:"+",update:"~",delete:"-",replace:"\xB1",read:"<=",forget:"\u2298","no-op":" "},B={create:"to add",update:"to change",delete:"to destroy",replace:"to replace",read:"to read",forget:"to forget","no-op":"unchanged"},oe={create:"create",update:"update",delete:"destroy",replace:"replace",read:"read",forget:"forget","no-op":"no change"},yt={replace_because_tainted:"resource is tainted, so it must be replaced",replace_because_cannot_update:"an immutable attribute changed, so it must be replaced",replace_by_request:"replacement was requested with -replace",replace_by_triggers:"a replace_triggered_by reference changed",delete_because_no_resource_config:"the resource block was removed from the configuration",delete_because_no_module:"the containing module call was removed",delete_because_wrong_repetition:"count/for_each repetition changed",delete_because_count_index:"the count index is out of range",delete_because_each_key:"the for_each key no longer exists",delete_because_no_move_target:"the move target does not exist",read_because_config_unknown:"the configuration contains unknown values",read_because_dependency_pending:"a dependency has pending changes",read_because_check_nested:"read as part of a check block"};function se(e){if(e)return yt[e]??e.replace(/_/g," ")}var wt=2e4;function $t(e){if(e.length>wt)return;let t=e.trim();if(t.startsWith("{")||t.startsWith("["))try{let r=JSON.parse(t);if(typeof r=="object"&&r!==null)return JSON.stringify(r,null,2)}catch{}if(e.includes(`
-`))return e}function K(e,t={}){let r=t.maxLength??400;if(e===void 0||e===null)return"null";let n;return typeof e=="string"?n=(t.expand?$t(e):void 0)??JSON.stringify(e):n=t.pretty?JSON.stringify(e,null,2):JSON.stringify(e),te(n,r)}function ie(e){return e.kind==="add"?"+":e.kind==="remove"?"-":"~"}var Rr=1024*1024;function F(e){let t=N.filter(r=>r!=="read"&&e[r]>0).map(r=>`${e[r]} ${B[r]}`);return t.length>0?t.join(", "):"no changes"}var ce=String.raw`
+`)}var Me="(known after apply)",oe="(sensitive value)",M={create:"+",update:"~",delete:"-",replace:"\xB1",read:"<=",forget:"\u2298","no-op":" "},K={create:"to add",update:"to change",delete:"to destroy",replace:"to replace",read:"to read",forget:"to forget","no-op":"unchanged"},se={create:"create",update:"update",delete:"destroy",replace:"replace",read:"read",forget:"forget","no-op":"no change"},Tt={replace_because_tainted:"resource is tainted, so it must be replaced",replace_because_cannot_update:"an immutable attribute changed, so it must be replaced",replace_by_request:"replacement was requested with -replace",replace_by_triggers:"a replace_triggered_by reference changed",delete_because_no_resource_config:"the resource block was removed from the configuration",delete_because_no_module:"the containing module call was removed",delete_because_wrong_repetition:"count/for_each repetition changed",delete_because_count_index:"the count index is out of range",delete_because_each_key:"the for_each key no longer exists",delete_because_no_move_target:"the move target does not exist",read_because_config_unknown:"the configuration contains unknown values",read_because_dependency_pending:"a dependency has pending changes",read_because_check_nested:"read as part of a check block"};function ie(e){if(e)return Tt[e]??e.replace(/_/g," ")}var _t=2e4;function Ot(e){if(e.length>_t)return;let t=e.trim();if(t.startsWith("{")||t.startsWith("["))try{let r=JSON.parse(t);if(typeof r=="object"&&r!==null)return JSON.stringify(r,null,2)}catch{}if(e.includes(`
+`))return e}function F(e,t={}){let r=t.maxLength??400;if(e===void 0||e===null)return"null";let n;return typeof e=="string"?n=(t.expand?Ot(e):void 0)??JSON.stringify(e):n=t.pretty?JSON.stringify(e,null,2):JSON.stringify(e),re(n,r)}function ce(e){return e.kind==="add"?"+":e.kind==="remove"?"-":"~"}var Mr=1024*1024;function G(e){let t=L.filter(r=>r!=="read"&&e[r]>0).map(r=>`${e[r]} ${K[r]}`);return t.length>0?t.join(", "):"no changes"}var le=String.raw`
 (function () {
   "use strict";
 
@@ -172,11 +172,19 @@ ${r}
 
   var AUTO_OPEN_LIMIT = 12;
 
+  // Search, the action filter and "Expand all" only ever act on the Changes
+  // panel; outputs, drift and data reads are not what they are filtering.
+  function changesPanel(section) {
+    return section.querySelector('[role="tabpanel"][data-panel="changes"]');
+  }
+
   function applyFilters(section) {
-    var input = section.querySelector(".search");
+    var panel = changesPanel(section);
+    if (!panel) return;
+    var input = panel.querySelector(".search");
     var query = input ? input.value.trim().toLowerCase() : "";
     var filter = section.getAttribute("data-filter") || "all";
-    var resources = section.querySelectorAll(".res");
+    var resources = panel.querySelectorAll(".res");
     var visible = 0;
     var i;
 
@@ -190,7 +198,7 @@ ${r}
       if (show) visible++;
     }
 
-    var groups = section.querySelectorAll(".module");
+    var groups = panel.querySelectorAll(".module");
     for (i = 0; i < groups.length; i++) {
       groups[i].hidden = groups[i].querySelectorAll(".res:not([hidden])").length === 0;
     }
@@ -203,12 +211,116 @@ ${r}
       }
     }
 
-    var empty = section.querySelector(".no-results");
+    var empty = panel.querySelector(".no-results");
     if (empty) empty.style.display = visible === 0 ? "block" : "none";
   }
 
+  /* ---------- section tabs ---------- */
+
+  // Every workspace renders Changes; any other tab exists only when its
+  // section has something in it.
+  var DEFAULT_TAB = "changes";
+
+  function findTab(section, name) {
+    var tabs = section.querySelectorAll('[role="tab"]');
+    for (var i = 0; i < tabs.length; i++) {
+      if (tabs[i].getAttribute("data-tab") === name) return tabs[i];
+    }
+    return null;
+  }
+
+  function currentTab(section) {
+    var tab = section.querySelector('[role="tab"][aria-selected="true"]');
+    return tab ? tab.getAttribute("data-tab") : DEFAULT_TAB;
+  }
+
+  // The tab row scrolls sideways on a narrow screen; bring the selected tab
+  // into it without scrolling the page.
+  function revealTab(tab) {
+    var row = tab.parentNode;
+    if (!row || row.scrollWidth <= row.clientWidth) return;
+    var left = tab.offsetLeft;
+    var right = left + tab.offsetWidth;
+    if (left < row.scrollLeft) row.scrollLeft = left;
+    else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth;
+  }
+
+  // Show one panel. A tab this workspace does not have - a stale link, or a
+  // section that is empty in this plan - falls back to Changes, so the page is
+  // never left without a panel. Returns the tab actually shown.
+  function selectTab(section, name) {
+    var chosen = findTab(section, name) || findTab(section, DEFAULT_TAB);
+    if (!chosen) return currentTab(section);
+    var wanted = chosen.getAttribute("data-tab");
+    var tabs = section.querySelectorAll('[role="tab"]');
+    var i;
+    for (i = 0; i < tabs.length; i++) {
+      var on = tabs[i] === chosen;
+      tabs[i].setAttribute("aria-selected", on ? "true" : "false");
+      tabs[i].setAttribute("tabindex", on ? "0" : "-1");
+    }
+    var panels = section.querySelectorAll('[role="tabpanel"]');
+    for (i = 0; i < panels.length; i++) {
+      panels[i].hidden = panels[i].getAttribute("data-panel") !== wanted;
+    }
+    revealTab(chosen);
+    return wanted;
+  }
+
+  /* ---------- links: #<workspace>/<tab>/<anchor> ---------- */
+
+  function hashFor(slug, tab, anchor) {
+    var hash = "#" + encodeURIComponent(slug) + "/" + encodeURIComponent(tab);
+    return anchor ? hash + "/" + encodeURIComponent(anchor) : hash;
+  }
+
+  function writeHash(section) {
+    if (!window.history || !window.history.replaceState) return;
+    window.history.replaceState(null, "", hashFor(section.getAttribute("data-ws"), currentTab(section)));
+  }
+
+  // Split a location hash into workspace, tab and anchor. Pure string work
+  // with no DOM access, so the test suite can run it on its own. The longest
+  // workspace slug that matches whole wins, so a slug containing "/" survives.
+  // A hash that names no workspace comes back as a bare anchor: older reports
+  // linked "#<resource-anchor>".
+  function parseHash(hash, slugs) {
+    var raw = String(hash || "").replace(/^#/, "");
+    try { raw = decodeURIComponent(raw); } catch (e) { /* malformed escape: keep it raw */ }
+    var ws = "";
+    for (var i = 0; i < slugs.length; i++) {
+      var slug = slugs[i];
+      if (slug && slug.length > ws.length && (raw === slug || raw.indexOf(slug + "/") === 0)) ws = slug;
+    }
+    if (!ws) return { ws: "", tab: "", anchor: raw };
+    var rest = raw.slice(ws.length + 1);
+    var cut = rest.indexOf("/");
+    if (cut === -1) return { ws: ws, tab: rest, anchor: "" };
+    return { ws: ws, tab: rest.slice(0, cut), anchor: rest.slice(cut + 1) };
+  }
+
+  /* ---------- wiring ---------- */
+
+  function onTabKey(section, event) {
+    var tabs = section.querySelectorAll('[role="tab"]');
+    var index = 0;
+    for (var i = 0; i < tabs.length; i++) {
+      if (tabs[i] === event.currentTarget) index = i;
+    }
+    var next;
+    if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    tabs[next].focus();
+    tabs[next].click();
+  }
+
   function wireSection(section) {
-    var input = section.querySelector(".search");
+    var panel = changesPanel(section);
+    var input = panel ? panel.querySelector(".search") : null;
     if (input) {
       input.addEventListener("input", function () { applyFilters(section); });
       input.addEventListener("keydown", function (event) {
@@ -216,7 +328,7 @@ ${r}
       });
     }
 
-    var pills = section.querySelectorAll(".pill");
+    var pills = panel ? panel.querySelectorAll(".pill") : [];
     for (var i = 0; i < pills.length; i++) {
       pills[i].addEventListener("click", function (event) {
         var pill = event.currentTarget;
@@ -224,37 +336,27 @@ ${r}
         var current = section.getAttribute("data-filter") || "all";
         var next = current === value ? "all" : value;
         section.setAttribute("data-filter", next);
-        var all = section.querySelectorAll(".pill");
-        for (var j = 0; j < all.length; j++) {
-          all[j].setAttribute("aria-pressed", all[j].getAttribute("data-filter") === next ? "true" : "false");
+        for (var j = 0; j < pills.length; j++) {
+          pills[j].setAttribute("aria-pressed", pills[j].getAttribute("data-filter") === next ? "true" : "false");
         }
         applyFilters(section);
       });
     }
 
-    var tabs = section.querySelectorAll(".tab");
+    var tabs = section.querySelectorAll('[role="tab"]');
     for (var t = 0; t < tabs.length; t++) {
       tabs[t].addEventListener("click", function (event) {
-        var wanted = event.currentTarget.getAttribute("data-tab");
-        var buttons = section.querySelectorAll(".tab");
-        for (var b = 0; b < buttons.length; b++) {
-          buttons[b].setAttribute(
-            "aria-selected",
-            buttons[b].getAttribute("data-tab") === wanted ? "true" : "false",
-          );
-        }
-        var panels = section.querySelectorAll(".tabpanel");
-        for (var q = 0; q < panels.length; q++) {
-          panels[q].hidden = panels[q].getAttribute("data-panel") !== wanted;
-        }
+        selectTab(section, event.currentTarget.getAttribute("data-tab"));
+        writeHash(section);
       });
+      tabs[t].addEventListener("keydown", function (event) { onTabKey(section, event); });
     }
 
-    var expand = section.querySelector(".js-expand");
+    var expand = panel ? panel.querySelector(".js-expand") : null;
     if (expand) {
       expand.addEventListener("click", function () {
         var open = expand.getAttribute("data-state") !== "open";
-        var items = section.querySelectorAll(".res:not([hidden])");
+        var items = panel.querySelectorAll(".res:not([hidden])");
         for (var i = 0; i < items.length; i++) items[i].open = open;
         expand.setAttribute("data-state", open ? "open" : "closed");
         expand.textContent = open ? "Collapse all" : "Expand all";
@@ -267,16 +369,17 @@ ${r}
 
   /* ---------- workspace navigation ---------- */
 
+  function sectionFor(slug) {
+    for (var i = 0; i < sections.length; i++) {
+      if (sections[i].getAttribute("data-ws") === slug) return sections[i];
+    }
+    return null;
+  }
+
   function selectWorkspace(slug, updateHash) {
     // Resolve first: a stale or unknown hash must not hide every section and
     // leave the reader staring at a blank page.
-    var target = null;
-    for (var i = 0; i < sections.length; i++) {
-      if (sections[i].getAttribute("data-ws") === slug) {
-        target = sections[i];
-        break;
-      }
-    }
+    var target = sectionFor(slug);
     if (!target) return false;
 
     for (var k = 0; k < sections.length; k++) {
@@ -292,9 +395,8 @@ ${r}
 
     var picker = document.getElementById("ws-picker");
     if (picker && picker.value !== slug) picker.value = slug;
-    if (updateHash && window.history && window.history.replaceState) {
-      window.history.replaceState(null, "", "#" + slug);
-    }
+    // Each workspace keeps the tab it was left on.
+    if (updateHash) writeHash(target);
     return true;
   }
 
@@ -317,16 +419,26 @@ ${r}
   /* ---------- deep links ---------- */
 
   function openFromHash() {
-    var hash = decodeURIComponent((window.location.hash || "").replace(/^#/, ""));
-    if (!hash) return;
+    var slugs = [];
+    for (var i = 0; i < sections.length; i++) slugs.push(sections[i].getAttribute("data-ws"));
+    var link = parseHash(window.location.hash, slugs);
+    if (!link.ws && !link.anchor) return;
 
-    if (selectWorkspace(hash, false)) return;
+    var section = link.ws ? sectionFor(link.ws) : null;
+    // An anchor names one card, and the panel holding it decides the tab
+    // whatever the link says. It must sit in the workspace the link names, if
+    // it names one.
+    var target = link.anchor ? document.getElementById(link.anchor) : null;
+    var owner = target && target.closest ? target.closest(".ws") : null;
+    if (!owner || (section && owner !== section)) target = null;
+    if (!section) section = target ? owner : null;
+    // Nothing on this page matches: keep showing what is already there.
+    if (!section) return;
 
-    // A resource anchor also tells us which workspace to reveal.
-    var target = document.getElementById(hash);
+    selectWorkspace(section.getAttribute("data-ws"), false);
+    var panel = target ? target.closest('[role="tabpanel"]') : null;
+    selectTab(section, panel ? panel.getAttribute("data-panel") : link.tab);
     if (!target) return;
-    var owner = target.closest ? target.closest(".ws") : null;
-    if (owner) selectWorkspace(owner.getAttribute("data-ws"), false);
     if (target.tagName === "DETAILS") target.open = true;
     if (target.scrollIntoView) target.scrollIntoView({ block: "center" });
   }
@@ -343,7 +455,13 @@ ${r}
     var button = event.target.closest && event.target.closest(".js-anchor");
     if (!button) return;
     event.preventDefault();
-    var url = window.location.href.split("#")[0] + "#" + button.getAttribute("data-anchor");
+    var anchor = button.getAttribute("data-anchor");
+    var section = button.closest(".ws");
+    var panel = button.closest('[role="tabpanel"]');
+    var hash = section && panel
+      ? hashFor(section.getAttribute("data-ws"), panel.getAttribute("data-panel"), anchor)
+      : "#" + anchor;
+    var url = window.location.href.split("#")[0] + hash;
     var restore = button.textContent;
     function done(text) {
       button.textContent = text;
@@ -356,7 +474,7 @@ ${r}
     }
   });
 })();
-`;var Ct=Ne(),St=je(),de=String.raw`
+`;var Et=ze(),It=De(),de=String.raw`
 *, *::before, *::after { box-sizing: border-box; }
 
 :root {
@@ -368,7 +486,7 @@ ${r}
   --main-pad: 28px;
 }
 
-${Ct}
+${Et}
 
 body {
   margin: 0;
@@ -536,13 +654,24 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 
 /* ---------- tabs ---------- */
 
+/* Six sections do not fit across a phone, so the row scrolls sideways rather
+   than widening the page. A scrolling box clips whatever hangs over its edge,
+   which rules out the usual negative margin over a bottom border: the rule
+   under the row is an inset shadow, and the selected tab's border covers it. */
 .tabs {
   display: flex;
   gap: 4px;
-  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 -1px 0 var(--border);
   margin: 18px 0 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  /* Offset parent of the tabs, for the script that scrolls one into view. */
+  position: relative;
 }
 .tab {
+  flex: none;
+  white-space: nowrap;
   border: none;
   background: none;
   font: inherit;
@@ -552,9 +681,10 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
   padding: 8px 14px;
   cursor: pointer;
   border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
+/* Drawn inside: the scrolling row would clip a ring around the button. */
+.tab:focus-visible { outline-offset: -2px; }
 .tab:hover { color: var(--text); background: var(--surface-alt); }
 .tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .tab .n {
@@ -564,7 +694,13 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
   margin-left: 6px;
   font-size: 12px;
 }
+/* Read out between label and count, but takes no room. */
+.tab-sep { font-size: 0; }
 .tabpanel { padding-top: 4px; }
+/* A panel that opens with a heading or a note needs air under the tab row;
+   the Changes toolbar brings its own. */
+.tabpanel > section.block:first-child,
+.tabpanel > .prov-note:first-child { margin-top: 18px; }
 
 /* ---------- providers ---------- */
 
@@ -810,6 +946,11 @@ section.block > h2 {
   border-bottom: 1px solid var(--border);
   letter-spacing: -0.01em;
 }
+.panel-note {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: 0 0 14px;
+}
 .empty {
   text-align: center;
   padding: 44px 20px;
@@ -833,7 +974,7 @@ footer {
 
 /* ---------- per-theme shapes ---------- */
 
-${St}
+${It}
 
 /* ---------- responsive ---------- *
  * These must come last: the overrides below share their specificity with the
@@ -865,15 +1006,18 @@ ${St}
 
 @media print {
   .sidebar, .toolbar, .topbar .spacer, .icon-btn { display: none; }
+  /* Paper has no tabs: print every section of the workspace in turn. */
+  .tabs { display: none; }
+  .tabpanel[hidden] { display: block !important; }
   .app { grid-template-columns: 1fr; }
   .res { break-inside: avoid; }
   .res-body { display: block !important; }
 }
-`;var Rt=110,_t=10,Tt=encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#7b42bc" d="M8 1l6 7-6 7-6-7z"/></svg>'),s=ge;function j(e,t,r){return`<span class="val ${r?"val-special":t}">${s(e)}</span>`}function ze(e){let t=e.kind==="add"?"dl-add":e.kind==="remove"?"dl-remove":"dl-update",r=e.beforeSensitive,n=e.unknown||e.afterSensitive,a=p=>({before:e.beforeSensitive?ae:K(e.before,{pretty:!0,expand:p}),after:e.unknown?Pe:e.afterSensitive?ae:K(e.after,{pretty:!0,expand:p})}),o=a(!1),d=e.forcesReplacement?'<span class="forces"># forces replacement</span>':"",c=`<span class="dl-g">${s(ie(e))}</span>`,l=`<span class="dl-p">${s(e.path)}</span>`;if(o.before.length+o.after.length<=Rt&&!o.before.includes(`
+`;var Nt=110,Pt=10,Lt=encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#7b42bc" d="M8 1l6 7-6 7-6-7z"/></svg>'),s=me;function P(e,t,r){return`<span class="val ${r?"val-special":t}">${s(e)}</span>`}function He(e){let t=e.kind==="add"?"dl-add":e.kind==="remove"?"dl-remove":"dl-update",r=e.beforeSensitive,n=e.unknown||e.afterSensitive,a=u=>({before:e.beforeSensitive?oe:F(e.before,{pretty:!0,expand:u}),after:e.unknown?Me:e.afterSensitive?oe:F(e.after,{pretty:!0,expand:u})}),o=a(!1),d=e.forcesReplacement?'<span class="forces"># forces replacement</span>':"",i=`<span class="dl-g">${s(ce(e))}</span>`,c=`<span class="dl-p">${s(e.path)}</span>`;if(o.before.length+o.after.length<=Nt&&!o.before.includes(`
 `)&&!o.after.includes(`
-`)){let p;return e.kind==="add"?p=j(o.after,"val-after",n):e.kind==="remove"?p=j(o.before,"val-before",r):p=j(o.before,"val-before",r)+'<span class="arrow">\u2192</span>'+j(o.after,"val-after",n),`<div class="dl ${t}">${c}<div class="dl-body">${l}<span class="dl-eq">=</span>${p}${d}</div></div>`}let u=a(!0),f=[];return e.kind!=="add"&&f.push(j(`- ${u.before}`,"val-before",r)),e.kind!=="remove"&&f.push(j(`+ ${u.after}`,"val-after",n)),`<div class="dl ${t}">${c}<div class="dl-body">${l}${d}</div><pre>${f.join(`
-`)}</pre></div>`}function Ot(e){let t=[e.address,e.type,e.name,e.module,e.provider,e.action];for(let r of e.attrs.slice(0,80)){t.push(r.path);for(let n of[r.before,r.after])typeof n=="string"&&n.length<=60?t.push(n):(typeof n=="number"||typeof n=="boolean")&&t.push(String(n))}return t.join(" ").toLowerCase().slice(0,4e3)}function De(e,t,r){let n=`${e}--${t.replace(/[^A-Za-z0-9._-]+/g,"-").replace(/^-+|-+$/g,"")}`;if(!r.has(n))return r.add(n),n;for(let a=2;;a++){let o=`${n}-${a}`;if(!r.has(o))return r.add(o),o}}function Me(e,t,r){let n=[];e.action==="replace"&&n.push(`<span class="flag flag-replace">${e.createBeforeDestroy?"create before destroy":"destroy then create"}</span>`),e.importId&&n.push(`<span class="flag flag-import">import ${s(e.importId)}</span>`),e.previousAddress&&n.push(`<span class="flag flag-move">moved from ${s(e.previousAddress)}</span>`),e.deposed&&n.push('<span class="flag flag-replace">deposed</span>');let a=se(e.actionReason),o=a?`<p class="reason">${s(a)}</p>`:"",d=e.attrs.map(ze).join(""),c=[];return e.unchangedCount>0&&c.push(`<div class="hidden-note"># (${e.unchangedCount} unchanged attribute${e.unchangedCount===1?"":"s"} hidden)</div>`),e.attrsTruncated&&c.push('<div class="hidden-note"># attribute list truncated \u2014 see the full plan output</div>'),e.attrs.length===0&&e.unchangedCount===0&&c.push('<div class="hidden-note"># no attribute level diff available</div>'),[`<details class="res res-${e.action}" id="${s(t)}" data-action="${s(e.action)}" data-search="${s(Ot(e))}"${r?" open":""}>`,"<summary>",'<span class="chev">\u25B6</span>',`<span class="tag tag-${e.action}">${s(D[e.action])} ${s(oe[e.action])}</span>`,`<span class="addr">${s(e.address)}</span>`,n.join(""),`<span class="kind">${s(e.provider)}${e.provider&&e.type?" \xB7 ":""}${s(e.type)}</span>`,"</summary>",`<div class="res-body">${o}${d}${c.join("")}`,`<button type="button" class="icon-btn anchor-btn js-anchor" data-anchor="${s(t)}">link</button>`,"</div>","</details>"].join("")}function Et(e){let t;return e.redacted?t='<span class="val val-special">(withheld \u2014 the key name looks like a credential)</span>':e.references&&e.references.length>0?t=`<span class="val val-special">from ${s(e.references.join(", "))}</span>`:e.computed?t='<span class="val val-special">(set by an expression or a nested block)</span>':t=`<span class="val val-only">${s(K(e.value,{maxLength:200}))}</span>`,`<div class="ps"><span class="ps-k">${s(e.name)}</span><span class="dl-eq">=</span>${t}</div>`}function It(e){let t=[];e.alias&&t.push(`<span class="prov-badge alias">alias ${s(e.alias)}</span>`),e.module&&t.push(`<span class="prov-badge">${s(e.module)}</span>`),e.versionConstraint&&t.push(`<span class="prov-badge">${s(e.versionConstraint)}</span>`),e.inferred&&t.push('<span class="prov-badge">inferred</span>');let r=e.resourceCount===0?"no resources":`${e.resourceCount} resource${e.resourceCount===1?"":"s"}`+(e.changeCount>0?` \xB7 ${e.changeCount} changing`:" \xB7 unchanged"),n=e.settings.length>0?`<div class="prov-settings">${e.settings.map(Et).join("")}</div>`:'<div class="prov-none">No configuration in the provider block.</div>';return['<div class="prov">',`<div class="prov-head"><span class="prov-name">${s(e.label)}</span>`,t.join(""),`<span class="prov-count">${s(r)}</span></div>`,e.fullName?`<div class="prov-source">${s(e.fullName)}</div>`:"",n,"</div>"].join("")}function jt(e){let t=e.providers??[];return t.length===0?'<div class="empty"><div class="big">\u2205</div><div>This plan declares no providers.</div></div>':(t.some(a=>a.inferred)?'<p class="prov-note">This plan carries no configuration block, so the list was reconstructed from the resources: aliases and provider settings are unavailable.</p>':`<p class="prov-note">Read from the plan's provider blocks. A root can configure several providers, aliased or not, across different clouds \u2014 region and cloud are properties of these blocks, never of the directory.</p>`)+t.map(It).join("")}function Nt(e){return`<div class="stats">${N.filter(r=>r!=="read"||e.read>0).map(r=>{let n=e[r];return[`<div class="stat stat-${r}${n===0?" is-zero":""}">`,`<span class="glyph">${s(D[r])}</span>`,`<b>${n}</b>`,`<span>${s(B[r])}</span>`,"</div>"].join("")}).join("")}</div>`}function Pt(e){return['<div class="toolbar">','<input type="search" class="search" placeholder="Filter by address, type or attribute\u2026" aria-label="Filter resources">',`<div class="pills">${N.filter(r=>e[r]>0).map(r=>`<button type="button" class="pill" data-filter="${r}" aria-pressed="false">${s(oe[r])}<span class="n">${e[r]}</span></button>`).join("")}</div>`,'<button type="button" class="icon-btn js-expand" data-state="closed">Expand all</button>',"</div>"].join("")}function Lt(e){let t=new Map;for(let r of e){let n=r.module||"",a=t.get(n);a?a.push(r):t.set(n,[r])}return new Map([...t.entries()].sort(([r],[n])=>r.localeCompare(n)))}function zt(e){if(e.length===0)return"";let t=e.map(r=>{let n={path:r.name,segments:[r.name],kind:r.action==="create"?"add":r.action==="delete"?"remove":"update",before:r.before,after:r.after,beforeSensitive:r.sensitive,afterSensitive:r.sensitive,unknown:r.unknown,forcesReplacement:!1};return ze(n)}).join("");return`<section class="block"><h2>Output changes (${e.length})</h2>${t}</section>`}function Dt(e,t,r){if(e.length===0)return"";let n=e.map(a=>Me(a,De(`${t}-drift`,a.address,r),!1)).join("");return['<section class="block">',`<h2>Drift detected outside terraform (${e.length})</h2>`,`<div class="module">${n}</div>`,"</section>"].join("")}function Mt(e){let t=new Set,r=L(e.counts),n=[];e.directory&&n.push(`<span>dir <code>${s(e.directory)}</code></span>`),e.workspace&&n.push(`<span>workspace <code>${s(e.workspace)}</code></span>`),n.push(`<span>terraform <code>${s(e.terraformVersion)}</code></span>`),n.push(`<span>generated <code>${s(e.generatedAt)}</code></span>`);let a=[];e.errored&&a.push('<div class="banner danger"><strong>This plan errored.</strong> Terraform could not complete planning, so the changes below may be incomplete.</div>'),e.counts.delete+e.counts.replace>0&&a.push(`<div class="banner danger"><strong>${e.counts.delete+e.counts.replace} resource(s) will be destroyed or replaced.</strong> Review the highlighted entries before approving.</div>`),e.resourcesTruncated&&a.push(`<div class="banner">Showing ${e.resourcesTruncated.shown} of ${e.resourcesTruncated.total} changed resources. Raise <code>max-resources</code> to see the rest.</div>`);let o;if(r===0&&e.resources.length===0)o='<div class="empty"><div class="big">\u2713</div><div>No changes. Infrastructure matches the configuration.</div></div>';else{let l=e.resources.filter(f=>f.action==="delete"||f.action==="replace"),i=l.length>0&&l.length<=_t,u=[...Lt(e.resources)].map(([f,p])=>{let g=f===""?"root module":f,b=p.map(w=>Me(w,De(e.slug,w.address,t),i&&(w.action==="delete"||w.action==="replace"))).join("");return`<div class="module" data-module="${s(f)}"><h3>${s(g)}</h3>${b}</div>`});o=Pt(e.counts)+u.join("")+'<div class="no-results">No resources match the current filter.</div>'}o+=zt(e.outputs)+Dt(e.drift,e.slug,t);let d=(e.providers??[]).length,c=['<div class="tabs" role="tablist">',`<button type="button" class="tab" role="tab" data-tab="diff" aria-selected="true">Diff<span class="n">${r}</span></button>`,`<button type="button" class="tab" role="tab" data-tab="providers" aria-selected="false">Providers<span class="n">${d}</span></button>`,"</div>"].join("");return[`<section class="ws" data-ws="${s(e.slug)}" data-filter="all" hidden>`,`<div class="ws-head"><h1>${s(e.label)}</h1><div class="sub">${n.join("")}</div></div>`,Nt(e.counts),a.join(""),c,`<div class="tabpanel" data-panel="diff">${o}</div>`,`<div class="tabpanel" data-panel="providers" hidden>${jt(e)}</div>`,"</section>"].join("")}function Ut(e){return['<div class="ws-picker-wrap">','<label for="ws-picker">Workspace</label>',`<select class="ws-picker" id="ws-picker">${e.map(r=>`<option value="${s(r.slug)}">${s(r.label)} \u2014 ${s(F(r.counts))}</option>`).join("")}</select>`,"</div>"].join("")}function Ht(e){let t=e.map(r=>{let n=["create","update","replace","delete"].map(a=>{let o=r.counts[a];return`<span class="${o===0?"zero":`c-${a}`}">${s(D[a])}${o}</span>`}).join("");return[`<button type="button" class="ws-link" data-ws="${s(r.slug)}">`,`<span class="name">${s(r.label)}</span>`,r.directory?`<span class="dir">${s(r.directory)}</span>`:"",`<span class="mini">${n}</span>`,"</button>"].join("")}).join("");return`<aside class="sidebar"><h2>Workspaces (${e.length})</h2><nav>${t}</nav></aside>`}function Vt(e){let t=e.meta,r=[];if(t.repo&&r.push(`<span>${s(t.repo)}</span>`),t.prNumber){let a=t.repo?q(`https://github.com/${t.repo}/pull/${t.prNumber}`):void 0,o=`#${t.prNumber}`;r.push(a?`<a href="${s(a)}" rel="noopener noreferrer">${s(o)}</a>`:`<span>${s(o)}</span>`)}t.sha&&r.push(`<code>${s(t.sha.slice(0,7))}</code>`);let n=q(t.runUrl);return n&&r.push(`<a href="${s(n)}" rel="noopener noreferrer">workflow run</a>`),`<div class="meta">${r.join("")}</div>`}function Le(e){return`'sha256-${At("sha256").update(e,"utf8").digest("base64")}'`}var Jt=["default-src 'none'",`script-src ${Le(ce)}`,`style-src ${Le(de)}`,"img-src data:","base-uri 'none'","form-action 'none'"].join("; ");function Ue(e,t={}){let r=t.title??"Terraform plan",n=e.workspaces.length>1,a=t.theme??W,o=z.map(d=>`<option value="${s(d)}"${d===a?" selected":""}>${s(Ae[d])}</option>`).join("");return["<!doctype html>",`<html lang="en" data-theme="light" data-skin="${s(a)}">`,"<head>",'<meta charset="utf-8">',`<meta http-equiv="Content-Security-Policy" content="${s(Jt)}">`,'<meta name="referrer" content="no-referrer">','<meta name="viewport" content="width=device-width, initial-scale=1">','<meta name="robots" content="noindex, nofollow">',`<title>${s(r)}</title>`,`<link rel="icon" href="data:image/svg+xml,${Tt}">`,`<style>${de}</style>`,"</head>","<body>",'<header class="topbar">',`<div class="brand"><span class="mark">\u25C8</span><span>${s(r)}</span></div>`,Vt(e),'<div class="spacer"></div>','<div class="controls">',`<select class="icon-btn" id="skin-select" aria-label="Colour theme">${o}</select>`,'<button type="button" class="icon-btn" id="theme-toggle">\u263E Dark</button>',"</div>","</header>",'<div class="app">',n?Ht(e.workspaces):"<div></div>",`<main>${n?Ut(e.workspaces):""}${e.workspaces.map(Mt).join("")}</main>`,"</div>",`<footer>Generated by <strong>tf-diff-viz</strong>${t.version?` ${s(t.version)}`:""} \xB7 ${s(e.generatedAt)} \xB7 sensitive values are redacted before this file is written.</footer>`,`<script>${ce}</script>`,"</body>","</html>"].join(`
-`)}import{parseArgs as qt}from"node:util";import{basename as Ve,dirname as Wt,resolve as Je}from"node:path";var x=class extends Error{},qe=`tf-diff-viz \u2014 visual terraform plan diffs, locally
+`)){let u;return e.kind==="add"?u=P(o.after,"val-after",n):e.kind==="remove"?u=P(o.before,"val-before",r):u=P(o.before,"val-before",r)+'<span class="arrow">\u2192</span>'+P(o.after,"val-after",n),`<div class="dl ${t}">${i}<div class="dl-body">${c}<span class="dl-eq">=</span>${u}${d}</div></div>`}let p=a(!0),g=[];return e.kind!=="add"&&g.push(P(`- ${p.before}`,"val-before",r)),e.kind!=="remove"&&g.push(P(`+ ${p.after}`,"val-after",n)),`<div class="dl ${t}">${i}<div class="dl-body">${c}${d}</div><pre>${g.join(`
+`)}</pre></div>`}function Dt(e){let t=[e.address,e.type,e.name,e.module,e.provider,e.action];for(let r of e.attrs.slice(0,80)){t.push(r.path);for(let n of[r.before,r.after])typeof n=="string"&&n.length<=60?t.push(n):(typeof n=="number"||typeof n=="boolean")&&t.push(String(n))}return t.join(" ").toLowerCase().slice(0,4e3)}function fe(e,t,r){let n=`${e}--${t.replace(/[^A-Za-z0-9._-]+/g,"-").replace(/^-+|-+$/g,"")}`;if(!r.has(n))return r.add(n),n;for(let a=2;;a++){let o=`${n}-${a}`;if(!r.has(o))return r.add(o),o}}function Ve(e,t,r){let n=[];e.action==="replace"&&n.push(`<span class="flag flag-replace">${e.createBeforeDestroy?"create before destroy":"destroy then create"}</span>`),e.importId&&n.push(`<span class="flag flag-import">import ${s(e.importId)}</span>`),e.previousAddress&&n.push(`<span class="flag flag-move">moved from ${s(e.previousAddress)}</span>`),e.deposed&&n.push('<span class="flag flag-replace">deposed</span>');let a=ie(e.actionReason),o=a?`<p class="reason">${s(a)}</p>`:"",d=e.attrs.map(He).join(""),i=[];return e.unchangedCount>0&&i.push(`<div class="hidden-note"># (${e.unchangedCount} unchanged attribute${e.unchangedCount===1?"":"s"} hidden)</div>`),e.attrsTruncated&&i.push('<div class="hidden-note"># attribute list truncated \u2014 see the full plan output</div>'),e.attrs.length===0&&e.unchangedCount===0&&i.push('<div class="hidden-note"># no attribute level diff available</div>'),[`<details class="res res-${e.action}" id="${s(t)}" data-action="${s(e.action)}" data-search="${s(Dt(e))}"${r?" open":""}>`,"<summary>",'<span class="chev">\u25B6</span>',`<span class="tag tag-${e.action}">${s(M[e.action])} ${s(se[e.action])}</span>`,`<span class="addr">${s(e.address)}</span>`,n.join(""),`<span class="kind">${s(e.provider)}${e.provider&&e.type?" \xB7 ":""}${s(e.type)}</span>`,"</summary>",`<div class="res-body">${o}${d}${i.join("")}`,`<button type="button" class="icon-btn anchor-btn js-anchor" data-anchor="${s(t)}">link</button>`,"</div>","</details>"].join("")}function zt(e){let t;return e.redacted?t='<span class="val val-special">(withheld \u2014 the key name looks like a credential)</span>':e.references&&e.references.length>0?t=`<span class="val val-special">from ${s(e.references.join(", "))}</span>`:e.computed?t='<span class="val val-special">(set by an expression or a nested block)</span>':t=`<span class="val val-only">${s(F(e.value,{maxLength:200}))}</span>`,`<div class="ps"><span class="ps-k">${s(e.name)}</span><span class="dl-eq">=</span>${t}</div>`}function Mt(e){let t=[];e.alias&&t.push(`<span class="prov-badge alias">alias ${s(e.alias)}</span>`),e.module&&t.push(`<span class="prov-badge">${s(e.module)}</span>`),e.versionConstraint&&t.push(`<span class="prov-badge">${s(e.versionConstraint)}</span>`),e.inferred&&t.push('<span class="prov-badge">inferred</span>');let r=e.resourceCount===0?"no resources":`${e.resourceCount} resource${e.resourceCount===1?"":"s"}`+(e.changeCount>0?` \xB7 ${e.changeCount} changing`:" \xB7 unchanged"),n=e.settings.length>0?`<div class="prov-settings">${e.settings.map(zt).join("")}</div>`:'<div class="prov-none">No configuration in the provider block.</div>';return['<div class="prov">',`<div class="prov-head"><span class="prov-name">${s(e.label)}</span>`,t.join(""),`<span class="prov-count">${s(r)}</span></div>`,e.fullName?`<div class="prov-source">${s(e.fullName)}</div>`:"",n,"</div>"].join("")}function Ut(e){let t=e.providers??[];return t.length===0?'<div class="empty"><div class="big">\u2205</div><div>This plan declares no providers.</div></div>':(t.some(a=>a.inferred)?'<p class="prov-note">This plan carries no configuration block, so the list was reconstructed from the resources: aliases and provider settings are unavailable.</p>':`<p class="prov-note">Read from the plan's provider blocks. A root can configure several providers, aliased or not, across different clouds \u2014 region and cloud are properties of these blocks, never of the directory.</p>`)+t.map(Mt).join("")}function Ht(e){return`<div class="stats">${L.filter(r=>r!=="read"||e.read>0).map(r=>{let n=e[r];return[`<div class="stat stat-${r}${n===0?" is-zero":""}">`,`<span class="glyph">${s(M[r])}</span>`,`<b>${n}</b>`,`<span>${s(K[r])}</span>`,"</div>"].join("")}).join("")}</div>`}function Vt(e,t){let r=new Set(t.map(a=>a.action));return['<div class="toolbar">','<input type="search" class="search" placeholder="Filter by address, type or attribute\u2026" aria-label="Filter resources">',`<div class="pills">${L.filter(a=>e[a]>0&&r.has(a)).map(a=>`<button type="button" class="pill" data-filter="${a}" aria-pressed="false">${s(se[a])}<span class="n">${e[a]}</span></button>`).join("")}</div>`,'<button type="button" class="icon-btn js-expand" data-state="closed">Expand all</button>',"</div>"].join("")}function Wt(e){let t=new Map;for(let r of e){let n=r.module||"",a=t.get(n);a?a.push(r):t.set(n,[r])}return new Map([...t.entries()].sort(([r],[n])=>r.localeCompare(n)))}function We(e,t,r){return[...Wt(e)].map(([n,a])=>{let o=n===""?"root module":n,d=a.map(i=>Ve(i,t(i),r(i))).join("");return`<div class="module" data-module="${s(n)}"><h3>${s(o)}</h3>${d}</div>`}).join("")}function Jt(e){if(e.length===0)return"";let t=e.map(r=>{let n={path:r.name,segments:[r.name],kind:r.action==="create"?"add":r.action==="delete"?"remove":"update",before:r.before,after:r.after,beforeSensitive:r.sensitive,afterSensitive:r.sensitive,unknown:r.unknown,forcesReplacement:!1};return He(n)}).join("");return`<section class="block"><h2>Output changes (${e.length})</h2>${t}</section>`}function Bt(e,t,r){if(e.length===0)return"";let n=e.map(a=>Ve(a,fe(`${t}-drift`,a.address,r),!1)).join("");return['<section class="block">',`<h2>Drift detected outside terraform (${e.length})</h2>`,`<div class="module">${n}</div>`,"</section>"].join("")}function qt(e){return e.length<=1?e.join(""):`${e.slice(0,-1).join(", ")} and ${e[e.length-1]}`}function Kt(e,t){if(N(e.counts)===0&&e.resources.length===0){let o=[["outputs",e.outputs.length],["drift",e.drift.length],["data-reads",Je(e)]].filter(([,i])=>i>0).map(([i,c])=>`${qe[i]} (${c})`),d=o.length===0?"No changes. Infrastructure matches the configuration.":`No resource changes. See ${qt(o)}.`;return`<div class="empty"><div class="big">\u2713</div><div>${s(d)}</div></div>`}let r=o=>o.action==="delete"||o.action==="replace",n=e.resources.filter(r).length,a=n>0&&n<=Pt;return Vt(e.counts,e.resources)+We(e.resources,o=>fe(e.slug,o.address,t),o=>a&&r(o))+'<div class="no-results">No resources match the current filter.</div>'}function Je(e){let t=(e.dataReads??[]).length;return t===0?0:Math.max(t,e.counts.read)}function Ft(e,t){let r=e.dataReads??[],n=e.counts.read>r.length?`<div class="banner">Showing ${r.length} of ${e.counts.read} data source reads. Raise <code>max-resources</code> to see the rest.</div>`:"";return['<section class="block">',`<h2>Data source reads (${r.length})</h2>`,'<p class="panel-note">Data sources terraform will read when this plan is applied. Reading a data source changes no infrastructure.</p>',n,We(r,a=>fe(e.slug,a.address,t),()=>!1),"</section>"].join("")}var Be=["changes","outputs","drift","modules","data-reads","providers"],qe={changes:"Changes",outputs:"Outputs",drift:"Drift",modules:"Modules","data-reads":"Data reads",providers:"Providers"},ue=(e,t)=>`${e}--tab-${t}`,pe=(e,t)=>`${e}--panel-${t}`,Gt=["ws-picker","skin-select","theme-toggle"];function Yt(e){let t=new Set(Gt);for(let r of e)for(let n of Be)t.add(ue(r.slug,n)),t.add(pe(r.slug,n));return t}function Xt(e,t){let r=[];e.directory&&r.push(`<span>dir <code>${s(e.directory)}</code></span>`),e.workspace&&r.push(`<span>workspace <code>${s(e.workspace)}</code></span>`),r.push(`<span>terraform <code>${s(e.terraformVersion)}</code></span>`),r.push(`<span>generated <code>${s(e.generatedAt)}</code></span>`);let n=[];e.errored&&n.push('<div class="banner danger"><strong>This plan errored.</strong> Terraform could not complete planning, so the changes below may be incomplete.</div>'),e.counts.delete+e.counts.replace>0&&n.push(`<div class="banner danger"><strong>${e.counts.delete+e.counts.replace} resource(s) will be destroyed or replaced.</strong> Review the highlighted entries before approving.</div>`),e.resourcesTruncated&&n.push(`<div class="banner">Showing ${e.resourcesTruncated.shown} of ${e.resourcesTruncated.total} changed resources. Raise <code>max-resources</code> to see the rest.</div>`);let a={changes:{count:N(e.counts),render:()=>Kt(e,t)},outputs:{count:e.outputs.length,render:()=>Jt(e.outputs)},drift:{count:e.drift.length,render:()=>Bt(e.drift,e.slug,t)},modules:{count:0,render:()=>""},"data-reads":{count:Je(e),render:()=>Ft(e,t)},providers:{count:(e.providers??[]).length,render:()=>Ut(e)}},o=Be.filter(c=>c==="changes"||a[c].count>0),d=o.map(c=>{let l=c==="changes";return`<button type="button" class="tab" role="tab" id="${s(ue(e.slug,c))}" data-tab="${c}" aria-controls="${s(pe(e.slug,c))}" aria-selected="${l}" tabindex="${l?0:-1}">${s(qe[c])}<span class="tab-sep"> </span><span class="n">${a[c].count}</span></button>`}).join(""),i=o.map(c=>`<div class="tabpanel" role="tabpanel" id="${s(pe(e.slug,c))}" aria-labelledby="${s(ue(e.slug,c))}" data-panel="${c}" tabindex="0"${c==="changes"?"":" hidden"}>${a[c].render()}</div>`).join("");return[`<section class="ws" data-ws="${s(e.slug)}" data-filter="all" hidden>`,`<div class="ws-head"><h1>${s(e.label)}</h1><div class="sub">${r.join("")}</div></div>`,Ht(e.counts),n.join(""),`<div class="tabs" role="tablist" aria-label="Plan sections">${d}</div>`,i,"</section>"].join("")}function Zt(e){return['<div class="ws-picker-wrap">','<label for="ws-picker">Workspace</label>',`<select class="ws-picker" id="ws-picker">${e.map(r=>`<option value="${s(r.slug)}">${s(r.label)} \u2014 ${s(G(r.counts))}</option>`).join("")}</select>`,"</div>"].join("")}function Qt(e){let t=e.map(r=>{let n=["create","update","replace","delete"].map(a=>{let o=r.counts[a];return`<span class="${o===0?"zero":`c-${a}`}">${s(M[a])}${o}</span>`}).join("");return[`<button type="button" class="ws-link" data-ws="${s(r.slug)}">`,`<span class="name">${s(r.label)}</span>`,r.directory?`<span class="dir">${s(r.directory)}</span>`:"",`<span class="mini">${n}</span>`,"</button>"].join("")}).join("");return`<aside class="sidebar"><h2>Workspaces (${e.length})</h2><nav>${t}</nav></aside>`}function er(e){let t=e.meta,r=[];if(t.repo&&r.push(`<span>${s(t.repo)}</span>`),t.prNumber){let a=t.repo?B(`https://github.com/${t.repo}/pull/${t.prNumber}`):void 0,o=`#${t.prNumber}`;r.push(a?`<a href="${s(a)}" rel="noopener noreferrer">${s(o)}</a>`:`<span>${s(o)}</span>`)}t.sha&&r.push(`<code>${s(t.sha.slice(0,7))}</code>`);let n=B(t.runUrl);return n&&r.push(`<a href="${s(n)}" rel="noopener noreferrer">workflow run</a>`),`<div class="meta">${r.join("")}</div>`}function Ue(e){return`'sha256-${jt("sha256").update(e,"utf8").digest("base64")}'`}var tr=["default-src 'none'",`script-src ${Ue(le)}`,`style-src ${Ue(de)}`,"img-src data:","base-uri 'none'","form-action 'none'"].join("; ");function Ke(e,t={}){let r=t.title??"Terraform plan",n=e.workspaces.length>1,a=t.theme??q,o=Yt(e.workspaces),d=z.map(i=>`<option value="${s(i)}"${i===a?" selected":""}>${s(Oe[i])}</option>`).join("");return["<!doctype html>",`<html lang="en" data-theme="light" data-skin="${s(a)}">`,"<head>",'<meta charset="utf-8">',`<meta http-equiv="Content-Security-Policy" content="${s(tr)}">`,'<meta name="referrer" content="no-referrer">','<meta name="viewport" content="width=device-width, initial-scale=1">','<meta name="robots" content="noindex, nofollow">',`<title>${s(r)}</title>`,`<link rel="icon" href="data:image/svg+xml,${Lt}">`,`<style>${de}</style>`,"</head>","<body>",'<header class="topbar">',`<div class="brand"><span class="mark">\u25C8</span><span>${s(r)}</span></div>`,er(e),'<div class="spacer"></div>','<div class="controls">',`<select class="icon-btn" id="skin-select" aria-label="Colour theme">${d}</select>`,'<button type="button" class="icon-btn" id="theme-toggle">\u263E Dark</button>',"</div>","</header>",'<div class="app">',n?Qt(e.workspaces):"<div></div>",`<main>${n?Zt(e.workspaces):""}${e.workspaces.map(i=>Xt(i,o)).join("")}</main>`,"</div>",`<footer>Generated by <strong>tf-diff-viz</strong>${t.version?` ${s(t.version)}`:""} \xB7 ${s(e.generatedAt)} \xB7 sensitive values are redacted before this file is written.</footer>`,`<script>${le}</script>`,"</body>","</html>"].join(`
+`)}import{parseArgs as rr}from"node:util";import{basename as Ge,dirname as nr,resolve as Ye}from"node:path";var m=class extends Error{},Xe=`tf-diff-viz \u2014 visual terraform plan diffs, locally
 
 Usage
   tf-diff-viz [options] [<label>=]<plan>...
@@ -893,7 +1037,8 @@ Options
   -C, --chdir <dir>      Directory to plan in with --run. Repeat for several roots.
       --bin <name>       Terraform binary. Use \`tofu\` for OpenTofu. Default: terraform
       --open             Open the report in the default browser when it is written.
-      --data-sources     Include data source reads.
+      --data-sources     Kept for compatibility: data source reads always get
+                         their own tab in the HTML report.
       --no-drift         Exclude changes made outside terraform.
       --max-resources <n>   Default: 2000
       --max-attributes <n>  Default: 500
@@ -915,20 +1060,20 @@ Examples
 
   # Pass arguments through to terraform
   tf-diff-viz --run -C infra --open -- -var-file=dev.tfvars
-`;function Bt(e){let t=e.indexOf("="),r=t>1,n=r?e.slice(0,t):"",a=r?e.slice(t+1):e;if(a==="")throw new x(`Missing a plan path in "${e}".`);let o=Wt(Je(a));return{label:n||Ve(o)||"plan",path:a,dir:o}}function He(e,t,r){if(e===void 0)return t;let n=Number(e);if(!Number.isInteger(n)||n<=0)throw new x(`--${r} must be a positive integer, got "${e}".`);return n}function We(e){let t=e.indexOf("--"),r=t===-1?[...e]:e.slice(0,t),n=t===-1?[]:[...e.slice(t+1)],a;try{a=qt({args:r,allowPositionals:!0,options:{out:{type:"string",short:"o"},json:{type:"string"},run:{type:"boolean",default:!1},chdir:{type:"string",short:"C",multiple:!0},bin:{type:"string"},open:{type:"boolean",default:!1},"data-sources":{type:"boolean",default:!1},"no-drift":{type:"boolean",default:!1},"max-resources":{type:"string"},"max-attributes":{type:"string"},title:{type:"string"},theme:{type:"string"},quiet:{type:"boolean",short:"q",default:!1},help:{type:"boolean",short:"h",default:!1},version:{type:"boolean",short:"V",default:!1}}})}catch(p){throw new x(p.message)}let o=a.values;if(o.help)return"help";if(o.version)return"version";let d=o.run===!0,c=o.chdir??[];if(!d&&c.length>0)throw new x("--chdir only applies with --run. Pass a plan path instead.");if(d&&a.positionals.length>0)throw new x("--run generates the plans itself, so it takes no plan arguments.");if(!d&&a.positionals.length===0)throw new x("No plan given. Pass a plan file, or use --run to create one.");if(!d&&n.length>0)throw new x("Arguments after `--` are forwarded to terraform, which needs --run.");let l=d?(c.length>0?c:["."]).map(p=>{let g=Je(p);return{label:Ve(g)||"plan",path:"",dir:g}}):a.positionals.map(Bt),i=new Set;for(let p of l){if(i.has(p.label))throw new x(`Duplicate workspace label "${p.label}". Give one an explicit \`label=path\` prefix.`);i.add(p.label)}let u={targets:l,out:o.out??"tf-diff-viz-report",run:d,bin:o.bin??"terraform",open:o.open===!0,includeDataSources:o["data-sources"]===!0,includeDrift:o["no-drift"]!==!0,maxResources:He(o["max-resources"],2e3,"max-resources"),maxAttributes:He(o["max-attributes"],500,"max-attributes"),title:o.title??"Terraform plan",theme:Re(o.theme),quiet:o.quiet===!0,terraformArgs:n},f=o.json;return f&&(u.json=f),u}var Fe="0.1.0",Ge="\x1B",U=(e,t)=>process.stdout.isTTY?`${Ge}[${e}m${t}${Ge}[0m`:t,er=e=>U("1",e),le=e=>U("2",e),Y=e=>U("31",e),tr=e=>U("32",e),Ye=e=>U("33",e);function Xe(e,t,r){let n=Ft(e,t,{cwd:r,encoding:"utf8",maxBuffer:536870912,stdio:["ignore","pipe","inherit"]});if(n.error){let a=n.error;throw a.code==="ENOENT"?new x(`\`${e}\` is not on your PATH. Install terraform, or pass --bin (for example --bin tofu).`):a}return{code:n.status??1,stdout:n.stdout??""}}function rr(e,t){let r=M(Gt(M(Xt(),"tf-diff-viz-")),"tfplan"),n=["plan","-input=false",`-out=${r}`,...t.terraformArgs];t.quiet||process.stderr.write(le(`$ ${t.bin} ${n.join(" ")}  (in ${e.dir})`)+`
-`);let{code:a}=Xe(t.bin,n,e.dir);if(a!==0)throw new x(`\`${t.bin} plan\` failed in ${e.dir}. Has the directory been initialised, and are your credentials set?`);return r}async function nr(e,t,r){let n=await Yt(e).catch(c=>{throw c.code==="ENOENT"?new x(`Plan file not found: ${e}`):c.code==="EISDIR"?new x(`${e} is a directory. Point at the plan file itself, or use --run.`):c});if(!(n.length>=2&&n[0]===80&&n[1]===75))try{return JSON.parse(n.toString("utf8"))}catch{}let{code:o,stdout:d}=Xe(r.bin,["show","-json",G(e)],t.dir);if(o!==0)throw new x(`\`${r.bin} show -json\` failed in ${t.dir}. A saved plan can only be read from the directory it was created in, after \`terraform init\`.`);try{return JSON.parse(d)}catch{throw new x(`${r.bin} did not produce valid JSON for ${e}.`)}}function ar(e){let t=process.platform==="darwin"?"open":process.platform==="win32"?"start":"xdg-open",r=Kt(t,[e],{detached:!0,stdio:"ignore",shell:process.platform==="win32"});r.on("error",()=>{process.stderr.write(Ye(`Could not open a browser. Open ${e} yourself.`)+`
-`)}),r.unref()}function or(e){let t=re(e.counts)>0?Y:L(e.counts)>0?Ye:tr,r=(e.providers??[]).map(a=>a.label).join(", "),n=`  ${er(e.label.padEnd(22))} ${t(F(e.counts))}`;return r?`${n}
-  ${" ".repeat(22)} ${le(`providers: ${r}`)}`:n}async function sr(e){let t=We(e);if(t==="help")return process.stdout.write(qe),0;if(t==="version")return process.stdout.write(`${Fe}
-`),0;let r=t,n=[],a=new Set;for(let c of r.targets){let l=r.run?rr(c,r):c.path,i=await nr(l,c,r);n.push($e(i,{label:c.label,slug:fe(J(c.label),a),directory:c.dir,includeDataSources:r.includeDataSources,includeDrift:r.includeDrift,maxResources:r.maxResources,maxAttrsPerResource:r.maxAttributes}))}let o={schema:2,generatedAt:new Date().toISOString(),workspaces:n,counts:n.reduce((c,l)=>xe(c,l.counts),P()),meta:{}},d=Zt(r.out)===".html"?G(r.out):M(G(r.out),"index.html");if(await Be(M(d,".."),{recursive:!0}),await Ke(d,Ue(o,{title:r.title,theme:r.theme,version:`v${Fe}`}),"utf8"),r.json){let c=G(r.json);await Be(M(c,".."),{recursive:!0}),await Ke(c,`${JSON.stringify(o,null,2)}
+`;function ar(e){let t=e.indexOf("="),r=t>1,n=r?e.slice(0,t):"",a=r?e.slice(t+1):e;if(a==="")throw new m(`Missing a plan path in "${e}".`);let o=nr(Ye(a));return{label:n||Ge(o)||"plan",path:a,dir:o}}function Fe(e,t,r){if(e===void 0)return t;let n=Number(e);if(!Number.isInteger(n)||n<=0)throw new m(`--${r} must be a positive integer, got "${e}".`);return n}function Ze(e){let t=e.indexOf("--"),r=t===-1?[...e]:e.slice(0,t),n=t===-1?[]:[...e.slice(t+1)],a;try{a=rr({args:r,allowPositionals:!0,options:{out:{type:"string",short:"o"},json:{type:"string"},run:{type:"boolean",default:!1},chdir:{type:"string",short:"C",multiple:!0},bin:{type:"string"},open:{type:"boolean",default:!1},"data-sources":{type:"boolean",default:!1},"no-drift":{type:"boolean",default:!1},"max-resources":{type:"string"},"max-attributes":{type:"string"},title:{type:"string"},theme:{type:"string"},quiet:{type:"boolean",short:"q",default:!1},help:{type:"boolean",short:"h",default:!1},version:{type:"boolean",short:"V",default:!1}}})}catch(u){throw new m(u.message)}let o=a.values;if(o.help)return"help";if(o.version)return"version";let d=o.run===!0,i=o.chdir??[];if(!d&&i.length>0)throw new m("--chdir only applies with --run. Pass a plan path instead.");if(d&&a.positionals.length>0)throw new m("--run generates the plans itself, so it takes no plan arguments.");if(!d&&a.positionals.length===0)throw new m("No plan given. Pass a plan file, or use --run to create one.");if(!d&&n.length>0)throw new m("Arguments after `--` are forwarded to terraform, which needs --run.");let c=d?(i.length>0?i:["."]).map(u=>{let v=Ye(u);return{label:Ge(v)||"plan",path:"",dir:v}}):a.positionals.map(ar),l=new Set;for(let u of c){if(l.has(u.label))throw new m(`Duplicate workspace label "${u.label}". Give one an explicit \`label=path\` prefix.`);l.add(u.label)}let p={targets:c,out:o.out??"tf-diff-viz-report",run:d,bin:o.bin??"terraform",open:o.open===!0,includeDataSources:o["data-sources"]===!0,includeDrift:o["no-drift"]!==!0,maxResources:Fe(o["max-resources"],2e3,"max-resources"),maxAttributes:Fe(o["max-attributes"],500,"max-attributes"),title:o.title??"Terraform plan",theme:Ee(o.theme),quiet:o.quiet===!0,terraformArgs:n},g=o.json;return g&&(p.json=g),p}var tt="0.1.0",rt="\x1B",H=(e,t)=>process.stdout.isTTY?`${rt}[${e}m${t}${rt}[0m`:t,pr=e=>H("1",e),ge=e=>H("2",e),X=e=>H("31",e),fr=e=>H("32",e),nt=e=>H("33",e);function at(e,t,r){let n=sr(e,t,{cwd:r,encoding:"utf8",maxBuffer:536870912,stdio:["ignore","pipe","inherit"]});if(n.error){let a=n.error;throw a.code==="ENOENT"?new m(`\`${e}\` is not on your PATH. Install terraform, or pass --bin (for example --bin tofu).`):a}return{code:n.status??1,stdout:n.stdout??""}}function gr(e,t){let r=U(ir(U(lr(),"tf-diff-viz-")),"tfplan"),n=["plan","-input=false",`-out=${r}`,...t.terraformArgs];t.quiet||process.stderr.write(ge(`$ ${t.bin} ${n.join(" ")}  (in ${e.dir})`)+`
+`);let{code:a}=at(t.bin,n,e.dir);if(a!==0)throw new m(`\`${t.bin} plan\` failed in ${e.dir}. Has the directory been initialised, and are your credentials set?`);return r}async function hr(e,t,r){let n=await cr(e).catch(i=>{throw i.code==="ENOENT"?new m(`Plan file not found: ${e}`):i.code==="EISDIR"?new m(`${e} is a directory. Point at the plan file itself, or use --run.`):i});if(!(n.length>=2&&n[0]===80&&n[1]===75))try{return JSON.parse(n.toString("utf8"))}catch{}let{code:o,stdout:d}=at(r.bin,["show","-json",Y(e)],t.dir);if(o!==0)throw new m(`\`${r.bin} show -json\` failed in ${t.dir}. A saved plan can only be read from the directory it was created in, after \`terraform init\`.`);try{return JSON.parse(d)}catch{throw new m(`${r.bin} did not produce valid JSON for ${e}.`)}}function br(e){let t=process.platform==="darwin"?"open":process.platform==="win32"?"start":"xdg-open",r=or(t,[e],{detached:!0,stdio:"ignore",shell:process.platform==="win32"});r.on("error",()=>{process.stderr.write(nt(`Could not open a browser. Open ${e} yourself.`)+`
+`)}),r.unref()}function mr(e){let t=ne(e.counts)>0?X:N(e.counts)>0?nt:fr,r=(e.providers??[]).map(a=>a.label).join(", "),n=`  ${pr(e.label.padEnd(22))} ${t(G(e.counts))}`;return r?`${n}
+  ${" ".repeat(22)} ${ge(`providers: ${r}`)}`:n}async function vr(e){let t=Ze(e);if(t==="help")return process.stdout.write(Xe),0;if(t==="version")return process.stdout.write(`${tt}
+`),0;let r=t,n=[],a=new Set;for(let i of r.targets){let c=r.run?gr(i,r):i.path,l=await hr(c,i,r);n.push(Re(l,{label:i.label,slug:be(J(i.label),a),directory:i.dir,includeDataSources:r.includeDataSources,includeDrift:r.includeDrift,maxResources:r.maxResources,maxAttrsPerResource:r.maxAttributes}))}let o={schema:2,generatedAt:new Date().toISOString(),workspaces:n,counts:n.reduce((i,c)=>ye(i,c.counts),D()),meta:{}},d=dr(r.out)===".html"?Y(r.out):U(Y(r.out),"index.html");if(await Qe(U(d,".."),{recursive:!0}),await et(d,Ke(o,{title:r.title,theme:r.theme,version:`v${tt}`}),"utf8"),r.json){let i=Y(r.json);await Qe(U(i,".."),{recursive:!0}),await et(i,`${JSON.stringify(o,null,2)}
 `,"utf8")}if(r.quiet)process.stdout.write(`${d}
 `);else{process.stdout.write(`
-`);for(let c of n)process.stdout.write(`${or(c)}
+`);for(let i of n)process.stdout.write(`${mr(i)}
 `);process.stdout.write(`
-  ${le("report")} ${Qt(d).href}
+  ${ge("report")} ${ur(d).href}
 
-`)}return r.open&&ar(d),0}sr(process.argv.slice(2)).then(e=>process.exit(e)).catch(e=>{e instanceof x?process.stderr.write(`${Y("error")} ${e.message}
+`)}return r.open&&br(d),0}vr(process.argv.slice(2)).then(e=>process.exit(e)).catch(e=>{e instanceof m?process.stderr.write(`${X("error")} ${e.message}
 
 Run \`tf-diff-viz --help\`.
-`):e instanceof O?process.stderr.write(`${Y("error")} ${e.message}
-`):process.stderr.write(`${Y("error")} ${e instanceof Error?e.stack:String(e)}
+`):e instanceof E?process.stderr.write(`${X("error")} ${e.message}
+`):process.stderr.write(`${X("error")} ${e instanceof Error?e.stack:String(e)}
 `),process.exit(1)});

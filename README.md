@@ -6,7 +6,7 @@ that can block a merge — the review experience of Terraform Cloud, without
 leaving GitHub.
 
 <p align="center">
-  <img src="docs/images/report-light.png" alt="The Diff tab of a tf-diff-viz report" width="880">
+  <img src="docs/images/report-light.png" alt="The Changes tab of a tf-diff-viz report" width="880">
 </p>
 
 <details>
@@ -107,11 +107,12 @@ so they group into a single block in the pull request. Set `fail-on: destroy`
 and add the check to your branch protection rules, and a plan that would
 destroy something cannot be merged until a human agrees.
 
-**A self-contained HTML report** with two tabs. *Diff* holds the plan itself:
+**A self-contained HTML report** with a tab per section. *Changes* holds the plan itself:
 a workspace sidebar, live search across addresses and attribute values, filters
 per action, destroys and replaces expanded on arrival, deep links and a
 light/dark theme. Embedded IAM policies are pretty printed and shell scripts
-keep their line breaks.
+keep their line breaks. Outputs, drift and data source reads each get a tab of
+their own.
 
 *Providers* answers a question the directory name cannot: what does this root
 actually talk to? A terraform root is not bound to a cloud or a region — it can

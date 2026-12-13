@@ -6,7 +6,7 @@ import { renderHtml } from "../src/core/render/html";
 import { STYLESHEET } from "../src/core/render/theme";
 import { CLIENT_SCRIPT } from "../src/core/render/client";
 import { assignReportUrls, sanitizeWorkspaceReport as sanitizeModel } from "../src/core/validate";
-import { addCounts, emptyCounts, type AggregateReport, type WorkspaceReport } from "../src/core/types";
+import { addCounts, emptyCounts, totalChanges, type AggregateReport, type WorkspaceReport } from "../src/core/types";
 
 const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(join(__dirname, "..", "fixtures", name), "utf8"));
@@ -307,5 +307,252 @@ describe("report links in aggregated output", () => {
       expect(assignReportUrls([ws], bad)).toBeUndefined();
       expect(ws).not.toHaveProperty("reportUrl");
     }
+  });
+});
+
+/** Tabs of the first workspace, in order: [data-tab, count, aria-selected]. */
+function tabsOf(html: string): [string, number, string][] {
+  const row = /<div class="tabs" role="tablist"[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
+  return [...row.matchAll(/data-tab="([^"]+)"[^>]*aria-selected="(\w+)"[^>]*>[^<]*<span class="tab-sep"> <\/span><span class="n">(\d+)<\/span>/g)].map(
+    (m) => [m[1] ?? "", Number(m[3]), m[2] ?? ""],
+  );
+}
+
+/** Body of one tab panel of the first workspace. */
+function panelOf(html: string, tab: string): string {
+  const start = html.indexOf(`data-panel="${tab}"`);
+  if (start === -1) return "";
+  const next = html.indexOf('role="tabpanel"', start);
+  return html.slice(start, next === -1 ? html.length : next);
+}
+
+describe("section tabs", () => {
+  it("shows Changes, Outputs, Drift, Data reads and Providers with their counts", () => {
+    const ws = mixed();
+    const html = renderHtml(aggregate([ws]));
+    expect(tabsOf(html)).toEqual([
+      ["changes", 6, "true"],
+      ["outputs", 2, "false"],
+      ["drift", 1, "false"],
+      ["data-reads", 1, "false"],
+      ["providers", (ws.providers ?? []).length, "false"],
+    ]);
+  });
+
+  it("counts what the stats strip counts", () => {
+    const ws = mixed();
+    const html = renderHtml(aggregate([ws]));
+    const tabs = new Map(tabsOf(html).map(([tab, n]) => [tab, n]));
+    expect(tabs.get("changes")).toBe(totalChanges(ws.counts));
+    expect(tabs.get("data-reads")).toBe(ws.counts.read);
+    expect(tabs.get("outputs")).toBe(ws.outputs.length);
+    expect(tabs.get("drift")).toBe(ws.drift.length);
+  });
+
+  it("leaves out empty sections but always keeps Changes", () => {
+    const html = renderHtml(aggregate([parsePlan(fixture("plan-no-changes.json"), { label: "prod" })]));
+    expect(tabsOf(html).map(([tab]) => tab)).not.toContain("outputs");
+    expect(tabsOf(html)[0]).toEqual(["changes", 0, "true"]);
+    // No module tree in the model yet, so the Modules tab never renders.
+    expect(renderHtml(aggregate([mixed()]))).not.toContain('data-tab="modules"');
+  });
+
+  it("points an empty Changes panel at the tabs that do have content", () => {
+    const managed = (actions: string[]) => ({
+      address: "aws_instance.web",
+      mode: "managed",
+      type: "aws_instance",
+      name: "web",
+      provider_name: "registry.terraform.io/hashicorp/aws",
+      change: { actions, before: { id: "i-1" }, after: { id: "i-1" }, after_unknown: {} },
+    });
+    const output = { actions: ["create"], before: null, after: "x", after_unknown: false };
+    const plan = {
+      format_version: "1.2",
+      resource_changes: [managed(["no-op"])],
+      resource_drift: [managed(["update"])],
+      output_changes: { a: output, b: output },
+    };
+    const ws = parsePlan(plan, { label: "prod" });
+    expect(totalChanges(ws.counts)).toBe(0);
+    const html = renderHtml(aggregate([ws]));
+    // Changes stays the tab the workspace opens on.
+    expect(tabsOf(html)[0]).toEqual(["changes", 0, "true"]);
+    expect(panelOf(html, "changes")).toContain("No resource changes. See Outputs (2) and Drift (1).");
+    expect(html).not.toContain("Infrastructure matches the configuration");
+
+    const read = {
+      ...managed(["read"]),
+      address: "data.aws_ami.ubuntu",
+      mode: "data",
+      type: "aws_ami",
+      name: "ubuntu",
+    };
+    const withRead = parsePlan({ ...plan, resource_changes: [...plan.resource_changes, read] }, { label: "prod" });
+    expect(panelOf(renderHtml(aggregate([withRead])), "changes")).toContain(
+      "No resource changes. See Outputs (2), Drift (1) and Data reads (1).",
+    );
+  });
+
+  it("pairs every tab with exactly one panel, and shows only Changes at first", () => {
+    const html = renderHtml(aggregate([mixed()]));
+    const tabs = [...html.matchAll(/role="tab" id="([^"]+)" data-tab="([^"]+)" aria-controls="([^"]+)"/g)];
+    expect(tabs.length).toBe(5);
+    for (const [, tabId, tab, panelId] of tabs) {
+      const panel = new RegExp(`<div class="tabpanel" role="tabpanel" id="${panelId}" aria-labelledby="${tabId}" data-panel="${tab}" tabindex="0"( hidden)?>`).exec(html);
+      expect(panel, tab).not.toBeNull();
+      expect(panel?.[1] === undefined, tab).toBe(tab === "changes");
+    }
+  });
+
+  it("reads each tab as its label, a space and its count", () => {
+    const row = /<div class="tabs" role="tablist"[^>]*>([\s\S]*?)<\/div>/.exec(renderHtml(aggregate([mixed()])))?.[1] ?? "";
+    const names = [...row.matchAll(/<button [^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1]?.replace(/<[^>]+>/g, ""));
+    expect(names.slice(0, 2)).toEqual([`Changes ${totalChanges(mixed().counts)}`, `Outputs ${mixed().outputs.length}`]);
+    expect(names.every((name) => /^[A-Z][a-z ]+ \d+$/.test(name ?? ""))).toBe(true);
+    expect(STYLESHEET).toContain(".tab-sep { font-size: 0; }");
+  });
+
+  it("moves outputs, drift and data reads out of the Changes panel", () => {
+    const html = renderHtml(aggregate([mixed()]));
+    const changes = panelOf(html, "changes");
+    expect(changes).toContain("aws_s3_bucket.legacy_logs");
+    expect(changes).not.toContain("alb_dns_name");
+    expect(changes).not.toContain("aws_security_group.web");
+    expect(changes).not.toContain("data.aws_ami.ubuntu");
+    expect(panelOf(html, "outputs")).toContain("alb_dns_name");
+    expect(panelOf(html, "drift")).toContain("aws_security_group.web");
+    expect(panelOf(html, "data-reads")).toContain("data.aws_ami.ubuntu");
+  });
+
+  it("offers no Read filter on the Changes toolbar, since reads have their own tab", () => {
+    const ws = mixed();
+    expect(ws.counts.read).toBeGreaterThan(0);
+    const changes = panelOf(renderHtml(aggregate([ws])), "changes");
+    const filters = [...changes.matchAll(/class="pill" data-filter="([^"]+)"/g)].map((m) => m[1]);
+    expect(filters).toEqual(expect.arrayContaining(["create", "update", "replace", "delete"]));
+    expect(filters).not.toContain("read");
+    expect(changes).not.toContain('data-filter="read"');
+  });
+
+  it("gives tabs and panels ids that no resource anchor can take", () => {
+    const resource = (address: string, action: string) => ({
+      address,
+      mode: "managed",
+      type: "null_resource",
+      name: address,
+      provider_name: "registry.terraform.io/hashicorp/null",
+      change: { actions: [action], before: {}, after: {}, after_unknown: {} },
+    });
+    // Each address slugs to a tab or panel id: `x--tab-changes` and
+    // `x--panel-drift` in its own workspace, and, behind the drift prefix
+    // `x-drift--`, the Changes tab and panel of the workspace labelled `x-drift`.
+    const x = parsePlan(
+      {
+        format_version: "1.2",
+        resource_changes: [resource("tab-changes", "create"), resource("panel-drift", "create")],
+        resource_drift: [resource("tab-changes", "update"), resource("panel-changes", "update")],
+      },
+      { label: "x" },
+    );
+    const xDrift = parsePlan({ format_version: "1.2", resource_changes: [] }, { label: "x-drift" });
+    expect([x.slug, xDrift.slug]).toEqual(["x", "x-drift"]);
+
+    const html = renderHtml(aggregate([x, xDrift]));
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    // The tabs and panels keep their ids; the resources step aside.
+    const tabIds = [...html.matchAll(/<button [^>]*role="tab" id="([^"]+)"/g)].map((m) => m[1]);
+    expect(tabIds).toEqual(expect.arrayContaining(["x--tab-changes", "x-drift--tab-changes"]));
+    const panelIds = [...html.matchAll(/<div class="tabpanel" role="tabpanel" id="([^"]+)"/g)].map((m) => m[1]);
+    expect(panelIds).toEqual(expect.arrayContaining(["x--panel-drift", "x-drift--panel-changes"]));
+
+    // Each tab controls a panel of its own workspace.
+    const sections = html.split('<section class="ws" data-ws="').slice(1);
+    expect(sections.map((s) => s.slice(0, s.indexOf('"')))).toEqual(["x", "x-drift"]);
+    for (const section of sections) {
+      const slug = section.slice(0, section.indexOf('"'));
+      const tabs = [...section.matchAll(/role="tab" id="([^"]+)" data-tab="([^"]+)" aria-controls="([^"]+)"/g)];
+      expect(tabs.length).toBeGreaterThan(0);
+      for (const [, id, tab, controls] of tabs) {
+        expect(id).toBe(`${slug}--tab-${tab}`);
+        expect(controls).toBe(`${slug}--panel-${tab}`);
+        expect(section).toContain(`role="tabpanel" id="${controls}" aria-labelledby="${id}" data-panel="${tab}"`);
+      }
+    }
+    const anchors = [...html.matchAll(/<details class="res [^"]*" id="([^"]+)"/g)].map((m) => m[1]).sort();
+    expect(anchors).toEqual([
+      "x--panel-drift-2",
+      "x--tab-changes-2",
+      "x-drift--panel-changes-2",
+      "x-drift--tab-changes-2",
+    ]);
+  });
+
+  it("counts every read on the tab when the list was capped", () => {
+    const ws = mixed();
+    ws.counts = { ...ws.counts, read: 4 };
+    const html = renderHtml(aggregate([ws]));
+    expect(new Map(tabsOf(html).map(([tab, n]) => [tab, n])).get("data-reads")).toBe(4);
+    expect(panelOf(html, "data-reads")).toContain("Showing 1 of 4 data source reads");
+  });
+
+  it("hides Data reads for a model written before the list existed", () => {
+    const old = JSON.parse(JSON.stringify(mixed())) as Record<string, unknown>;
+    delete old["dataReads"];
+    const ws = sanitizeModel(old);
+    expect(ws.dataReads).toEqual([]);
+    expect(renderHtml(aggregate([ws]))).not.toContain('data-tab="data-reads"');
+  });
+});
+
+describe("untrusted data reads", () => {
+  it("are rebuilt like resources, and the markdown flag only survives as true", () => {
+    const raw = JSON.parse(JSON.stringify(mixed())) as Record<string, unknown>;
+    raw["dataReads"] = [
+      { address: "data.x.y", action: "explode", mode: "data", attrs: "nope" },
+      "not a resource",
+    ];
+    raw["dataReadsInMarkdown"] = "yes";
+    const ws = sanitizeModel(raw);
+    expect(ws.dataReads).toHaveLength(1);
+    expect(ws.dataReads[0]?.action).toBe("no-op");
+    expect(ws.dataReads[0]?.attrs).toEqual([]);
+    expect(ws).not.toHaveProperty("dataReadsInMarkdown");
+  });
+});
+
+describe("client hash routing", () => {
+  // parseHash is pure string work; lift it out of the client script and run it.
+  const source = /\n {2}function parseHash\(hash, slugs\) \{[\s\S]*?\n {2}\}\n/.exec(CLIENT_SCRIPT)?.[0] ?? "";
+  const parseHash = new Function(`${source}; return parseHash;`)() as (
+    hash: string,
+    slugs: string[],
+  ) => { ws: string; tab: string; anchor: string };
+  const slugs = ["dev", "dev-eu", "team/prod"];
+
+  it.each([
+    ["#dev", { ws: "dev", tab: "", anchor: "" }],
+    ["#dev/outputs", { ws: "dev", tab: "outputs", anchor: "" }],
+    ["#dev/changes/dev--aws_instance.web", { ws: "dev", tab: "changes", anchor: "dev--aws_instance.web" }],
+    [
+      "#dev-eu/drift/dev-eu-drift--aws_security_group.web",
+      { ws: "dev-eu", tab: "drift", anchor: "dev-eu-drift--aws_security_group.web" },
+    ],
+    ["#dev-eu/drift", { ws: "dev-eu", tab: "drift", anchor: "" }],
+    ["#team%2Fprod/data-reads", { ws: "team/prod", tab: "data-reads", anchor: "" }],
+    ["#team/prod/providers", { ws: "team/prod", tab: "providers", anchor: "" }],
+    [
+      "#team%2Fprod/changes/team%2Fprod--module.network.aws_nat_gateway.main-0",
+      { ws: "team/prod", tab: "changes", anchor: "team/prod--module.network.aws_nat_gateway.main-0" },
+    ],
+    // Older reports linked a bare resource anchor.
+    ["#dev--aws_instance.web", { ws: "", tab: "", anchor: "dev--aws_instance.web" }],
+    ["#dev/nonsense", { ws: "dev", tab: "nonsense", anchor: "" }],
+    ["#%E0%A4%A", { ws: "", tab: "", anchor: "%E0%A4%A" }],
+    ["", { ws: "", tab: "", anchor: "" }],
+  ])("splits %s", (hash, expected) => {
+    expect(parseHash(hash, slugs)).toEqual(expected);
   });
 });

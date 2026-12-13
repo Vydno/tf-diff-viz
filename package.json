@@ -15,7 +15,8 @@
     "all": "npm run typecheck && npm run test && npm run build",
     "clean": "rm -rf dist aggregate/dist discover/dist lib .preview",
     "build:debug": "node scripts/build.mjs --no-minify",
-    "report": "node bin/tf-diff-viz.mjs"
+    "report": "node bin/tf-diff-viz.mjs",
+    "xss-check": "node scripts/xss-check.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.5.0",

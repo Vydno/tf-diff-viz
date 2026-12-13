@@ -51,7 +51,8 @@ Options
   -C, --chdir <dir>      Directory to plan in with --run. Repeat for several roots.
       --bin <name>       Terraform binary. Use \`tofu\` for OpenTofu. Default: terraform
       --open             Open the report in the default browser when it is written.
-      --data-sources     Include data source reads.
+      --data-sources     Kept for compatibility: data source reads always get
+                         their own tab in the HTML report.
       --no-drift         Exclude changes made outside terraform.
       --max-resources <n>   Default: 2000
       --max-attributes <n>  Default: 500

@@ -81,7 +81,7 @@ inputs:
     default: "true"
 
   include-data-sources:
-    description: "Include `data` source reads, which are usually noise."
+    description: "Also list `data` source reads in the PR comment, job summary and check run. The HTML report always shows them in its Data reads tab."
     required: false
     default: "false"
   include-drift:
@@ -89,7 +89,7 @@ inputs:
     required: false
     default: "true"
   max-resources:
-    description: "Maximum number of changed resources kept in the report."
+    description: "Maximum number of changed resources kept in the report; data source reads are capped separately at the same number."
     required: false
     default: "2000"
   max-attributes:

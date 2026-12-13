@@ -7,7 +7,9 @@ import {
   changeSentence,
   renderCheckOutput,
   renderComment,
+  renderJobSummary,
 } from "../src/core/render/markdown";
+import { sanitizeWorkspaceReport } from "../src/core/validate";
 import { addCounts, emptyCounts, type AggregateReport, type WorkspaceReport } from "../src/core/types";
 
 const fixture = (name: string): unknown =>
@@ -169,5 +171,59 @@ describe("label escaping", () => {
     expect(tableRow).toBeDefined();
     // Every pipe inside the cell must be escaped, or the row grows a column.
     expect(tableRow).not.toMatch(/[^\\]\| b/);
+  });
+});
+
+describe("data source reads", () => {
+  const withReads = () =>
+    parsePlan(fixture("plan-mixed.json"), { label: "dev / eu-west-1", includeDataSources: true });
+
+  it("are left out by default, exactly as before", () => {
+    const { body, level } = renderComment(aggregate([dev()]));
+    expect(level).toBe("full");
+    expect(body).not.toContain("data.aws_ami.ubuntu");
+    expect(renderJobSummary(aggregate([dev()]))).not.toContain("data.aws_ami.ubuntu");
+    expect(renderCheckOutput(dev()).text).not.toContain("data.aws_ami.ubuntu");
+  });
+
+  it("follow the changes in comment, job summary and check run with includeDataSources", () => {
+    const { body } = renderComment(aggregate([withReads()]));
+    expect(body).toMatch(/@@ <= \w+ +data\.aws_ami\.ubuntu @@/);
+    expect(body.indexOf("data.aws_ami.ubuntu")).toBeGreaterThan(body.indexOf("aws_s3_bucket.legacy_logs"));
+    expect(renderJobSummary(aggregate([withReads()]))).toContain("data.aws_ami.ubuntu");
+    expect(renderCheckOutput(withReads()).text).toContain("data.aws_ami.ubuntu");
+  });
+
+  it("keep the flag through a model read back by the aggregate action", () => {
+    const model = sanitizeWorkspaceReport(JSON.parse(JSON.stringify(withReads())));
+    expect(model.dataReadsInMarkdown).toBe(true);
+    expect(renderComment(aggregate([model])).body).toContain("data.aws_ami.ubuntu");
+    const plain = sanitizeWorkspaceReport(JSON.parse(JSON.stringify(dev())));
+    expect(plain).not.toHaveProperty("dataReadsInMarkdown");
+    expect(renderComment(aggregate([plain])).body).not.toContain("data.aws_ami.ubuntu");
+  });
+
+  it("say when the list of reads was capped, separately from the changes", () => {
+    const reads = Array.from({ length: 5 }, (_, i) => ({
+      address: `data.null_data_source.d${i}`,
+      mode: "data",
+      type: "null_data_source",
+      name: `d${i}`,
+      provider_name: "registry.terraform.io/hashicorp/null",
+      change: { actions: ["read"], before: null, after: {}, after_unknown: {} },
+    }));
+    const plan = { format_version: "1.2", resource_changes: reads };
+    const capped = parsePlan(plan, { label: "x", maxResources: 2, includeDataSources: true });
+    const note = "_Showing 2 of 5 data source reads._";
+    expect(renderComment(aggregate([capped])).body).toContain(note);
+    expect(renderJobSummary(aggregate([capped]))).toContain(note);
+    expect(renderCheckOutput(capped).text).toContain(note);
+    expect(renderComment(aggregate([capped])).body).not.toContain("changed resources._");
+
+    // Reads left out of markdown, or all of them listed: nothing to say.
+    const hidden = parsePlan(plan, { label: "x", maxResources: 2 });
+    expect(renderComment(aggregate([hidden])).body).not.toContain("data source reads");
+    const all = parsePlan(plan, { label: "x", includeDataSources: true });
+    expect(renderComment(aggregate([all])).body).not.toContain("data source reads");
   });
 });

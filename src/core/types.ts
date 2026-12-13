@@ -169,7 +169,19 @@ export interface WorkspaceReport {
   /** True when terraform reported `errored: true` in the plan. */
   errored: boolean;
   counts: Counts;
+  /** Planned changes to managed resources. Never holds data source reads. */
   resources: ResourceChange[];
+  /**
+   * Data source reads: resources with `mode: "data"` or action `read`. Kept
+   * apart from `resources` so they never crowd the list of real changes; the
+   * HTML report shows them in their own tab.
+   */
+  dataReads: ResourceChange[];
+  /**
+   * The plan was parsed with `includeDataSources`, so markdown output (PR
+   * comment, job summary, check run) lists `dataReads` after the changes.
+   */
+  dataReadsInMarkdown?: boolean;
   /** Out-of-band changes terraform detected during refresh. */
   drift: ResourceChange[];
   outputs: OutputChange[];
