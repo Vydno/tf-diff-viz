@@ -50,7 +50,7 @@ Access tier covers up to 50 users.
     KEY="pr-${{ github.event.pull_request.number }}/${{ github.run_id }}"
     aws s3 sync tf-diff-viz-site "s3://${{ vars.R2_BUCKET }}/$KEY" \
       --endpoint-url "$ENDPOINT" --only-show-errors
-    echo "url=https://plans.example.com/$KEY/index.html" >> "$GITHUB_OUTPUT"
+    echo "url=https://plans.example.com/$KEY" >> "$GITHUB_OUTPUT"
 
 - uses: Alex011274/tf-diff-viz/aggregate@v1
   with:

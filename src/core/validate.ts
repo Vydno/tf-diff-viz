@@ -251,3 +251,22 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
     ...(isBag(truncated) ? { resourcesTruncated: { shown: count(truncated["shown"]), total: count(truncated["total"]) } } : {}),
   };
 }
+
+/**
+ * Replace every report link with one derived from the workflow's own
+ * `base-url` input.
+ *
+ * A model's `reportUrl` comes out of an artifact, which in the fork-safe
+ * workflow is written by the pull request's code. Keeping it would let a fork
+ * make the trusted comment link reviewers to a page of its choosing, so the
+ * aggregate action never uses it: links point into the published directory,
+ * and without a usable `base-url` there are none.
+ */
+export function assignReportUrls(workspaces: WorkspaceReport[], baseUrl: string): string | undefined {
+  const trusted = safeHttpUrl(baseUrl.replace(/[?#].*$/, "").replace(/\/+$/, ""))?.replace(/\/+$/, "");
+  for (const ws of workspaces) {
+    if (trusted) ws.reportUrl = `${trusted}/index.html#${ws.slug}`;
+    else delete ws.reportUrl;
+  }
+  return trusted;
+}

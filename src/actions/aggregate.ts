@@ -23,7 +23,7 @@ import {
   type WorkspaceReport,
 } from "../core/types";
 import { uniqueSlug } from "../core/util";
-import { sanitizeWorkspaceReport } from "../core/validate";
+import { assignReportUrls, sanitizeWorkspaceReport } from "../core/validate";
 import { upsertCheckRun } from "../gh/checks";
 import { resolveRunContext } from "../gh/context";
 import { upsertComment, type CommentMode } from "../gh/comment";
@@ -115,7 +115,7 @@ async function run(): Promise<void> {
   const marker = stringInput("marker", DEFAULT_MARKER);
   const failOn = parseFailOn(stringInput("fail-on"));
   const commentMode = parseCommentMode(stringInput("comment"));
-  const baseUrl = stringInput("base-url").replace(/\/+$/, "");
+  const rawBaseUrl = stringInput("base-url");
 
   const runContext = resolveRunContext({
     prNumber: numberInput("pr-number", 0) || undefined,
@@ -123,11 +123,11 @@ async function run(): Promise<void> {
   });
   const workspaces = await collectReports(reportsDir);
 
-  if (baseUrl) {
-    for (const ws of workspaces) {
-      // The aggregated page holds every workspace, so deep link into it.
-      if (!ws.reportUrl) ws.reportUrl = `${baseUrl}/index.html#${ws.slug}`;
-    }
+  // The aggregated page holds every workspace, so deep link into it. Links
+  // stored in the models are discarded: they are not ours to trust.
+  const baseUrl = assignReportUrls(workspaces, rawBaseUrl);
+  if (rawBaseUrl && !baseUrl) {
+    core.warning("Ignoring base-url: it must be an http(s) URL without credentials. Report links are omitted.");
   }
 
   const expected = parseList(stringInput("expected-workspaces"));

@@ -22,7 +22,8 @@ inputs:
   base-url:
     description: >-
       Public URL of the directory the combined report is published to. When set,
-      the comment and check run link to `<base-url>/index.html`.
+      the comment and check run link to `<base-url>/index.html`. Report links
+      stored in the collected models are always ignored.
     required: false
   title:
     description: "Heading used in the report, the comment and the job summary."

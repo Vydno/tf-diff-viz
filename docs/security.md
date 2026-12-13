@@ -119,6 +119,11 @@ rebuilt field by field (`src/core/validate.ts`). Unknown keys are dropped,
 enumerations are checked, URLs that are not `http(s)` are removed, slugs are
 regenerated, and symbolic links in the reports directory are not followed.
 
+Report links are never taken from a model. The aggregate action builds every
+"open the report" link from its own `base-url` input, and omits the links when
+`base-url` is not set, so a pull request cannot make the comment or the check
+run point reviewers at a page of its choosing.
+
 ## Supply chain
 
 **There are no runtime dependencies.** The bundles import only `node:`

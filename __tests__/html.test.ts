@@ -5,6 +5,7 @@ import { parsePlan } from "../src/core/parse";
 import { renderHtml } from "../src/core/render/html";
 import { STYLESHEET } from "../src/core/render/theme";
 import { CLIENT_SCRIPT } from "../src/core/render/client";
+import { assignReportUrls, sanitizeWorkspaceReport as sanitizeModel } from "../src/core/validate";
 import { addCounts, emptyCounts, type AggregateReport, type WorkspaceReport } from "../src/core/types";
 
 const fixture = (name: string): unknown =>
@@ -281,5 +282,30 @@ describe("report hardening", () => {
     const fences = body.split("\n").filter((line) => /^`{3,}/.test(line));
     expect(fences.length % 2).toBe(0);
     expect(fences[0]!.startsWith("````")).toBe(true);
+  });
+});
+
+describe("report links in aggregated output", () => {
+  const model = (reportUrl: string) =>
+    sanitizeModel({ schema: 2, label: "dev", slug: "dev", reportUrl, resources: [] });
+
+  it("replaces a link stored in the model with one under base-url", () => {
+    const ws = model("https://evil.example/login");
+    expect(assignReportUrls([ws], "https://plans.example.com/pr-1/")).toBe("https://plans.example.com/pr-1");
+    expect(ws.reportUrl).toBe("https://plans.example.com/pr-1/index.html#dev");
+  });
+
+  it("drops the stored link when there is no base-url to derive one from", () => {
+    const ws = model("https://evil.example/login");
+    expect(assignReportUrls([ws], "")).toBeUndefined();
+    expect(ws).not.toHaveProperty("reportUrl");
+  });
+
+  it("refuses a base-url that is not plain http(s)", () => {
+    for (const bad of ["javascript:alert(1)", "https://user:pw@example.com/x", "not a url"]) {
+      const ws = model("https://evil.example/login");
+      expect(assignReportUrls([ws], bad)).toBeUndefined();
+      expect(ws).not.toHaveProperty("reportUrl");
+    }
   });
 });
