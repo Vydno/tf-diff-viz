@@ -285,8 +285,11 @@ function renderStats(counts: Counts): string {
   return `<div class="stats">${items.join("")}</div>`;
 }
 
-function renderToolbar(counts: Counts): string {
-  const pills = COUNTED_ACTIONS.filter((action) => counts[action] > 0)
+function renderToolbar(counts: Counts, resources: ResourceChange[]): string {
+  // Only actions the list below actually holds: data source reads have their
+  // own tab, so a "Read" pill here would filter down to nothing.
+  const listed = new Set(resources.map((res) => res.action));
+  const pills = COUNTED_ACTIONS.filter((action) => counts[action] > 0 && listed.has(action))
     .map(
       (action) =>
         `<button type="button" class="pill" data-filter="${action}" aria-pressed="false">${e(ACTION_TITLE[action])}<span class="n">${counts[action]}</span></button>`,
@@ -311,6 +314,20 @@ function groupByModule(resources: ResourceChange[]): Map<string, ResourceChange[
     else groups.set(key, [res]);
   }
   return new Map([...groups.entries()].sort(([a], [b]) => a.localeCompare(b)));
+}
+
+function renderModuleGroups(
+  resources: ResourceChange[],
+  anchorOf: (res: ResourceChange) => string,
+  isOpen: (res: ResourceChange) => boolean,
+): string {
+  return [...groupByModule(resources)]
+    .map(([moduleName, members]) => {
+      const title = moduleName === "" ? "root module" : moduleName;
+      const cards = members.map((res) => renderResource(res, anchorOf(res), isOpen(res))).join("");
+      return `<div class="module" data-module="${e(moduleName)}"><h3>${e(title)}</h3>${cards}</div>`;
+    })
+    .join("");
 }
 
 function renderOutputs(outputs: OutputChange[]): string {
@@ -347,10 +364,108 @@ function renderDrift(drift: ResourceChange[], slug: string, taken: Set<string>):
   ].join("");
 }
 
-function renderWorkspace(ws: WorkspaceReport): string {
-  const taken = new Set<string>();
-  const changes = totalChanges(ws.counts);
+/** "A", "A and B", "A, B and C". */
+function listText(items: readonly string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
 
+function renderChangesPanel(ws: WorkspaceReport, taken: Set<string>): string {
+  if (totalChanges(ws.counts) === 0 && ws.resources.length === 0) {
+    // Changes is the tab a workspace opens on, so name what the other tabs
+    // hold rather than suggest the plan does nothing at all.
+    const elsewhere = (
+      [
+        ["outputs", ws.outputs.length],
+        ["drift", ws.drift.length],
+        ["data-reads", dataReadsTotal(ws)],
+      ] as const
+    )
+      .filter(([, n]) => n > 0)
+      .map(([tab, n]) => `${SECTION_LABELS[tab]} (${n})`);
+    const message =
+      elsewhere.length === 0
+        ? "No changes. Infrastructure matches the configuration."
+        : `No resource changes. See ${listText(elsewhere)}.`;
+    return `<div class="empty"><div class="big">✓</div><div>${e(message)}</div></div>`;
+  }
+  const isDestructive = (res: ResourceChange) => res.action === "delete" || res.action === "replace";
+  const destructive = ws.resources.filter(isDestructive).length;
+  const expandDestructive = destructive > 0 && destructive <= AUTO_EXPAND_LIMIT;
+  return (
+    renderToolbar(ws.counts, ws.resources) +
+    renderModuleGroups(
+      ws.resources,
+      (res) => anchorFor(ws.slug, res.address, taken),
+      (res) => expandDestructive && isDestructive(res),
+    ) +
+    `<div class="no-results">No resources match the current filter.</div>`
+  );
+}
+
+function dataReadsTotal(ws: WorkspaceReport): number {
+  const listed = (ws.dataReads ?? []).length;
+  return listed === 0 ? 0 : Math.max(listed, ws.counts.read);
+}
+
+function renderDataReads(ws: WorkspaceReport, taken: Set<string>): string {
+  const reads = ws.dataReads ?? [];
+  // Every `read` lands in this list, so a shortfall means it was capped.
+  const capped =
+    ws.counts.read > reads.length
+      ? `<div class="banner">Showing ${reads.length} of ${ws.counts.read} data source reads. Raise <code>max-resources</code> to see the rest.</div>`
+      : "";
+  return [
+    `<section class="block">`,
+    `<h2>Data source reads (${reads.length})</h2>`,
+    `<p class="panel-note">Data sources terraform will read when this plan is applied. Reading a data source changes no infrastructure.</p>`,
+    capped,
+    // Same anchors these cards had when they were listed among the changes.
+    renderModuleGroups(reads, (res) => anchorFor(ws.slug, res.address, taken), () => false),
+    `</section>`,
+  ].join("");
+}
+
+/**
+ * Sections of a workspace, in tab order. The id is also the second segment of
+ * a `#<workspace>/<tab>[/<anchor>]` link, which the client script resolves.
+ */
+const SECTION_TABS = ["changes", "outputs", "drift", "modules", "data-reads", "providers"] as const;
+type SectionTab = (typeof SECTION_TABS)[number];
+
+const SECTION_LABELS: Record<SectionTab, string> = {
+  changes: "Changes",
+  outputs: "Outputs",
+  drift: "Drift",
+  modules: "Modules",
+  "data-reads": "Data reads",
+  providers: "Providers",
+};
+
+const tabId = (slug: string, tab: SectionTab) => `${slug}--tab-${tab}`;
+const panelId = (slug: string, tab: SectionTab) => `${slug}--panel-${tab}`;
+
+/** Ids of the page chrome, outside any workspace. */
+const FIXED_IDS = ["ws-picker", "skin-select", "theme-toggle"];
+
+/**
+ * Every id in the document shares one namespace with the resource anchors, and
+ * a drift anchor (`<slug>-drift--…`) can land in another workspace's. Reserve
+ * the fixed ids and every workspace's tab and panel ids before any anchor is
+ * handed out, so no resource address can take one.
+ */
+function reserveIds(workspaces: WorkspaceReport[]): Set<string> {
+  const taken = new Set<string>(FIXED_IDS);
+  for (const ws of workspaces) {
+    for (const tab of SECTION_TABS) {
+      taken.add(tabId(ws.slug, tab));
+      taken.add(panelId(ws.slug, tab));
+    }
+  }
+  return taken;
+}
+
+function renderWorkspace(ws: WorkspaceReport, taken: Set<string>): string {
   const sub: string[] = [];
   if (ws.directory) sub.push(`<span>dir <code>${e(ws.directory)}</code></span>`);
   if (ws.workspace) sub.push(`<span>workspace <code>${e(ws.workspace)}</code></span>`);
@@ -374,52 +489,52 @@ function renderWorkspace(ws: WorkspaceReport): string {
     );
   }
 
-  let diffPanel: string;
-  if (changes === 0 && ws.resources.length === 0) {
-    diffPanel = `<div class="empty"><div class="big">✓</div><div>No changes. Infrastructure matches the configuration.</div></div>`;
-  } else {
-    const destructive = ws.resources.filter(
-      (res) => res.action === "delete" || res.action === "replace",
-    );
-    const expandDestructive = destructive.length > 0 && destructive.length <= AUTO_EXPAND_LIMIT;
+  const sections: Record<SectionTab, { count: number; render: () => string }> = {
+    changes: { count: totalChanges(ws.counts), render: () => renderChangesPanel(ws, taken) },
+    outputs: { count: ws.outputs.length, render: () => renderOutputs(ws.outputs) },
+    drift: { count: ws.drift.length, render: () => renderDrift(ws.drift, ws.slug, taken) },
+    // Module calls are not in the model yet, so this tab stays hidden until
+    // they are: give it a count and a renderer then.
+    modules: { count: 0, render: () => "" },
+    // Like Changes, the tab counts every read in the plan, so it matches the
+    // "to read" stat even when the list was capped; an empty list hides it.
+    "data-reads": { count: dataReadsTotal(ws), render: () => renderDataReads(ws, taken) },
+    providers: { count: (ws.providers ?? []).length, render: () => renderProvidersPanel(ws) },
+  };
 
-    const groups = [...groupByModule(ws.resources)].map(([moduleName, resources]) => {
-      const title = moduleName === "" ? "root module" : moduleName;
-      const cards = resources
-        .map((res) =>
-          renderResource(
-            res,
-            anchorFor(ws.slug, res.address, taken),
-            expandDestructive && (res.action === "delete" || res.action === "replace"),
-          ),
-        )
-        .join("");
-      return `<div class="module" data-module="${e(moduleName)}"><h3>${e(title)}</h3>${cards}</div>`;
-    });
-    diffPanel =
-      renderToolbar(ws.counts) +
-      groups.join("") +
-      `<div class="no-results">No resources match the current filter.</div>`;
-  }
+  // An empty section gets neither a tab nor a panel. Changes always exists, so
+  // a link to a tab this plan does not have still lands somewhere.
+  const shown = SECTION_TABS.filter((tab) => tab === "changes" || sections[tab].count > 0);
 
-  diffPanel += renderOutputs(ws.outputs) + renderDrift(ws.drift, ws.slug, taken);
+  const tabs = shown
+    .map((tab) => {
+      const selected = tab === "changes";
+      return (
+        `<button type="button" class="tab" role="tab" id="${e(tabId(ws.slug, tab))}" data-tab="${tab}"` +
+        ` aria-controls="${e(panelId(ws.slug, tab))}" aria-selected="${selected}" tabindex="${selected ? 0 : -1}">` +
+        // A real space, drawn at zero width, so the accessible name reads
+        // "Outputs 2" rather than "Outputs2" while the pill keeps its place.
+        `${e(SECTION_LABELS[tab])}<span class="tab-sep"> </span><span class="n">${sections[tab].count}</span></button>`
+      );
+    })
+    .join("");
 
-  const providerCount = (ws.providers ?? []).length;
-  const tabs = [
-    `<div class="tabs" role="tablist">`,
-    `<button type="button" class="tab" role="tab" data-tab="diff" aria-selected="true">Diff<span class="n">${changes}</span></button>`,
-    `<button type="button" class="tab" role="tab" data-tab="providers" aria-selected="false">Providers<span class="n">${providerCount}</span></button>`,
-    `</div>`,
-  ].join("");
+  // Rendered in tab order, so resource anchors are assigned in a stable order.
+  const panels = shown
+    .map(
+      (tab) =>
+        `<div class="tabpanel" role="tabpanel" id="${e(panelId(ws.slug, tab))}" aria-labelledby="${e(tabId(ws.slug, tab))}"` +
+        ` data-panel="${tab}" tabindex="0"${tab === "changes" ? "" : " hidden"}>${sections[tab].render()}</div>`,
+    )
+    .join("");
 
   return [
     `<section class="ws" data-ws="${e(ws.slug)}" data-filter="all" hidden>`,
     `<div class="ws-head"><h1>${e(ws.label)}</h1><div class="sub">${sub.join("")}</div></div>`,
     renderStats(ws.counts),
     banners.join(""),
-    tabs,
-    `<div class="tabpanel" data-panel="diff">${diffPanel}</div>`,
-    `<div class="tabpanel" data-panel="providers" hidden>${renderProvidersPanel(ws)}</div>`,
+    `<div class="tabs" role="tablist" aria-label="Plan sections">${tabs}</div>`,
+    panels,
     `</section>`,
   ].join("");
 }
@@ -508,6 +623,7 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
   const title = options.title ?? "Terraform plan";
   const multi = report.workspaces.length > 1;
   const skin = options.theme ?? DEFAULT_SKIN;
+  const taken = reserveIds(report.workspaces);
   const skinOptions = SKINS.map(
     (name) => `<option value="${e(name)}"${name === skin ? " selected" : ""}>${e(SKIN_LABELS[name])}</option>`,
   ).join("");
@@ -539,7 +655,7 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     `</header>`,
     `<div class="app">`,
     multi ? renderSidebar(report.workspaces) : `<div></div>`,
-    `<main>${multi ? renderWorkspacePicker(report.workspaces) : ""}${report.workspaces.map(renderWorkspace).join("")}</main>`,
+    `<main>${multi ? renderWorkspacePicker(report.workspaces) : ""}${report.workspaces.map((ws) => renderWorkspace(ws, taken)).join("")}</main>`,
     `</div>`,
     `<footer>Generated by <strong>tf-diff-viz</strong>${options.version ? ` ${e(options.version)}` : ""} · ${e(report.generatedAt)} · sensitive values are redacted before this file is written.</footer>`,
     `<script>${CLIENT_SCRIPT}</script>`,

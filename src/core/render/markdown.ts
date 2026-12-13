@@ -133,10 +133,14 @@ function workspaceBody(ws: WorkspaceReport, level: DetailLevel, options: Markdow
 
   const sections: string[] = [];
 
-  if (ws.resources.length === 0) {
+  // Data source reads are left out unless the plan was parsed with
+  // `includeDataSources`; then they follow the changes in the same block.
+  const listed = ws.dataReadsInMarkdown ? [...ws.resources, ...(ws.dataReads ?? [])] : ws.resources;
+
+  if (listed.length === 0) {
     sections.push("_No resource changes._");
   } else {
-    const blocks = ws.resources.map((res) => resourceBlock(res, level === "full"));
+    const blocks = listed.map((res) => resourceBlock(res, level === "full"));
     sections.push(fencedDiff(blocks.join("\n\n")));
   }
 
@@ -144,6 +148,13 @@ function workspaceBody(ws: WorkspaceReport, level: DetailLevel, options: Markdow
     sections.push(
       `_Showing ${ws.resourcesTruncated.shown} of ${ws.resourcesTruncated.total} changed resources._`,
     );
+  }
+
+  // Reads are capped separately from the changes; every `read` lands in
+  // `dataReads`, so a shortfall means the list was cut.
+  const readsShown = (ws.dataReads ?? []).length;
+  if (ws.dataReadsInMarkdown && ws.counts.read > readsShown) {
+    sections.push(`_Showing ${readsShown} of ${ws.counts.read} data source reads._`);
   }
 
   if (level === "full" && ws.outputs.length > 0) {

@@ -75,9 +75,9 @@ tf-diff-viz --run --bin tofu --open
 | `-C, --chdir <dir>` | `.` | Directory to plan in with `--run`; repeat for several roots |
 | `--bin <name>` | `terraform` | Binary to call |
 | `--open` | off | Open the report when it is written |
-| `--data-sources` | off | Include `data` source reads |
+| `--data-sources` | off | Kept for compatibility. The HTML report always lists `data` source reads in their own tab; the flag only sets `dataReadsInMarkdown` in the `--json` model |
 | `--no-drift` | off | Exclude changes made outside terraform |
-| `--max-resources <n>` | `2000` | Cap on changed resources |
+| `--max-resources <n>` | `2000` | Cap on changed resources, and separately on data source reads |
 | `--max-attributes <n>` | `500` | Cap on attribute rows per resource |
 | `--title <text>` | `Terraform plan` | Report heading |
 | `--theme <name>` | `terraform` | Colour theme the report opens with: `terraform`, `github` or `aws` |
@@ -89,12 +89,18 @@ open "$(tf-diff-viz tfplan --quiet)"
 
 ## What you are looking at
 
-The report has two tabs.
+Each workspace has a row of tabs: Changes, Outputs, Drift, Data reads and
+Providers, each with a count. A tab whose section is empty is left out; Changes
+is always there. A link of the form `#<workspace>/<tab>` opens that tab.
 
-**Diff** is the plan itself: resources grouped by module, destroys and replaces
+**Changes** is the plan itself: resources grouped by module, destroys and replaces
 expanded on arrival, live search across addresses and attribute values, filters
 per action. Embedded JSON documents such as IAM policies are pretty printed,
 and shell scripts keep their line breaks instead of showing `\n`.
+
+**Outputs** and **Drift** list changed outputs and the changes terraform found
+outside terraform during refresh. **Data reads** lists the data sources the plan
+will read; reading one changes no infrastructure, so they stay out of Changes.
 
 **Providers** is what the root actually talks to, read from the plan's provider
 blocks: every `provider` block including each alias, its registry address and

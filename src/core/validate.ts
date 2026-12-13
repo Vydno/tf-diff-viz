@@ -243,6 +243,9 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
     errored: input["errored"] === true,
     counts: counts(input["counts"]),
     resources: resources(input["resources"]),
+    // Absent from models written before data reads got their own list.
+    dataReads: resources(input["dataReads"]),
+    ...(input["dataReadsInMarkdown"] === true ? { dataReadsInMarkdown: true } : {}),
     drift: resources(input["drift"]),
     outputs: list(input["outputs"], MAX_LIST).map(output).filter((o): o is OutputChange => o !== undefined),
     providers: list(input["providers"], MAX_LIST).map(provider).filter((p): p is ProviderInstance => p !== undefined),

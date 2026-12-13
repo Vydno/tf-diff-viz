@@ -54,12 +54,76 @@ describe("parsePlan", () => {
     expect(addresses).not.toContain("data.aws_ami.ubuntu");
   });
 
-  it("includes data sources when asked", () => {
-    const report = parsePlan(fixture("plan-mixed.json"), {
-      label: "x",
-      includeDataSources: true,
+  it("keeps data source reads in a list of their own", () => {
+    const report = mixed();
+    expect(report.dataReads.map((r) => r.address)).toEqual(["data.aws_ami.ubuntu"]);
+    expect(report.dataReads[0]?.mode).toBe("data");
+    expect(report.dataReads[0]?.action).toBe("read");
+    // The Data reads tab and the "to read" stat count the same thing.
+    expect(report.dataReads).toHaveLength(report.counts.read);
+    expect(report).not.toHaveProperty("dataReadsInMarkdown");
+  });
+
+  it("never moves data sources into the changes, even with includeDataSources", () => {
+    const report = parsePlan(fixture("plan-mixed.json"), { label: "x", includeDataSources: true });
+    expect(report.resources.map((r) => r.address)).toEqual(mixed().resources.map((r) => r.address));
+    expect(report.dataReads.map((r) => r.address)).toEqual(["data.aws_ami.ubuntu"]);
+    expect(report.counts).toEqual(mixed().counts);
+    expect(report.dataReadsInMarkdown).toBe(true);
+  });
+
+  it("files anything with action read, or mode data, under data reads", () => {
+    const change = (address: string, mode: string, actions: string[]) => ({
+      address,
+      mode,
+      type: address.split(".").at(-2),
+      name: address.split(".").at(-1),
+      provider_name: "registry.terraform.io/hashicorp/null",
+      change: { actions, before: null, after: {}, after_unknown: {} },
     });
-    expect(report.resources.map((r) => r.address)).toContain("data.aws_ami.ubuntu");
+    const report = parsePlan(
+      {
+        format_version: "1.2",
+        resource_changes: [
+          change("data.null_data_source.b", "data", ["read"]),
+          change("null_resource.deferred", "managed", ["read"]),
+          change("data.null_data_source.a", "data", ["read"]),
+          change("data.null_data_source.same", "data", ["no-op"]),
+          change("null_resource.made", "managed", ["create"]),
+        ],
+      },
+      { label: "x" },
+    );
+    expect(report.resources.map((r) => r.address)).toEqual(["null_resource.made"]);
+    expect(report.dataReads.map((r) => r.address)).toEqual([
+      "data.null_data_source.a",
+      "data.null_data_source.b",
+      "null_resource.deferred",
+    ]);
+    expect(report.counts.read).toBe(3);
+    expect(report.counts["no-op"]).toBe(1);
+  });
+
+  it("caps data reads with max-resources, like the changes", () => {
+    const reads = Array.from({ length: 5 }, (_, i) => ({
+      address: `data.null_data_source.d${i}`,
+      mode: "data",
+      type: "null_data_source",
+      name: `d${i}`,
+      provider_name: "registry.terraform.io/hashicorp/null",
+      change: { actions: ["read"], before: null, after: {}, after_unknown: {} },
+    }));
+    const report = parsePlan(
+      { format_version: "1.2", resource_changes: reads },
+      { label: "x", maxResources: 2 },
+    );
+    expect(report.dataReads.map((r) => r.address)).toEqual([
+      "data.null_data_source.d0",
+      "data.null_data_source.d1",
+    ]);
+    expect(report.counts.read).toBe(5);
+    // The truncation note is about changed resources; reads are not among them.
+    expect(report.resourcesTruncated).toBeUndefined();
   });
 
   it("sorts the most destructive changes first", () => {

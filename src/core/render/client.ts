@@ -1,6 +1,7 @@
 /**
  * Client side behaviour for the standalone report: theme, workspace switching,
- * search and action filters.
+ * section tabs and `#<workspace>/<tab>/<anchor>` links, search and action
+ * filters.
  *
  * Deliberately dependency free and ES5-compatible so the report opens from
  * `file://` in whatever browser the reviewer happens to have.
@@ -101,11 +102,19 @@ export const CLIENT_SCRIPT = String.raw`
 
   var AUTO_OPEN_LIMIT = 12;
 
+  // Search, the action filter and "Expand all" only ever act on the Changes
+  // panel; outputs, drift and data reads are not what they are filtering.
+  function changesPanel(section) {
+    return section.querySelector('[role="tabpanel"][data-panel="changes"]');
+  }
+
   function applyFilters(section) {
-    var input = section.querySelector(".search");
+    var panel = changesPanel(section);
+    if (!panel) return;
+    var input = panel.querySelector(".search");
     var query = input ? input.value.trim().toLowerCase() : "";
     var filter = section.getAttribute("data-filter") || "all";
-    var resources = section.querySelectorAll(".res");
+    var resources = panel.querySelectorAll(".res");
     var visible = 0;
     var i;
 
@@ -119,7 +128,7 @@ export const CLIENT_SCRIPT = String.raw`
       if (show) visible++;
     }
 
-    var groups = section.querySelectorAll(".module");
+    var groups = panel.querySelectorAll(".module");
     for (i = 0; i < groups.length; i++) {
       groups[i].hidden = groups[i].querySelectorAll(".res:not([hidden])").length === 0;
     }
@@ -132,12 +141,116 @@ export const CLIENT_SCRIPT = String.raw`
       }
     }
 
-    var empty = section.querySelector(".no-results");
+    var empty = panel.querySelector(".no-results");
     if (empty) empty.style.display = visible === 0 ? "block" : "none";
   }
 
+  /* ---------- section tabs ---------- */
+
+  // Every workspace renders Changes; any other tab exists only when its
+  // section has something in it.
+  var DEFAULT_TAB = "changes";
+
+  function findTab(section, name) {
+    var tabs = section.querySelectorAll('[role="tab"]');
+    for (var i = 0; i < tabs.length; i++) {
+      if (tabs[i].getAttribute("data-tab") === name) return tabs[i];
+    }
+    return null;
+  }
+
+  function currentTab(section) {
+    var tab = section.querySelector('[role="tab"][aria-selected="true"]');
+    return tab ? tab.getAttribute("data-tab") : DEFAULT_TAB;
+  }
+
+  // The tab row scrolls sideways on a narrow screen; bring the selected tab
+  // into it without scrolling the page.
+  function revealTab(tab) {
+    var row = tab.parentNode;
+    if (!row || row.scrollWidth <= row.clientWidth) return;
+    var left = tab.offsetLeft;
+    var right = left + tab.offsetWidth;
+    if (left < row.scrollLeft) row.scrollLeft = left;
+    else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth;
+  }
+
+  // Show one panel. A tab this workspace does not have - a stale link, or a
+  // section that is empty in this plan - falls back to Changes, so the page is
+  // never left without a panel. Returns the tab actually shown.
+  function selectTab(section, name) {
+    var chosen = findTab(section, name) || findTab(section, DEFAULT_TAB);
+    if (!chosen) return currentTab(section);
+    var wanted = chosen.getAttribute("data-tab");
+    var tabs = section.querySelectorAll('[role="tab"]');
+    var i;
+    for (i = 0; i < tabs.length; i++) {
+      var on = tabs[i] === chosen;
+      tabs[i].setAttribute("aria-selected", on ? "true" : "false");
+      tabs[i].setAttribute("tabindex", on ? "0" : "-1");
+    }
+    var panels = section.querySelectorAll('[role="tabpanel"]');
+    for (i = 0; i < panels.length; i++) {
+      panels[i].hidden = panels[i].getAttribute("data-panel") !== wanted;
+    }
+    revealTab(chosen);
+    return wanted;
+  }
+
+  /* ---------- links: #<workspace>/<tab>/<anchor> ---------- */
+
+  function hashFor(slug, tab, anchor) {
+    var hash = "#" + encodeURIComponent(slug) + "/" + encodeURIComponent(tab);
+    return anchor ? hash + "/" + encodeURIComponent(anchor) : hash;
+  }
+
+  function writeHash(section) {
+    if (!window.history || !window.history.replaceState) return;
+    window.history.replaceState(null, "", hashFor(section.getAttribute("data-ws"), currentTab(section)));
+  }
+
+  // Split a location hash into workspace, tab and anchor. Pure string work
+  // with no DOM access, so the test suite can run it on its own. The longest
+  // workspace slug that matches whole wins, so a slug containing "/" survives.
+  // A hash that names no workspace comes back as a bare anchor: older reports
+  // linked "#<resource-anchor>".
+  function parseHash(hash, slugs) {
+    var raw = String(hash || "").replace(/^#/, "");
+    try { raw = decodeURIComponent(raw); } catch (e) { /* malformed escape: keep it raw */ }
+    var ws = "";
+    for (var i = 0; i < slugs.length; i++) {
+      var slug = slugs[i];
+      if (slug && slug.length > ws.length && (raw === slug || raw.indexOf(slug + "/") === 0)) ws = slug;
+    }
+    if (!ws) return { ws: "", tab: "", anchor: raw };
+    var rest = raw.slice(ws.length + 1);
+    var cut = rest.indexOf("/");
+    if (cut === -1) return { ws: ws, tab: rest, anchor: "" };
+    return { ws: ws, tab: rest.slice(0, cut), anchor: rest.slice(cut + 1) };
+  }
+
+  /* ---------- wiring ---------- */
+
+  function onTabKey(section, event) {
+    var tabs = section.querySelectorAll('[role="tab"]');
+    var index = 0;
+    for (var i = 0; i < tabs.length; i++) {
+      if (tabs[i] === event.currentTarget) index = i;
+    }
+    var next;
+    if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    tabs[next].focus();
+    tabs[next].click();
+  }
+
   function wireSection(section) {
-    var input = section.querySelector(".search");
+    var panel = changesPanel(section);
+    var input = panel ? panel.querySelector(".search") : null;
     if (input) {
       input.addEventListener("input", function () { applyFilters(section); });
       input.addEventListener("keydown", function (event) {
@@ -145,7 +258,7 @@ export const CLIENT_SCRIPT = String.raw`
       });
     }
 
-    var pills = section.querySelectorAll(".pill");
+    var pills = panel ? panel.querySelectorAll(".pill") : [];
     for (var i = 0; i < pills.length; i++) {
       pills[i].addEventListener("click", function (event) {
         var pill = event.currentTarget;
@@ -153,37 +266,27 @@ export const CLIENT_SCRIPT = String.raw`
         var current = section.getAttribute("data-filter") || "all";
         var next = current === value ? "all" : value;
         section.setAttribute("data-filter", next);
-        var all = section.querySelectorAll(".pill");
-        for (var j = 0; j < all.length; j++) {
-          all[j].setAttribute("aria-pressed", all[j].getAttribute("data-filter") === next ? "true" : "false");
+        for (var j = 0; j < pills.length; j++) {
+          pills[j].setAttribute("aria-pressed", pills[j].getAttribute("data-filter") === next ? "true" : "false");
         }
         applyFilters(section);
       });
     }
 
-    var tabs = section.querySelectorAll(".tab");
+    var tabs = section.querySelectorAll('[role="tab"]');
     for (var t = 0; t < tabs.length; t++) {
       tabs[t].addEventListener("click", function (event) {
-        var wanted = event.currentTarget.getAttribute("data-tab");
-        var buttons = section.querySelectorAll(".tab");
-        for (var b = 0; b < buttons.length; b++) {
-          buttons[b].setAttribute(
-            "aria-selected",
-            buttons[b].getAttribute("data-tab") === wanted ? "true" : "false",
-          );
-        }
-        var panels = section.querySelectorAll(".tabpanel");
-        for (var q = 0; q < panels.length; q++) {
-          panels[q].hidden = panels[q].getAttribute("data-panel") !== wanted;
-        }
+        selectTab(section, event.currentTarget.getAttribute("data-tab"));
+        writeHash(section);
       });
+      tabs[t].addEventListener("keydown", function (event) { onTabKey(section, event); });
     }
 
-    var expand = section.querySelector(".js-expand");
+    var expand = panel ? panel.querySelector(".js-expand") : null;
     if (expand) {
       expand.addEventListener("click", function () {
         var open = expand.getAttribute("data-state") !== "open";
-        var items = section.querySelectorAll(".res:not([hidden])");
+        var items = panel.querySelectorAll(".res:not([hidden])");
         for (var i = 0; i < items.length; i++) items[i].open = open;
         expand.setAttribute("data-state", open ? "open" : "closed");
         expand.textContent = open ? "Collapse all" : "Expand all";
@@ -196,16 +299,17 @@ export const CLIENT_SCRIPT = String.raw`
 
   /* ---------- workspace navigation ---------- */
 
+  function sectionFor(slug) {
+    for (var i = 0; i < sections.length; i++) {
+      if (sections[i].getAttribute("data-ws") === slug) return sections[i];
+    }
+    return null;
+  }
+
   function selectWorkspace(slug, updateHash) {
     // Resolve first: a stale or unknown hash must not hide every section and
     // leave the reader staring at a blank page.
-    var target = null;
-    for (var i = 0; i < sections.length; i++) {
-      if (sections[i].getAttribute("data-ws") === slug) {
-        target = sections[i];
-        break;
-      }
-    }
+    var target = sectionFor(slug);
     if (!target) return false;
 
     for (var k = 0; k < sections.length; k++) {
@@ -221,9 +325,8 @@ export const CLIENT_SCRIPT = String.raw`
 
     var picker = document.getElementById("ws-picker");
     if (picker && picker.value !== slug) picker.value = slug;
-    if (updateHash && window.history && window.history.replaceState) {
-      window.history.replaceState(null, "", "#" + slug);
-    }
+    // Each workspace keeps the tab it was left on.
+    if (updateHash) writeHash(target);
     return true;
   }
 
@@ -246,16 +349,26 @@ export const CLIENT_SCRIPT = String.raw`
   /* ---------- deep links ---------- */
 
   function openFromHash() {
-    var hash = decodeURIComponent((window.location.hash || "").replace(/^#/, ""));
-    if (!hash) return;
+    var slugs = [];
+    for (var i = 0; i < sections.length; i++) slugs.push(sections[i].getAttribute("data-ws"));
+    var link = parseHash(window.location.hash, slugs);
+    if (!link.ws && !link.anchor) return;
 
-    if (selectWorkspace(hash, false)) return;
+    var section = link.ws ? sectionFor(link.ws) : null;
+    // An anchor names one card, and the panel holding it decides the tab
+    // whatever the link says. It must sit in the workspace the link names, if
+    // it names one.
+    var target = link.anchor ? document.getElementById(link.anchor) : null;
+    var owner = target && target.closest ? target.closest(".ws") : null;
+    if (!owner || (section && owner !== section)) target = null;
+    if (!section) section = target ? owner : null;
+    // Nothing on this page matches: keep showing what is already there.
+    if (!section) return;
 
-    // A resource anchor also tells us which workspace to reveal.
-    var target = document.getElementById(hash);
+    selectWorkspace(section.getAttribute("data-ws"), false);
+    var panel = target ? target.closest('[role="tabpanel"]') : null;
+    selectTab(section, panel ? panel.getAttribute("data-panel") : link.tab);
     if (!target) return;
-    var owner = target.closest ? target.closest(".ws") : null;
-    if (owner) selectWorkspace(owner.getAttribute("data-ws"), false);
     if (target.tagName === "DETAILS") target.open = true;
     if (target.scrollIntoView) target.scrollIntoView({ block: "center" });
   }
@@ -272,7 +385,13 @@ export const CLIENT_SCRIPT = String.raw`
     var button = event.target.closest && event.target.closest(".js-anchor");
     if (!button) return;
     event.preventDefault();
-    var url = window.location.href.split("#")[0] + "#" + button.getAttribute("data-anchor");
+    var anchor = button.getAttribute("data-anchor");
+    var section = button.closest(".ws");
+    var panel = button.closest('[role="tabpanel"]');
+    var hash = section && panel
+      ? hashFor(section.getAttribute("data-ws"), panel.getAttribute("data-panel"), anchor)
+      : "#" + anchor;
+    var url = window.location.href.split("#")[0] + hash;
     var restore = button.textContent;
     function done(text) {
       button.textContent = text;

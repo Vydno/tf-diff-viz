@@ -190,13 +190,24 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 
 /* ---------- tabs ---------- */
 
+/* Six sections do not fit across a phone, so the row scrolls sideways rather
+   than widening the page. A scrolling box clips whatever hangs over its edge,
+   which rules out the usual negative margin over a bottom border: the rule
+   under the row is an inset shadow, and the selected tab's border covers it. */
 .tabs {
   display: flex;
   gap: 4px;
-  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 -1px 0 var(--border);
   margin: 18px 0 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  /* Offset parent of the tabs, for the script that scrolls one into view. */
+  position: relative;
 }
 .tab {
+  flex: none;
+  white-space: nowrap;
   border: none;
   background: none;
   font: inherit;
@@ -206,9 +217,10 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
   padding: 8px 14px;
   cursor: pointer;
   border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
+/* Drawn inside: the scrolling row would clip a ring around the button. */
+.tab:focus-visible { outline-offset: -2px; }
 .tab:hover { color: var(--text); background: var(--surface-alt); }
 .tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .tab .n {
@@ -218,7 +230,13 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
   margin-left: 6px;
   font-size: 12px;
 }
+/* Read out between label and count, but takes no room. */
+.tab-sep { font-size: 0; }
 .tabpanel { padding-top: 4px; }
+/* A panel that opens with a heading or a note needs air under the tab row;
+   the Changes toolbar brings its own. */
+.tabpanel > section.block:first-child,
+.tabpanel > .prov-note:first-child { margin-top: 18px; }
 
 /* ---------- providers ---------- */
 
@@ -464,6 +482,11 @@ section.block > h2 {
   border-bottom: 1px solid var(--border);
   letter-spacing: -0.01em;
 }
+.panel-note {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: 0 0 14px;
+}
 .empty {
   text-align: center;
   padding: 44px 20px;
@@ -519,6 +542,9 @@ ${SKIN_LAYOUTS}
 
 @media print {
   .sidebar, .toolbar, .topbar .spacer, .icon-btn { display: none; }
+  /* Paper has no tabs: print every section of the workspace in turn. */
+  .tabs { display: none; }
+  .tabpanel[hidden] { display: block !important; }
   .app { grid-template-columns: 1fr; }
   .res { break-inside: avoid; }
   .res-body { display: block !important; }

@@ -1,0 +1,366 @@
+/**
+ * Render a report from a plan in which every free-text field is hostile, and
+ * fail if anything in the result could run script, load something, or restyle
+ * the page.
+ *
+ * The plan goes through the real pipeline: `parsePlan` for the report action
+ * and CLI, and `sanitizeWorkspaceReport` for a model read back from an
+ * artifact by the aggregate action. Run with `npm run xss-check`.
+ */
+import { createHash } from "node:crypto";
+import { parsePlan } from "../src/core/parse";
+import { renderHtml } from "../src/core/render/html";
+import { CLIENT_SCRIPT } from "../src/core/render/client";
+import { STYLESHEET } from "../src/core/render/theme";
+import { sanitizeWorkspaceReport } from "../src/core/validate";
+import { addCounts, emptyCounts, type AggregateReport, type ReportMeta } from "../src/core/types";
+
+/** Each one breaks out of a different context: text, attribute, raw text element, URL, template. */
+const BREAKERS = [
+  `<script>alert(1)</script>`,
+  `"><img src=x onerror=alert(2)>`,
+  `'><svg onload=alert(3)>`,
+  `" style="color:red" onmouseover="alert(4)`,
+  `</style><script>alert(5)</script>`,
+  `</script><script>alert(6)</script>`,
+  `</title></textarea><iframe src="javascript:alert(7)"></iframe>`,
+  `<a href="javascript:alert(8)">x</a>`,
+  `<!-- ]]> -->`,
+  "`${alert(9)}`",
+];
+
+const surfaces = new Set<string>();
+
+/** Every breaker at once, tagged with the surface it was planted in. */
+function hostile(surface: string): string {
+  surfaces.add(surface);
+  return `XSS[${surface}]${BREAKERS.join("")}`;
+}
+
+/**
+ * A payload short enough to reach places with a length budget: provider
+ * settings over 200 characters are summarised, and only values up to 60 go
+ * into the search index.
+ */
+function short(surface: string): string {
+  surfaces.add(surface);
+  return `XSS[${surface}]"><svg/onload=alert(1)>`;
+}
+
+/**
+ * Surfaces that are not expected to show up verbatim: a slug read back from a
+ * model is reduced to an id-safe alphabet (one passed straight to `parsePlan`
+ * is used as given, so it must reach the page escaped), the sha is cut to 7
+ * characters, a deposed key is shown as a flag only, and the rest are kept in
+ * the model but never rendered in HTML.
+ */
+const NOT_RENDERED_VERBATIM = new Set([
+  "model.slug",
+  "format_version",
+  "timestamp",
+  "resource.name",
+  "resource.index",
+  "resource.deposed",
+  "provider.key",
+  "meta.sha",
+  "meta.ref",
+  "meta.actor",
+  "meta.runUrl",
+  "model.reportUrl",
+]);
+
+const unchanged = { after_unknown: {}, before_sensitive: {}, after_sensitive: {}, replace_paths: [] };
+
+function plan(): unknown {
+  return {
+    format_version: hostile("format_version"),
+    terraform_version: hostile("terraform_version"),
+    timestamp: hostile("timestamp"),
+    resource_changes: [
+      {
+        address: hostile("resource.address"),
+        module_address: hostile("resource.module"),
+        previous_address: hostile("resource.previous_address"),
+        mode: "managed",
+        type: hostile("resource.type"),
+        name: hostile("resource.name"),
+        provider_name: `registry.terraform.io/acme/${hostile("resource.provider")}`,
+        action_reason: hostile("resource.action-reason"),
+        change: {
+          actions: ["update"],
+          before: {
+            [hostile("attr.path")]: "old",
+            plain: short("attr.before-short"),
+            nested: { [hostile("attr.nested-path")]: [hostile("attr.list-value")] },
+            policy: JSON.stringify({ [hostile("attr.json-key")]: hostile("attr.json-value") }),
+            script: `#!/bin/sh\necho ${hostile("attr.multiline-value")}\n`,
+          },
+          after: {
+            [hostile("attr.path")]: hostile("attr.after-value"),
+            plain: short("attr.after-short"),
+            nested: { [hostile("attr.nested-path")]: [] },
+            policy: JSON.stringify({ [hostile("attr.json-key")]: "changed" }),
+            script: "#!/bin/sh\n",
+          },
+          ...unchanged,
+        },
+      },
+      {
+        address: "aws_instance.replaced",
+        mode: "managed",
+        type: "aws_instance",
+        name: "replaced",
+        index: hostile("resource.index"),
+        deposed: hostile("resource.deposed"),
+        provider_name: "registry.terraform.io/hashicorp/aws",
+        change: {
+          actions: ["delete", "create"],
+          before: { [hostile("attr.replace-path")]: "a" },
+          after: { [hostile("attr.replace-path")]: "b" },
+          after_unknown: {},
+          before_sensitive: {},
+          after_sensitive: {},
+          replace_paths: [[hostile("attr.replace-path")]],
+          importing: { id: hostile("resource.import_id") },
+        },
+      },
+      {
+        address: hostile("data-read.address"),
+        module_address: hostile("data-read.module"),
+        mode: "data",
+        type: hostile("data-read.type"),
+        name: "lookup",
+        provider_name: "registry.terraform.io/hashicorp/aws",
+        action_reason: hostile("data-read.action-reason"),
+        change: {
+          actions: ["read"],
+          before: null,
+          after: { [hostile("data-read.attr-path")]: hostile("data-read.attr-value") },
+          ...unchanged,
+        },
+      },
+    ],
+    resource_drift: [
+      {
+        address: hostile("drift.address"),
+        mode: "managed",
+        type: hostile("drift.type"),
+        name: "drifted",
+        provider_name: "registry.terraform.io/hashicorp/aws",
+        change: {
+          actions: ["update"],
+          before: { [hostile("drift.attr-path")]: hostile("drift.before-value") },
+          after: { [hostile("drift.attr-path")]: hostile("drift.after-value") },
+          ...unchanged,
+        },
+      },
+    ],
+    output_changes: {
+      [hostile("output.name")]: {
+        actions: ["create"],
+        before: null,
+        after: { [hostile("output.key")]: "x" },
+        after_unknown: false,
+        before_sensitive: false,
+        after_sensitive: false,
+      },
+      // Values are cut at 400 characters, so this one gets short payloads.
+      settings: {
+        actions: ["create"],
+        before: null,
+        after: { list: [short("output.list-item")], nested: { key: short("output.value") } },
+        after_unknown: false,
+        before_sensitive: false,
+        after_sensitive: false,
+      },
+      endpoint: {
+        actions: ["update"],
+        before: hostile("output.before"),
+        after: short("output.after"),
+        after_unknown: false,
+        before_sensitive: false,
+        after_sensitive: false,
+      },
+    },
+    configuration: {
+      provider_config: {
+        [hostile("provider.key")]: {
+          name: hostile("provider.name"),
+          alias: hostile("provider.alias"),
+          full_name: hostile("provider.full_name"),
+          version_constraint: hostile("provider.version_constraint"),
+          module_address: hostile("provider.module"),
+          expressions: {
+            [hostile("provider.setting-name")]: { constant_value: short("provider.setting-value") },
+            region: { references: [hostile("provider.reference")] },
+          },
+        },
+      },
+    },
+  };
+}
+
+function meta(prefix: string): ReportMeta {
+  return {
+    repo: hostile(`${prefix}.repo`),
+    sha: hostile(`${prefix}.sha`),
+    ref: hostile(`${prefix}.ref`),
+    prNumber: 482,
+    runId: "1",
+    runUrl: "javascript:alert(document.domain)",
+    actor: hostile(`${prefix}.actor`),
+  };
+}
+
+function buildReport(): { report: AggregateReport; title: string; version: string } {
+  // The report action and the CLI: the parsed plan is rendered as is.
+  const direct = parsePlan(plan(), {
+    label: hostile("label"),
+    slug: hostile("slug"),
+    directory: hostile("directory"),
+    workspace: hostile("workspace"),
+    meta: meta("meta"),
+    includeDataSources: true,
+  });
+
+  // The aggregate action: a model read back from an artifact the pull request
+  // wrote, with fields the report action would never have produced.
+  const model = JSON.parse(JSON.stringify(direct)) as Record<string, unknown>;
+  model["label"] = hostile("model.label");
+  model["slug"] = hostile("model.slug");
+  model["reportUrl"] = `javascript:alert(${JSON.stringify(hostile("model.reportUrl"))})`;
+  const aggregated = sanitizeWorkspaceReport(model);
+
+  const workspaces = [direct, aggregated];
+  return {
+    report: {
+      schema: direct.schema,
+      generatedAt: hostile("generatedAt"),
+      workspaces,
+      counts: workspaces.reduce((acc, ws) => addCounts(acc, ws.counts), emptyCounts()),
+      meta: meta("meta"),
+    },
+    title: hostile("title"),
+    version: hostile("version"),
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ * checks
+ * ------------------------------------------------------------------ */
+
+/** Every element the renderer emits. Anything else came out of a plan value. */
+const ALLOWED_TAGS = new Set([
+  "html", "head", "meta", "title", "link", "style", "body", "header", "div", "span", "a", "select",
+  "option", "button", "main", "aside", "nav", "h1", "h2", "h3", "section", "details", "summary",
+  "p", "code", "strong", "b", "pre", "input", "label", "footer", "script",
+]);
+
+/** Elements whose content is raw text: a second one means a plan value opened it. */
+const SINGLE_TAGS = ["title", "style", "script"];
+
+const TAG = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/y;
+const ATTR = /\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+function sha256(text: string): string {
+  return `'sha256-${createHash("sha256").update(text, "utf8").digest("base64")}'`;
+}
+
+function between(html: string, open: string, close: string): { body: string; start: number; end: number } | undefined {
+  const start = html.indexOf(open);
+  if (start === -1) return undefined;
+  const end = html.indexOf(close, start + open.length);
+  if (end === -1) return undefined;
+  return { body: html.slice(start + open.length, end), start: start + open.length, end };
+}
+
+function check(html: string): { failures: string[]; tags: number; attributes: number } {
+  const failures: string[] = [];
+
+  // 1. The policy names exactly the stylesheet and script that are shipped.
+  const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1]?.replace(/&#39;/g, "'");
+  const style = between(html, "<style>", "</style>");
+  const script = between(html, "<script>", "</script>");
+  if (!csp) failures.push("no Content-Security-Policy meta tag");
+  if (!style || style.body !== STYLESHEET) failures.push("the <style> element does not hold exactly STYLESHEET");
+  if (!script || script.body !== CLIENT_SCRIPT) failures.push("the <script> element does not hold exactly CLIENT_SCRIPT");
+  if (csp && style && !csp.includes(`style-src ${sha256(style.body)}`)) failures.push("style-src hash does not match the <style> element");
+  if (csp && script && !csp.includes(`script-src ${sha256(script.body)}`)) failures.push("script-src hash does not match the <script> element");
+  if (csp && /unsafe-|\*/.test(csp)) failures.push(`the policy allows too much: ${csp}`);
+  if (!style || !script) return { failures, tags: 0, attributes: 0 };
+
+  // The trusted bodies legitimately contain "<" and ">"; blank them out so that
+  // every "<" left in the document has to start an element we emit.
+  const markup =
+    style.start < script.start
+      ? html.slice(0, style.start) + html.slice(style.end, script.start) + html.slice(script.end)
+      : html.slice(0, script.start) + html.slice(script.end, style.start) + html.slice(style.end);
+
+  if (!markup.startsWith("<!doctype html>")) failures.push("document does not start with <!doctype html>");
+  const counts = new Map<string, number>();
+  let tags = 0;
+  let attributes = 0;
+
+  for (let at = markup.indexOf("<", 1); at !== -1; at = markup.indexOf("<", at + 1)) {
+    TAG.lastIndex = at;
+    const match = TAG.exec(markup);
+    if (!match) {
+      failures.push(`stray "<" that does not open an element: ${JSON.stringify(markup.slice(at, at + 60))}`);
+      continue;
+    }
+    tags++;
+    const [, closing, rawName, rawAttrs] = match;
+    const name = rawName!.toLowerCase();
+    if (!ALLOWED_TAGS.has(name)) failures.push(`unexpected <${closing}${name}> element: ${JSON.stringify(match[0].slice(0, 80))}`);
+    if (!closing) counts.set(name, (counts.get(name) ?? 0) + 1);
+
+    for (const attr of (rawAttrs ?? "").matchAll(ATTR)) {
+      attributes++;
+      const attrName = attr[1]!.toLowerCase();
+      const value = attr[2] ?? attr[3] ?? attr[4];
+      const where = `<${name} ${attrName}>`;
+      if (attr[2] === undefined && value !== undefined) failures.push(`${where} value is not double quoted`);
+      if (attrName === "style") failures.push(`inline style attribute on ${where}: blocked by the CSP and a sign of injection`);
+      if (attrName.startsWith("on")) failures.push(`inline event handler ${where}`);
+      if (["src", "srcdoc", "srcset", "formaction", "action", "background", "poster", "xlink:href"].includes(attrName)) {
+        failures.push(`loading attribute ${where}`);
+      }
+      if (value !== undefined && /[<>]/.test(value)) failures.push(`${where} value holds a raw < or >`);
+      if (attrName === "href" && value !== undefined) {
+        const ok = /^https?:\/\//.test(value) || (name === "link" && value.startsWith("data:image/svg+xml,"));
+        if (!ok) failures.push(`${where} points somewhere unsafe: ${JSON.stringify(value.slice(0, 80))}`);
+      }
+    }
+  }
+
+  for (const name of SINGLE_TAGS) {
+    if (counts.get(name) !== 1) failures.push(`expected exactly one <${name}>, found ${counts.get(name) ?? 0}`);
+  }
+
+  return { failures, tags, attributes };
+}
+
+/* ------------------------------------------------------------------ *
+ * main
+ * ------------------------------------------------------------------ */
+
+const { report, title, version } = buildReport();
+const html = renderHtml(report, { title, version });
+const { failures, tags, attributes } = check(html);
+
+// A check that never saw the payload proves nothing: every surface that is
+// rendered at all must have reached the page, escaped.
+const missing = [...surfaces].filter((s) => !NOT_RENDERED_VERBATIM.has(s) && !html.includes(`XSS[${s}]`));
+for (const s of missing) failures.push(`surface "${s}" never reached the page, so it was not tested`);
+const reached = [...surfaces].filter((s) => html.includes(`XSS[${s}]`)).length;
+
+if (failures.length > 0) {
+  console.error(`xss-check: FAIL (${failures.length} problem${failures.length === 1 ? "" : "s"})`);
+  for (const failure of failures) console.error(`  - ${failure}`);
+  process.exitCode = 1;
+} else {
+  console.log(
+    `xss-check: PASS — ${surfaces.size} hostile surfaces planted, ${reached} rendered verbatim and escaped, ` +
+      `${tags} tags / ${attributes} attributes inspected, CSP hashes match.`,
+  );
+}

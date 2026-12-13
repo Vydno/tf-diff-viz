@@ -316,7 +316,7 @@ const GITHUB_LAYOUT = String.raw`
 
 const AWS_LAYOUT = String.raw`
 [data-skin="aws"] .ws-head h1 { font-size: 24px; font-weight: 700; letter-spacing: 0; }
-[data-skin="aws"] .tab { position: relative; font-size: 16px; font-weight: 700; border-bottom-width: 4px; margin-bottom: -2px; border-radius: 0; }
+[data-skin="aws"] .tab { position: relative; font-size: 16px; font-weight: 700; border-bottom-width: 4px; border-radius: 0; }
 [data-skin="aws"] .tab:hover { background: none; color: var(--accent); }
 [data-skin="aws"] .tab[aria-selected="true"] { background: none; color: var(--accent); border-bottom-color: var(--accent); }
 [data-skin="aws"] .tab + .tab::before { content: ""; position: absolute; left: 0; top: 25%; height: 50%; border-left: 1px solid var(--border); }

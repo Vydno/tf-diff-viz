@@ -61,7 +61,10 @@ export interface ParseOptions {
   maxAttrsPerResource?: number;
   /** Cap on resources kept in the report. */
   maxResources?: number;
-  /** Include `data` source reads, which are usually noise. */
+  /**
+   * Also list `data` source reads in markdown output (PR comment, job summary,
+   * check run). They are always kept in `dataReads` for the HTML report.
+   */
   includeDataSources?: boolean;
   /** Include refresh-detected drift. */
   includeDrift?: boolean;
@@ -182,6 +185,12 @@ const ACTION_WEIGHT: Record<ChangeAction, number> = {
   "no-op": 6,
 };
 
+function byWeightThenAddress(a: ResourceChange, b: ResourceChange): number {
+  const weight = ACTION_WEIGHT[a.action] - ACTION_WEIGHT[b.action];
+  if (weight !== 0) return weight;
+  return a.address.localeCompare(b.address);
+}
+
 export function parsePlan(input: unknown, options: ParseOptions): WorkspaceReport {
   if (!isPlainObject(input)) {
     throw new PlanParseError("Plan JSON root is not an object.");
@@ -208,22 +217,23 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
 
   const counts: Counts = emptyCounts();
   const all: ResourceChange[] = [];
+  const reads: ResourceChange[] = [];
 
   for (const raw of plan.resource_changes) {
     const resource = toResourceChange(raw, maxAttrs);
     counts[resource.action] += 1;
     if (resource.action === "no-op") continue;
-    if (resource.mode === "data" && !includeDataSources) continue;
-    all.push(resource);
+    // Reading a data source changes nothing, so it never sits among the
+    // changes; the HTML report lists reads in a tab of their own.
+    if (resource.mode === "data" || resource.action === "read") reads.push(resource);
+    else all.push(resource);
   }
 
-  all.sort((a, b) => {
-    const weight = ACTION_WEIGHT[a.action] - ACTION_WEIGHT[b.action];
-    if (weight !== 0) return weight;
-    return a.address.localeCompare(b.address);
-  });
+  all.sort(byWeightThenAddress);
+  reads.sort(byWeightThenAddress);
 
   const resources = all.slice(0, maxResources);
+  const dataReads = reads.slice(0, maxResources);
 
   const drift: ResourceChange[] = [];
   if ((options.includeDrift ?? true) && Array.isArray(plan.resource_drift)) {
@@ -256,12 +266,14 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
     errored: plan.errored === true,
     counts,
     resources,
+    dataReads,
     drift,
     outputs,
     providers: extractProviders(plan.configuration, plan.resource_changes),
     meta: options.meta ?? {},
   };
 
+  if (includeDataSources) report.dataReadsInMarkdown = true;
   if (options.directory) report.directory = options.directory;
   if (options.workspace) report.workspace = options.workspace;
   if (plan.timestamp) report.planTimestamp = plan.timestamp;
