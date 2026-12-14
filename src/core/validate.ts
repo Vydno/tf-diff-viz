@@ -10,6 +10,7 @@
  */
 
 import {
+  COUNTED_ACTIONS,
   emptyCounts,
   type AttrChange,
   type AttrKind,
@@ -92,6 +93,19 @@ function counts(value: unknown): Counts {
   const out = emptyCounts();
   if (!isBag(value)) return out;
   for (const key of Object.keys(out) as (keyof Counts)[]) out[key] = count(value[key]);
+  return out;
+}
+
+/**
+ * The declared counts, raised wherever the model's own lists show more. A
+ * list cut short by `maxResources` shows fewer than were counted, never more,
+ * so a model cannot declare no destroys while listing some.
+ */
+function consistentCounts(value: unknown, lists: readonly (readonly ResourceChange[])[]): Counts {
+  const out = counts(value);
+  const listed = emptyCounts();
+  for (const items of lists) for (const res of items) listed[res.action] += 1;
+  for (const key of COUNTED_ACTIONS) out[key] = Math.max(out[key], listed[key]);
   return out;
 }
 
@@ -228,6 +242,9 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
   const planTimestamp = optStr(input["planTimestamp"]);
   const reportUrl = safeHttpUrl(input["reportUrl"]);
   const truncated = input["resourcesTruncated"];
+  const changes = resources(input["resources"]);
+  // Absent from models written before data reads got their own list.
+  const dataReads = resources(input["dataReads"]);
 
   return {
     schema: input["schema"],
@@ -241,10 +258,9 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
     ...(planTimestamp ? { planTimestamp: planTimestamp.slice(0, 64) } : {}),
     generatedAt: str(input["generatedAt"]).slice(0, 64),
     errored: input["errored"] === true,
-    counts: counts(input["counts"]),
-    resources: resources(input["resources"]),
-    // Absent from models written before data reads got their own list.
-    dataReads: resources(input["dataReads"]),
+    counts: consistentCounts(input["counts"], [changes, dataReads]),
+    resources: changes,
+    dataReads,
     ...(input["dataReadsInMarkdown"] === true ? { dataReadsInMarkdown: true } : {}),
     drift: resources(input["drift"]),
     outputs: list(input["outputs"], MAX_LIST).map(output).filter((o): o is OutputChange => o !== undefined),

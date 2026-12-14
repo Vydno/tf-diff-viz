@@ -25,6 +25,21 @@ import {
 } from "./format";
 import { changeSentence } from "./markdown";
 import { CLIENT_SCRIPT } from "./client";
+import {
+  CHIP_LIMIT,
+  TALLY_ACTIONS,
+  attrCounts,
+  forcesReplacement,
+  groupByModule,
+  isDestructive,
+  layoutChanges,
+  moduleTitle,
+  topLevelPaths,
+  type ModuleGroup,
+  type Placed,
+  type Tally,
+  type TypeGroup,
+} from "./groups";
 import { STYLESHEET } from "./theme";
 
 export interface HtmlOptions {
@@ -157,8 +172,51 @@ function anchorFor(slug: string, address: string, taken: Set<string>): string {
   }
 }
 
-function renderResource(res: ResourceChange, anchor: string, open: boolean): string {
+/** Screen reader text: read out, never drawn. */
+const sr = (text: string) => `<span class="sr">${e(text)}</span>`;
+
+/** The address, with the `module.x.` prefix dimmed so the resource itself stands out. */
+function renderAddress(res: ResourceChange): string {
+  const prefix = res.module && res.address.startsWith(`${res.module}.`) ? `${res.module}.` : "";
+  const own = `<span class="addr-own">${e(res.address.slice(prefix.length))}</span>`;
+  return `<span class="addr">${prefix ? `<span class="addr-mod">${e(prefix)}</span>` : ""}${own}</span>`;
+}
+
+/** Up to CHIP_LIMIT changed top-level attributes, then "+N" for the rest. */
+function renderChips(res: ResourceChange): string {
+  const paths = topLevelPaths(res);
+  if (paths.length === 0) return "";
+  const chips = paths
+    .slice(0, CHIP_LIMIT)
+    .map(({ path, forces }) => `<span class="chip${forces ? " chip-forces" : ""}">${e(path)}</span>`);
+  const rest = paths.length - CHIP_LIMIT;
+  if (rest > 0) chips.push(`<span class="chip chip-more">+${rest}${sr(" more")}</span>`);
+  return `<span class="chips">${chips.join("")}</span>`;
+}
+
+/** `~n +n -n` changed, added and removed attributes; zeroes are left out. */
+function renderAttrCounts(res: ResourceChange): string {
+  const counts = attrCounts(res);
+  const parts = (
+    [
+      ["update", "~", counts.update],
+      ["create", "+", counts.add],
+      ["delete", "-", counts.remove],
+    ] as const
+  )
+    .filter(([, , n]) => n > 0)
+    .map(([cls, glyph, n]) => `<span class="c-${cls}">${glyph}${n}</span>`);
+  return parts.length === 0 ? "" : `<span class="acnt">${parts.join("")}</span>`;
+}
+
+/**
+ * One resource card. `kind` adds the provider and type to the summary, for
+ * the lists that are not grouped by type (drift, data reads); in Changes the
+ * type group already names the type.
+ */
+function renderResource(res: ResourceChange, anchor: string, open: boolean, kind = false): string {
   const flags: string[] = [];
+  if (forcesReplacement(res)) flags.push(`<span class="flag flag-forces">forces replacement</span>`);
   if (res.action === "replace") {
     flags.push(
       `<span class="flag flag-replace">${res.createBeforeDestroy ? "create before destroy" : "destroy then create"}</span>`,
@@ -197,9 +255,11 @@ function renderResource(res: ResourceChange, anchor: string, open: boolean): str
     `<summary>`,
     `<span class="chev">▶</span>`,
     `<span class="tag tag-${res.action}">${e(ACTION_GLYPH[res.action])} ${e(ACTION_TITLE[res.action])}</span>`,
-    `<span class="addr">${e(res.address)}</span>`,
+    renderAddress(res),
+    renderChips(res),
     flags.join(""),
-    `<span class="kind">${e(res.provider)}${res.provider && res.type ? " · " : ""}${e(res.type)}</span>`,
+    renderAttrCounts(res),
+    kind ? `<span class="kind">${e(res.provider)}${res.provider && res.type ? " · " : ""}${e(res.type)}</span>` : "",
     `</summary>`,
     `<div class="res-body">${reasonHtml}${rows}${notes.join("")}`,
     `<button type="button" class="icon-btn anchor-btn js-anchor" data-anchor="${e(anchor)}">link</button>`,
@@ -285,6 +345,38 @@ function renderStats(counts: Counts): string {
   return `<div class="stats">${items.join("")}</div>`;
 }
 
+/** Group by modes, in toolbar order; the page is rendered grouped by the first. */
+const GROUP_MODES = [
+  ["module", "Module › type"],
+  ["type", "Type"],
+  ["action", "Action"],
+  ["flat", "Flat"],
+] as const;
+
+/** Expand to levels, in toolbar order. */
+const EXPAND_LEVELS = [
+  ["modules", "Modules"],
+  ["types", "Types"],
+  ["resources", "Resources"],
+  ["attributes", "Attributes"],
+] as const;
+
+/** A labelled row of toggle buttons; `pressed` is the value shown as current, if any. */
+function renderSegmented(label: string, attr: string, options: readonly (readonly [string, string])[], pressed: string): string {
+  const buttons = options
+    .map(
+      ([value, text]) =>
+        `<button type="button" ${attr}="${value}" aria-pressed="${value === pressed}">${e(text)}</button>`,
+    )
+    .join("");
+  // The visible label is for the eye; the group carries the same name for a
+  // screen reader, which would otherwise read it twice.
+  return (
+    `<span class="seg-wrap"><span class="seg-label" aria-hidden="true">${e(label)}</span>` +
+    `<span class="seg" role="group" aria-label="${e(label)}">${buttons}</span></span>`
+  );
+}
+
 function renderToolbar(counts: Counts, resources: ResourceChange[]): string {
   // Only actions the list below actually holds: data source reads have their
   // own tab, so a "Read" pill here would filter down to nothing.
@@ -301,31 +393,66 @@ function renderToolbar(counts: Counts, resources: ResourceChange[]): string {
     `<input type="search" class="search" placeholder="Filter by address, type or attribute…" aria-label="Filter resources">`,
     `<div class="pills">${pills}</div>`,
     `<button type="button" class="icon-btn js-expand" data-state="closed">Expand all</button>`,
+    `<div class="views">`,
+    renderSegmented("Group by", "data-group", GROUP_MODES, "module"),
+    // The page opens in the default fold, which is none of these levels.
+    renderSegmented("Expand to", "data-level", EXPAND_LEVELS, ""),
+    `</div>`,
     `</div>`,
   ].join("");
 }
 
-function groupByModule(resources: ResourceChange[]): Map<string, ResourceChange[]> {
-  const groups = new Map<string, ResourceChange[]>();
-  for (const res of resources) {
-    const key = res.module || "";
-    const bucket = groups.get(key);
-    if (bucket) bucket.push(res);
-    else groups.set(key, [res]);
-  }
-  return new Map([...groups.entries()].sort(([a], [b]) => a.localeCompare(b)));
+/** `+12 ~73 ±2` for a group summary, zeroes left out, each read out with its verb. */
+function renderTally(t: Tally): string {
+  const parts = TALLY_ACTIONS.filter((action) => t[action] > 0).map(
+    (action) => `<span class="c-${action}">${e(ACTION_GLYPH[action])}${t[action]}${sr(` ${ACTION_VERB[action]}`)}</span>`,
+  );
+  return parts.length === 0 ? "" : `<span class="mini">${parts.join("")}</span>`;
 }
 
-function renderModuleGroups(
-  resources: ResourceChange[],
-  anchorOf: (res: ResourceChange) => string,
-  isOpen: (res: ResourceChange) => boolean,
-): string {
-  return [...groupByModule(resources)]
+/**
+ * The one-line summary of a module or type group: name, size, counts per
+ * action and an optional hint. Its text is also the group's accessible name,
+ * e.g. "module.eks 87 resources +12 to add ~73 to change".
+ */
+function renderGroupSummary(name: string, size: number, t: Tally, hint: string): string {
+  return [
+    `<summary class="grp-sum">`,
+    `<span class="chev">▶</span>`,
+    `<span class="grp-name">${e(name)}</span>`,
+    `<span class="badge">${size}${sr(size === 1 ? " resource" : " resources")}</span>`,
+    renderTally(t),
+    hint ? `<span class="hint">${e(hint)}</span>` : "",
+    `</summary>`,
+  ].join("");
+}
+
+function renderTypeGroup(group: TypeGroup): string {
+  const cards = group.members.map((p) => renderResource(p.res, p.anchor, p.open)).join("");
+  const typeHint = group.typeHint === undefined ? "" : ` data-type-hint="${e(group.typeHint)}"`;
+  return [
+    `<details class="grp grp-type" id="${e(group.id)}" data-type="${e(group.type)}"${typeHint}${group.open ? " open" : ""}>`,
+    renderGroupSummary(group.type, group.members.length, group.tally, group.hint),
+    `<div class="grp-body">${cards}</div>`,
+    `</details>`,
+  ].join("");
+}
+
+function renderModuleGroup(group: ModuleGroup): string {
+  return [
+    `<details class="grp grp-mod" id="${e(group.id)}"${group.open ? " open" : ""}>`,
+    renderGroupSummary(moduleTitle(group.module), group.size, group.tally, ""),
+    `<div class="grp-body">${group.types.map(renderTypeGroup).join("")}</div>`,
+    `</details>`,
+  ].join("");
+}
+
+/** Data source reads: a heading per module and the cards under it, nothing folded. */
+function renderModuleGroups(placed: readonly Placed[]): string {
+  return groupByModule(placed.map((p) => ({ module: p.res.module, p })))
     .map(([moduleName, members]) => {
-      const title = moduleName === "" ? "root module" : moduleName;
-      const cards = members.map((res) => renderResource(res, anchorOf(res), isOpen(res))).join("");
-      return `<div class="module" data-module="${e(moduleName)}"><h3>${e(title)}</h3>${cards}</div>`;
+      const cards = members.map(({ p }) => renderResource(p.res, p.anchor, p.open, true)).join("");
+      return `<div class="module" data-module="${e(moduleName)}"><h3>${e(moduleTitle(moduleName))}</h3>${cards}</div>`;
     })
     .join("");
 }
@@ -351,11 +478,9 @@ function renderOutputs(outputs: OutputChange[]): string {
   return `<section class="block"><h2>Output changes (${outputs.length})</h2>${rows}</section>`;
 }
 
-function renderDrift(drift: ResourceChange[], slug: string, taken: Set<string>): string {
+function renderDrift(drift: readonly Placed[]): string {
   if (drift.length === 0) return "";
-  const cards = drift
-    .map((res) => renderResource(res, anchorFor(`${slug}-drift`, res.address, taken), false))
-    .join("");
+  const cards = drift.map((p) => renderResource(p.res, p.anchor, false, true)).join("");
   return [
     `<section class="block">`,
     `<h2>Drift detected outside terraform (${drift.length})</h2>`,
@@ -370,7 +495,7 @@ function listText(items: readonly string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-function renderChangesPanel(ws: WorkspaceReport, taken: Set<string>): string {
+function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout): string {
   if (totalChanges(ws.counts) === 0 && ws.resources.length === 0) {
     // Changes is the tab a workspace opens on, so name what the other tabs
     // hold rather than suggest the plan does nothing at all.
@@ -389,16 +514,9 @@ function renderChangesPanel(ws: WorkspaceReport, taken: Set<string>): string {
         : `No resource changes. See ${listText(elsewhere)}.`;
     return `<div class="empty"><div class="big">✓</div><div>${e(message)}</div></div>`;
   }
-  const isDestructive = (res: ResourceChange) => res.action === "delete" || res.action === "replace";
-  const destructive = ws.resources.filter(isDestructive).length;
-  const expandDestructive = destructive > 0 && destructive <= AUTO_EXPAND_LIMIT;
   return (
     renderToolbar(ws.counts, ws.resources) +
-    renderModuleGroups(
-      ws.resources,
-      (res) => anchorFor(ws.slug, res.address, taken),
-      (res) => expandDestructive && isDestructive(res),
-    ) +
+    `<div class="tree">${layout.groups.map(renderModuleGroup).join("")}</div>` +
     `<div class="no-results">No resources match the current filter.</div>`
   );
 }
@@ -408,8 +526,7 @@ function dataReadsTotal(ws: WorkspaceReport): number {
   return listed === 0 ? 0 : Math.max(listed, ws.counts.read);
 }
 
-function renderDataReads(ws: WorkspaceReport, taken: Set<string>): string {
-  const reads = ws.dataReads ?? [];
+function renderDataReads(ws: WorkspaceReport, reads: readonly Placed[]): string {
   // Every `read` lands in this list, so a shortfall means it was capped.
   const capped =
     ws.counts.read > reads.length
@@ -420,10 +537,155 @@ function renderDataReads(ws: WorkspaceReport, taken: Set<string>): string {
     `<h2>Data source reads (${reads.length})</h2>`,
     `<p class="panel-note">Data sources terraform will read when this plan is applied. Reading a data source changes no infrastructure.</p>`,
     capped,
-    // Same anchors these cards had when they were listed among the changes.
-    renderModuleGroups(reads, (res) => anchorFor(ws.slug, res.address, taken), () => false),
+    renderModuleGroups(reads),
     `</section>`,
   ].join("");
+}
+
+/* ------------------------------------------------------------------ *
+ * anchors and group ids
+ * ------------------------------------------------------------------ */
+
+/** Every card of a workspace with its anchor, per tab. */
+interface Placement {
+  /** Module order: the order the Changes tab assigns anchors in. */
+  changes: Placed[];
+  drift: Placed[];
+  /** Module order, like changes. */
+  reads: Placed[];
+}
+
+/** Placement plus the module › type groups of the Changes tab. */
+interface WorkspaceLayout extends Placement {
+  groups: ModuleGroup[];
+}
+
+/**
+ * Give every card its anchor, in exactly the order the flat module list of
+ * earlier versions did (Changes in module order, then drift, then data reads),
+ * so a link copied from an older report still lands on the same card. The
+ * module › type fold reorders cards inside a module, so anchors are handed out
+ * here, before anything is rendered, and never while rendering.
+ */
+function placeResources(ws: WorkspaceReport, taken: Set<string>): Placement {
+  // Destroys and replaces are opened on arrival, but only while there are few
+  // enough of them for the page to stay scannable.
+  const destructive = ws.resources.filter((res) => isDestructive(res.action)).length;
+  const expandDestructive = destructive > 0 && destructive <= AUTO_EXPAND_LIMIT;
+
+  const indexed = ws.resources.map((res, index) => ({ module: res.module, res, index }));
+  const changes = groupByModule(indexed).flatMap(([, members]) =>
+    members.map(({ res, index }) => ({
+      res,
+      index,
+      anchor: anchorFor(ws.slug, res.address, taken),
+      open: expandDestructive && isDestructive(res.action),
+    })),
+  );
+  const drift = ws.drift.map((res, index) => ({
+    res,
+    index,
+    anchor: anchorFor(`${ws.slug}-drift`, res.address, taken),
+    open: false,
+  }));
+  // Same anchors these cards had when they were listed among the changes.
+  const reads = (ws.dataReads ?? []).map((res, index) => ({ module: res.module, res, index }));
+  const readsPlaced =
+    dataReadsTotal(ws) === 0
+      ? []
+      : groupByModule(reads).flatMap(([, members]) =>
+          members.map(({ res, index }) => ({ res, index, anchor: anchorFor(ws.slug, res.address, taken), open: false })),
+        );
+  return { changes, drift, reads: readsPlaced };
+}
+
+/**
+ * Lay out every workspace. Group ids are claimed only after every card in the
+ * document has its anchor, so adding the groups cannot move an anchor.
+ */
+function layoutWorkspaces(workspaces: readonly WorkspaceReport[], taken: Set<string>): WorkspaceLayout[] {
+  const placements = workspaces.map((ws) => placeResources(ws, taken));
+  return placements.map((placement, i) => {
+    const slug = workspaces[i]!.slug;
+    return { ...placement, groups: layoutChanges(placement.changes, (base) => anchorFor(slug, base, taken)) };
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ * risk banner and outline
+ * ------------------------------------------------------------------ */
+
+/** Destroys and replaces linked from the banner before the rest fold into "+N more". */
+const RISK_LINKS = 3;
+
+/** Same format the client script writes: `#<workspace>/<tab>[/<anchor>]`. */
+function hashFor(slug: string, tab: SectionTab, anchor: string): string {
+  return `#${encodeURIComponent(slug)}/${tab}/${encodeURIComponent(anchor)}`;
+}
+
+function renderRiskBanner(ws: WorkspaceReport, changes: readonly Placed[]): string {
+  const total = ws.counts.delete + ws.counts.replace;
+  if (total === 0) return "";
+  // Plan order, which puts destroys first.
+  const listed = changes.filter((p) => isDestructive(p.res.action)).sort((a, b) => a.index - b.index);
+  const links = listed
+    .slice(0, RISK_LINKS)
+    .map((p) => `<a class="risk-link js-jump" href="${e(hashFor(ws.slug, "changes", p.anchor))}">${e(p.res.address)}</a>`);
+  if (listed.length > RISK_LINKS) links.push(`<span class="risk-more">+${listed.length - RISK_LINKS} more</span>`);
+  return [
+    `<div class="banner danger risk">`,
+    `<div class="risk-text"><strong>${total} resource(s) will be destroyed or replaced.</strong> Review the highlighted entries before approving.</div>`,
+    links.length > 0 ? `<div class="risk-list">${links.join(`<span class="risk-sep" aria-hidden="true">·</span>`)}</div>` : "",
+    listed.length > 0
+      ? `<button type="button" class="icon-btn risk-only js-only-risky">Show only these ${listed.length}</button>`
+      : "",
+    `</div>`,
+  ].join("");
+}
+
+/** Red and purple counts on an outline node that holds destroys or replaces. */
+function renderMarkers(t: Tally): string {
+  return (["replace", "delete"] as const)
+    .filter((action) => t[action] > 0)
+    .map(
+      (action) =>
+        `<span class="ol-mark c-${action}">${e(ACTION_GLYPH[action])}${t[action]}${sr(` ${ACTION_VERB[action]}`)}</span>`,
+    )
+    .join("");
+}
+
+function renderOutlineLink(target: string, name: string, size: number, t: Tally): string {
+  return (
+    `<button type="button" class="ol-link" data-target="${e(target)}">` +
+    `<span class="ol-name">${e(name)}</span>${renderMarkers(t)}` +
+    `<span class="ol-n">${size}${sr(size === 1 ? " resource" : " resources")}</span></button>`
+  );
+}
+
+/**
+ * Module › type tree of one workspace's Changes tab. Each node jumps to its
+ * group; a module's types fold like the module group does on arrival.
+ */
+function renderOutline(ws: WorkspaceReport, groups: readonly ModuleGroup[], shown: boolean): string {
+  if (groups.length === 0) return "";
+  const modules = groups
+    .map((group) => {
+      const name = moduleTitle(group.module);
+      const types = group.types
+        .map((type) => `<li>${renderOutlineLink(type.id, type.type, type.members.length, type.tally)}</li>`)
+        .join("");
+      return [
+        `<li class="ol-mod">`,
+        `<div class="ol-row">`,
+        `<button type="button" class="ol-toggle" aria-expanded="${group.open}" aria-label="Types in ${e(name)}"><span class="chev">▶</span></button>`,
+        renderOutlineLink(group.id, name, group.size, group.tally),
+        `</div>`,
+        `<ul class="ol-types"${group.open ? "" : " hidden"}>${types}</ul>`,
+        `</li>`,
+      ].join("");
+    })
+    .join("");
+  return `<nav class="outline" data-ws="${e(ws.slug)}" aria-label="Outline"${shown ? "" : " hidden"}><ul>${modules}</ul></nav>`;
 }
 
 /**
@@ -445,8 +707,11 @@ const SECTION_LABELS: Record<SectionTab, string> = {
 const tabId = (slug: string, tab: SectionTab) => `${slug}--tab-${tab}`;
 const panelId = (slug: string, tab: SectionTab) => `${slug}--panel-${tab}`;
 
+/** The `<main>` element, which the skip link moves focus to. */
+const MAIN_ID = "main";
+
 /** Ids of the page chrome, outside any workspace. */
-const FIXED_IDS = ["ws-picker", "skin-select", "theme-toggle"];
+const FIXED_IDS = ["ws-picker", "skin-select", "theme-toggle", MAIN_ID];
 
 /**
  * Every id in the document shares one namespace with the resource anchors, and
@@ -465,7 +730,7 @@ function reserveIds(workspaces: WorkspaceReport[]): Set<string> {
   return taken;
 }
 
-function renderWorkspace(ws: WorkspaceReport, taken: Set<string>): string {
+function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout): string {
   const sub: string[] = [];
   if (ws.directory) sub.push(`<span>dir <code>${e(ws.directory)}</code></span>`);
   if (ws.workspace) sub.push(`<span>workspace <code>${e(ws.workspace)}</code></span>`);
@@ -478,11 +743,7 @@ function renderWorkspace(ws: WorkspaceReport, taken: Set<string>): string {
       `<div class="banner danger"><strong>This plan errored.</strong> Terraform could not complete planning, so the changes below may be incomplete.</div>`,
     );
   }
-  if (ws.counts.delete + ws.counts.replace > 0) {
-    banners.push(
-      `<div class="banner danger"><strong>${ws.counts.delete + ws.counts.replace} resource(s) will be destroyed or replaced.</strong> Review the highlighted entries before approving.</div>`,
-    );
-  }
+  banners.push(renderRiskBanner(ws, layout.changes));
   if (ws.resourcesTruncated) {
     banners.push(
       `<div class="banner">Showing ${ws.resourcesTruncated.shown} of ${ws.resourcesTruncated.total} changed resources. Raise <code>max-resources</code> to see the rest.</div>`,
@@ -490,15 +751,15 @@ function renderWorkspace(ws: WorkspaceReport, taken: Set<string>): string {
   }
 
   const sections: Record<SectionTab, { count: number; render: () => string }> = {
-    changes: { count: totalChanges(ws.counts), render: () => renderChangesPanel(ws, taken) },
+    changes: { count: totalChanges(ws.counts), render: () => renderChangesPanel(ws, layout) },
     outputs: { count: ws.outputs.length, render: () => renderOutputs(ws.outputs) },
-    drift: { count: ws.drift.length, render: () => renderDrift(ws.drift, ws.slug, taken) },
+    drift: { count: ws.drift.length, render: () => renderDrift(layout.drift) },
     // Module calls are not in the model yet, so this tab stays hidden until
     // they are: give it a count and a renderer then.
     modules: { count: 0, render: () => "" },
     // Like Changes, the tab counts every read in the plan, so it matches the
     // "to read" stat even when the list was capped; an empty list hides it.
-    "data-reads": { count: dataReadsTotal(ws), render: () => renderDataReads(ws, taken) },
+    "data-reads": { count: dataReadsTotal(ws), render: () => renderDataReads(ws, layout.reads) },
     providers: { count: (ws.providers ?? []).length, render: () => renderProvidersPanel(ws) },
   };
 
@@ -519,7 +780,6 @@ function renderWorkspace(ws: WorkspaceReport, taken: Set<string>): string {
     })
     .join("");
 
-  // Rendered in tab order, so resource anchors are assigned in a stable order.
   const panels = shown
     .map(
       (tab) =>
@@ -562,7 +822,31 @@ function renderWorkspacePicker(workspaces: WorkspaceReport[]): string {
   ].join("");
 }
 
-function renderSidebar(workspaces: WorkspaceReport[]): string {
+/**
+ * Outline of the selected workspace, one tree per workspace; the client shows
+ * the one that matches the workspace on screen.
+ */
+function renderOutlineBox(workspaces: readonly WorkspaceReport[], layouts: readonly WorkspaceLayout[]): string {
+  const trees = workspaces.map((ws, i) => renderOutline(ws, layouts[i]?.groups ?? [], i === 0)).join("");
+  if (trees === "") return "";
+  const first = layouts[0]?.groups.length ?? 0;
+  return [
+    `<div class="outline-box"${first === 0 ? " hidden" : ""}>`,
+    `<div class="ol-head"><h2>Outline</h2><span class="ol-sub">module › type</span></div>`,
+    `<input type="search" class="ol-filter" placeholder="Filter outline…" aria-label="Filter outline">`,
+    trees,
+    `<p class="ol-note">Red and purple counts mark groups that destroy or replace.</p>`,
+    `</div>`,
+  ].join("");
+}
+
+/**
+ * The workspace list, when there is more than one, and the outline. Neither
+ * fits below 900px, where a select replaces the list and the outline goes.
+ */
+function renderSidebar(workspaces: WorkspaceReport[], layouts: readonly WorkspaceLayout[]): string {
+  const outline = renderOutlineBox(workspaces, layouts);
+  if (workspaces.length < 2) return outline === "" ? `<div></div>` : `<aside class="sidebar">${outline}</aside>`;
   const links = workspaces
     .map((ws) => {
       const mini = (["create", "update", "replace", "delete"] as const)
@@ -580,7 +864,7 @@ function renderSidebar(workspaces: WorkspaceReport[]): string {
       ].join("");
     })
     .join("");
-  return `<aside class="sidebar"><h2>Workspaces (${workspaces.length})</h2><nav>${links}</nav></aside>`;
+  return `<aside class="sidebar"><h2>Workspaces (${workspaces.length})</h2><nav aria-label="Workspaces">${links}</nav>${outline}</aside>`;
 }
 
 function renderTopbarMeta(report: AggregateReport): string {
@@ -624,6 +908,7 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
   const multi = report.workspaces.length > 1;
   const skin = options.theme ?? DEFAULT_SKIN;
   const taken = reserveIds(report.workspaces);
+  const layouts = layoutWorkspaces(report.workspaces, taken);
   const skinOptions = SKINS.map(
     (name) => `<option value="${e(name)}"${name === skin ? " selected" : ""}>${e(SKIN_LABELS[name])}</option>`,
   ).join("");
@@ -644,6 +929,8 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     `<style>${STYLESHEET}</style>`,
     `</head>`,
     `<body>`,
+    // Before the sidebar, which can hold thousands of tab stops.
+    `<a class="skip-link" href="#${MAIN_ID}">Skip to changes</a>`,
     `<header class="topbar">`,
     `<div class="brand"><span class="mark">◈</span><span>${e(title)}</span></div>`,
     renderTopbarMeta(report),
@@ -654,8 +941,8 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     `</div>`,
     `</header>`,
     `<div class="app">`,
-    multi ? renderSidebar(report.workspaces) : `<div></div>`,
-    `<main>${multi ? renderWorkspacePicker(report.workspaces) : ""}${report.workspaces.map((ws) => renderWorkspace(ws, taken)).join("")}</main>`,
+    renderSidebar(report.workspaces, layouts),
+    `<main id="${MAIN_ID}" tabindex="-1">${multi ? renderWorkspacePicker(report.workspaces) : ""}${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!)).join("")}</main>`,
     `</div>`,
     `<footer>Generated by <strong>tf-diff-viz</strong>${options.version ? ` ${e(options.version)}` : ""} · ${e(report.generatedAt)} · sensitive values are redacted before this file is written.</footer>`,
     `<script>${CLIENT_SCRIPT}</script>`,
