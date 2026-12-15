@@ -46,10 +46,14 @@ const SMALL = "prod";
 
 execFileSync(process.execPath, ["scripts/preview.mjs"], { cwd: ROOT, stdio: "ignore" });
 const page = readFileSync(join(ROOT, ".preview", "index.html"));
+// The same commit planned again, with the two resources it changed.
+const rerun = readFileSync(join(ROOT, ".preview", "rerun.html"));
+const RERUN_CHANGED = JSON.parse(readFileSync(join(ROOT, ".preview", "rerun.json"), "utf8"));
 
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? "/", "http://x").pathname;
   if (path === "/" || path === "/index.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page);
+  else if (path === "/rerun.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(rerun);
   else res.writeHead(404).end();
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -138,6 +142,12 @@ listeners.add((msg) => {
     problems.push(`console.${p.type}: ${p.args.map((a) => a.value ?? a.description).join(" ")}`);
   }
   if (msg.method === "Log.entryAdded" && ["error", "warning"].includes(p.entry.level)) problems.push(`${p.entry.source}: ${p.entry.text}`);
+  // A check that expects a confirm stands in for it; a real dialog would
+  // block the page, so it is dismissed and counted.
+  if (msg.method === "Page.javascriptDialogOpening") {
+    problems.push(`unexpected ${p.type} dialog: ${p.message}`);
+    cdp("Page.handleJavaScriptDialog", { accept: false }).catch(() => {});
+  }
 });
 await cdp("Page.enable");
 await cdp("Page.bringToFront");
@@ -152,17 +162,42 @@ async function viewport(width) {
 }
 
 let loads = 0;
-async function open(hash = "") {
+async function open(hash = "", file = "") {
   const loaded = nextEvent("Page.loadEventFired");
   // A fresh query string each time, so a hash-only change is still a full load.
-  await cdp("Page.navigate", { url: `${base}?load=${++loads}${hash}` });
+  await cdp("Page.navigate", { url: `${base}${file}?load=${++loads}${hash}` });
   await loaded;
 }
 
-async function key(name, code, keyCode, text) {
+async function key(name, code, keyCode, text, modifiers = 0) {
   const extra = text ? { text } : {};
-  await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: name, code, windowsVirtualKeyCode: keyCode, ...extra });
-  await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: name, code, windowsVirtualKeyCode: keyCode });
+  await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: name, code, windowsVirtualKeyCode: keyCode, modifiers, ...extra });
+  await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: name, code, windowsVirtualKeyCode: keyCode, modifiers });
+}
+
+/** A printable key, as typed: `press("j")`, `press("V", 8)` for Shift+V. */
+const KEY_CODES = { "/": ["Slash", 191], "[": ["BracketLeft", 219], "]": ["BracketRight", 221] };
+async function press(char, modifiers = 0) {
+  const [code, keyCode] = KEY_CODES[char] ?? [`Key${char.toUpperCase()}`, char.toUpperCase().charCodeAt(0)];
+  await key(char, code, keyCode, char, modifiers);
+}
+
+/** A real mouse click at the centre of what `pick(h)` returns, scrolled into view first. */
+async function clickOn(pick, arg) {
+  const point = await evaluate(
+    `(h, arg) => {
+      const el = (${pick})(h, arg);
+      el.scrollIntoView({ block: "center" });
+      const box = el.getBoundingClientRect();
+      return [box.left + box.width / 2, box.top + box.height / 2];
+    }`,
+    arg,
+  );
+  if (typeof point[0] !== "number") throw new Error(`nothing to click: ${point}`);
+  const [x, y] = point;
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+  await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
 }
 
 /** In-page helpers, handed to every check as `h`. */
@@ -192,7 +227,80 @@ function helpers() {
   // Groups hide exactly when nothing inside them is left to show.
   const emptyGroupsHidden = (root) =>
     $$(".grp", root).every((g) => g.hidden === !$$(".res", g).some((c) => !c.hidden));
-  return { $$, section, panel, shown, risky, input, escape, waitFor, ancestorsOpen, emptyGroupsHidden };
+  // Review: the cards a check marks, as the page and the storage see them.
+  const reviewed = (root) => $$(".res.is-rv", root);
+  const stored = (slug) => {
+    const raw = localStorage.getItem(section(slug).getAttribute("data-rv-key"));
+    return raw === null ? [] : JSON.parse(raw).ids;
+  };
+  const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  // Every count the page shows for a workspace agrees with the marked cards.
+  const reviewCounts = (slug) => {
+    const out = [];
+    const p = panel(slug);
+    const marked = new Set(reviewed(p));
+    const box = $$(".rv-box").find((b) => b.getAttribute("data-ws") === slug);
+    const heads = [section(slug).querySelector(".rv-head"), box];
+    for (const head of heads) {
+      for (const d of $$(".rv-d", head)) if (d.textContent !== String(marked.size)) out.push(`count reads ${d.textContent}, ${marked.size} marked`);
+    }
+    if (box.querySelector(".rv-bar").value !== marked.size) out.push("progress bar disagrees");
+    // The module tree keeps its plan totals while another grouping shows.
+    const tree = p.querySelector(".tree:not(.tree-alt)");
+    for (const g of $$(".grp", p).filter((g) => !tree.hidden || !tree.contains(g))) {
+      const cards = $$(".res", g);
+      const n = g.querySelector(":scope > summary .rv-n");
+      const want = `${cards.filter((c) => marked.has(c)).length} of ${cards.length} reviewed`;
+      if (n && n.textContent !== want) out.push(`${g.id}: "${n.textContent}", want "${want}"`);
+    }
+    const outline = $$(".outline").find((o) => o.getAttribute("data-ws") === slug);
+    for (const link of tree.hidden ? [] : $$(".ol-link", outline ?? document.createElement("div"))) {
+      const g = document.getElementById(link.getAttribute("data-target"));
+      const done = $$(".res", g).filter((c) => marked.has(c)).length;
+      if (link.querySelector(".ol-rv").firstChild.nodeValue !== String(done)) out.push(`outline ${g.id} reads ${link.querySelector(".ol-rv").textContent}`);
+    }
+    // Storage holds the fingerprints of the marked cards.
+    const ids = stored(slug);
+    if (ids.length !== marked.size || ids.some((fp) => !marked.has(p.querySelector(`.res[data-rv="${fp}"]`)))) out.push("storage disagrees with the page");
+    // Group and plan marks name what they would mark while a filter hides some.
+    const label = (cards, text) => {
+      const left = cards.filter((c) => !marked.has(c));
+      const shownLeft = left.filter((c) => !c.hidden).length;
+      if (left.length === 0) return "Reviewed";
+      if (shownLeft === left.length) return text;
+      return shownLeft > 0 ? `Mark ${shownLeft} shown reviewed` : "All shown reviewed";
+    };
+    // Module buttons, while the module tree holds the cards.
+    for (const g of tree.hidden ? [] : $$(".grp-mod", p)) {
+      const bl = g.querySelector(":scope > summary .rv-mod .rv-bl");
+      const want = label($$(".res", g), "Mark module reviewed");
+      if (bl.textContent !== want) out.push(`${g.id}: module button reads "${bl.textContent}", want "${want}"`);
+    }
+    for (const head of heads) {
+      for (const plan of $$(".js-rv-plan .rv-bl", head)) {
+        const own = plan.closest(".rv-box") ? "Mark entire plan reviewed" : "Mark plan reviewed";
+        const want = label($$(".res", p), own).replace(/^Reviewed$/, "Plan reviewed");
+        if (plan.textContent !== want) out.push(`plan button reads "${plan.textContent}", want "${want}"`);
+      }
+    }
+    for (const c of $$(".res", p)) if (c.querySelector(".rvl input").checked !== marked.has(c)) out.push(`${c.id}: box and mark disagree`);
+    return out;
+  };
+  // A module that the active filter shows only in part; the reviewer's case,
+  // a module narrowed to one card, first.
+  const partlyShown = (p) => {
+    const partly = $$(".grp-mod", p).filter((g) => {
+      const n = $$(".res", g).filter((c) => !c.hidden).length;
+      return n > 0 && n < $$(".res", g).length;
+    });
+    return partly.find((g) => $$(".res", g).filter((c) => !c.hidden).length === 1) ?? partly[0];
+  };
+  // Focus sits on something the reader can see.
+  const focusShown = () => {
+    const el = document.activeElement;
+    return !el || el === document.body || !visible(el) ? [`focus on ${el ? el.outerHTML.slice(0, 80) : "nothing"}`] : [];
+  };
+  return { $$, section, panel, shown, risky, input, escape, waitFor, ancestorsOpen, emptyGroupsHidden, reviewed, stored, visible, reviewCounts, partlyShown, focusShown };
 }
 
 /** Run `fn(h, arg)` in the page; it returns a list of failures. */
@@ -628,6 +736,505 @@ try {
   }, `#${BIG}/changes/${encodeURIComponent(deep[1])}`);
   await check("deep link opens ancestors (hash change in place)", opened, { id: deep[1], slug: BIG });
 
+  /* ---------- review state ---------- */
+
+  await open();
+  await check("review: no controls without the script; storage starts empty", (h, slug) => {
+    const out = [];
+    const root = document.documentElement;
+    if (!root.classList.contains("rv-on")) out.push("rv-on not set");
+    const sample = [h.panel(slug).querySelector(".rvl"), h.$$(".rv-box").find((b) => !b.hidden), h.section(slug).querySelector(".rv-head"), document.querySelector(".keys")];
+    if (sample.some((el) => !el || !h.visible(el))) out.push("a review control is not shown with the script");
+    root.classList.remove("rv-on");
+    if (sample.some((el) => h.visible(el))) out.push("a review control shows without rv-on");
+    root.classList.add("rv-on");
+    if (Object.keys(localStorage).some((k) => k.startsWith("tf-diff-viz:review:"))) out.push("storage not empty on arrival");
+    return out;
+  }, BIG);
+
+  // The label, which holds only the box and names it "Reviewed" in a
+  // tooltip, and the box itself, clicked with the mouse: neither folds the card.
+  await clickOn((h, slug) => {
+    const card = h.$$(".res", h.panel(slug)).find((c) => h.shown(c) && h.ancestorsOpen(c, h.panel(slug)));
+    card.setAttribute("data-probe", "1");
+    window.probeOpen = card.open;
+    const label = card.querySelector(".rvl");
+    if (label.textContent !== "" || label.title !== "Reviewed") throw new Error("the label holds text or lost its tooltip");
+    return label;
+  }, BIG);
+  await check("review: the label marks a card without folding it; every count agrees", (h, slug) => {
+    const out = [];
+    const card = document.querySelector("[data-probe]");
+    if (card.open !== window.probeOpen) out.push("clicking the label folded the card");
+    if (!card.classList.contains("is-rv")) out.push("card not marked");
+    if (!card.querySelector(".rvl input").checked) out.push("box not checked");
+    if (h.reviewed(h.panel(slug)).length !== 1) out.push(`${h.reviewed(h.panel(slug)).length} cards marked`);
+    out.push(...h.reviewCounts(slug));
+    return out;
+  }, BIG);
+  await clickOn(() => document.querySelector("[data-probe] .rvl input"));
+  await check("review: the box itself clears it, still without folding", (h, slug) => {
+    const out = [];
+    const card = document.querySelector("[data-probe]");
+    if (card.open !== window.probeOpen) out.push("clicking the box folded the card");
+    if (card.classList.contains("is-rv")) out.push("card still marked");
+    if (h.stored(slug).length !== 0) out.push("storage still holds a mark");
+    if (Object.keys(localStorage).some((k) => k.startsWith("tf-diff-viz:review:"))) out.push("an empty set left a key behind");
+    return out;
+  }, BIG);
+
+  // Mark module reviewed, clicked with the mouse in the group's summary.
+  await clickOn((h, slug) => {
+    // One without a destroy or replace, which would ask first.
+    const mod = h.$$(".grp-mod", h.panel(slug)).find((g) => h.$$(".res", g).length > 1 && !h.risky(g));
+    mod.open = true;
+    mod.setAttribute("data-probe-mod", "1");
+    return mod.querySelector(":scope > summary .rv-mod");
+  }, BIG);
+  await check("review: Mark module reviewed marks the module, keeps it open, and says so", (h, slug) => {
+    const out = [];
+    const mod = document.querySelector("[data-probe-mod]");
+    const btn = mod.querySelector(":scope > summary .rv-mod");
+    if (!mod.open) out.push("the button folded the module");
+    if (h.$$(".res", mod).some((c) => !c.classList.contains("is-rv"))) out.push("a card of the module is not marked");
+    if (h.reviewed(h.panel(slug)).some((c) => !mod.contains(c))) out.push("a card outside the module was marked");
+    if (btn.getAttribute("aria-pressed") !== "true" || btn.querySelector(".rv-bl").textContent !== "Reviewed") out.push("button not pressed");
+    const box = h.$$(".rv-box").find((b) => b.getAttribute("data-ws") === slug);
+    if (!/^1 of \d+ modules fully reviewed$/.test(box.querySelector(".rv-mods").textContent)) out.push(`modules line: ${box.querySelector(".rv-mods").textContent}`);
+    const link = h.$$(".ol-link").find((l) => l.getAttribute("data-target") === mod.id);
+    if (!link.classList.contains("rv-all")) out.push("outline node not marked done");
+    out.push(...h.reviewCounts(slug));
+    return out;
+  }, BIG);
+
+  // Survives a reload, and stays with its workspace.
+  await open();
+  await check("review: marks survive a reload and stay in their workspace", (h, { big, small }) => {
+    const out = [];
+    const mod = h.$$(".grp-mod", h.panel(big)).find((g) => h.$$(".res", g).every((c) => c.classList.contains("is-rv")));
+    if (!mod) out.push("the marked module is not marked after a reload");
+    if (h.reviewed(h.panel(small)).length !== 0) out.push("marks leaked into another workspace");
+    if (h.section(big).getAttribute("data-rv-key") === h.section(small).getAttribute("data-rv-key")) out.push("two workspaces share a key");
+    out.push(...h.reviewCounts(big));
+    return out;
+  }, { big: BIG, small: SMALL });
+
+  await check("review: Hide reviewed hides marked cards and full groups, and says when nothing is left", async (h, slug) => {
+    const out = [];
+    const p = h.panel(slug);
+    const mod = h.$$(".grp-mod", p).find((g) => h.$$(".res", g).every((c) => c.classList.contains("is-rv")));
+    const btn = p.querySelector(".js-hide-rv");
+    btn.click();
+    if (btn.getAttribute("aria-pressed") !== "true") out.push("toggle not pressed");
+    if (h.visible(mod)) out.push("fully reviewed module still shown");
+    const unrev = h.$$(".res", p).find((c) => !c.classList.contains("is-rv"));
+    if (!h.visible(unrev.closest(".grp-mod").querySelector("summary"))) out.push("module with unreviewed cards hidden");
+    // Filter to a few cards and mark what is left: each goes, then a note says why.
+    const search = p.querySelector(".search");
+    h.input(search, unrev.querySelector(".addr").textContent.toLowerCase());
+    const hits = h.$$(".res", p).filter((c) => !c.hidden && !c.classList.contains("is-rv"));
+    for (const c of hits) {
+      c.querySelector(".rvl input").click();
+      if (h.visible(c)) out.push(`${c.id} still shown once marked`);
+    }
+    const empty = p.querySelector(".rv-empty");
+    if (empty.hidden || !h.visible(empty)) out.push("no 'every match is reviewed' note");
+    if (h.visible(p.querySelector(".no-results"))) out.push("no-results shown although cards match");
+    if (!empty.contains(document.activeElement)) out.push("focus not left on the note's button");
+    empty.querySelector(".js-show-rv").click();
+    if (btn.getAttribute("aria-pressed") !== "false" || !empty.hidden) out.push("Show reviewed did not turn hiding off");
+    if (document.activeElement !== btn) out.push("focus not back on the toggle");
+    h.escape(search);
+    // A deep link to a hidden card shows it.
+    btn.click();
+    const target = h.$$(".res", mod)[0];
+    location.hash = "#" + encodeURIComponent(slug) + "/changes/" + encodeURIComponent(target.id);
+    await h.waitFor(() => h.visible(target), "a hidden reviewed card to show for its link");
+    if (btn.getAttribute("aria-pressed") !== "false") out.push("deep link left hiding on");
+    return out;
+  }, BIG);
+
+  await check("review: Group by keeps counts, and Mark module still reaches its cards", (h, slug) => {
+    const out = [];
+    const p = h.panel(slug);
+    p.querySelector('[data-group="type"]').click();
+    out.push(...h.reviewCounts(slug).map((f) => `type view: ${f}`));
+    const counters = h.$$(".tree-alt .grp > summary .rv-n", p);
+    if (counters.length === 0 || counters.length !== h.$$(".tree-alt .grp", p).length) out.push("type groups lack counts");
+    p.querySelector('[data-group="action"]').click();
+    out.push(...h.reviewCounts(slug).map((f) => `action view: ${f}`));
+    p.querySelector('[data-group="module"]').click();
+    out.push(...h.reviewCounts(slug).map((f) => `module view: ${f}`));
+    return out;
+  }, BIG);
+
+  await check("review: Mark plan asks first while a destroy is unreviewed, Clear all asks too", (h, slug) => {
+    const out = [];
+    const p = h.panel(slug);
+    const box = h.$$(".rv-box").find((b) => b.getAttribute("data-ws") === slug);
+    const plan = box.querySelector(".js-rv-plan");
+    const before = h.reviewed(p).length;
+    const asked = [];
+    window.confirm = (text) => { asked.push(text); return false; };
+    plan.click();
+    if (!/^\d+ destroy\/replace not reviewed yet\. Mark everything reviewed\?$/.test(asked[0] ?? "")) out.push(`asked: ${asked[0]}`);
+    if (h.reviewed(p).length !== before) out.push("marked although refused");
+    window.confirm = (text) => { asked.push(text); return true; };
+    plan.click();
+    const all = h.$$(".res", p).length;
+    if (h.reviewed(p).length !== all) out.push(`${h.reviewed(p).length} of ${all} marked`);
+    if (plan.getAttribute("aria-pressed") !== "true") out.push("plan button not pressed");
+    out.push(...h.reviewCounts(slug));
+    const reset = box.querySelector(".js-rv-reset");
+    reset.click();
+    if (!/^Clear all \d+ review marks/.test(asked[asked.length - 1])) out.push(`reset asked: ${asked[asked.length - 1]}`);
+    if (h.reviewed(p).length !== 0 || !reset.disabled) out.push("reset did not clear");
+    delete window.confirm;
+    return out;
+  }, BIG);
+
+  await check("review: a repeated change's Mark reviewed takes only its only-repeated cards", (h, slug) => {
+    const out = [];
+    const p = h.panel(slug);
+    const btn = p.querySelector(".rv-pat");
+    if (!btn) return ["no repeated change with a Mark button in the generated plan"];
+    const i = btn.getAttribute("data-rep-mark");
+    const want = h.$$(".res", p).filter((c) => (c.getAttribute("data-rep") || "").split(" ").includes(i) && c.querySelector(".chip-rep"));
+    btn.click();
+    const got = h.reviewed(p);
+    if (got.length !== want.length || want.some((c) => !got.includes(c))) out.push(`${got.length} marked, want ${want.length}`);
+    if (btn.getAttribute("aria-pressed") !== "true") out.push("not pressed");
+    out.push(...h.reviewCounts(slug));
+    btn.click();
+    if (h.reviewed(p).length !== 0) out.push("second press did not clear");
+    return out;
+  }, BIG);
+
+  // Keyboard, with real key events.
+  await open();
+  await evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); return []; });
+  await press("j");
+  await press("j");
+  await press("k");
+  const afterJjk = await evaluate((h, slug) => {
+    const first = h.$$(".res", h.panel(slug)).find((c) => !c.hidden);
+    return [document.activeElement === first.querySelector("summary") ? "" : `focus on ${document.activeElement?.outerHTML.slice(0, 80)}`];
+  }, BIG);
+  await press("v");
+  await press("o");
+  await check("review: j, k, v and o", (h, { slug, afterJjk }) => {
+    const out = afterJjk.filter(Boolean);
+    const first = h.$$(".res", h.panel(slug)).find((c) => !c.hidden);
+    if (!first.classList.contains("is-rv")) out.push("v did not mark the current card");
+    if (!first.classList.contains("kb-cur")) out.push("current card not drawn");
+    if (first.open !== true) out.push("o did not open the card");
+    out.push(...h.reviewCounts(slug));
+    return out;
+  }, { slug: BIG, afterJjk });
+  await press("n");
+  await press("]");
+  await check("review: n goes to the next unreviewed card, ] to the next module", (h, slug) => {
+    const out = [];
+    const p = h.panel(slug);
+    const focus = document.activeElement;
+    const mod = focus?.parentElement;
+    if (!mod || !mod.classList.contains("grp-mod")) out.push(`] focused ${focus?.outerHTML.slice(0, 80)}`);
+    const mods = h.$$(".grp-mod", p);
+    if (mods.indexOf(mod) < 1) out.push("] did not move past the first module");
+    return out;
+  }, BIG);
+  // The module may hold a destroy, which asks first.
+  await evaluate(() => { window.confirm = () => true; return []; });
+  await press("V", 8);
+  await check("review: Shift+V marks the focused module", (h, slug) => {
+    delete window.confirm;
+    const mod = document.activeElement?.parentElement;
+    if (!mod?.classList.contains("grp-mod")) return ["focus left the module"];
+    const out = h.$$(".res", mod).every((c) => c.classList.contains("is-rv")) ? [] : ["module not fully marked"];
+    if (mod.querySelector(":scope > summary .rv-mod").getAttribute("aria-pressed") !== "true") out.push("module button not pressed");
+    return [...out, ...h.reviewCounts(slug)];
+  }, BIG);
+  await press("/");
+  await press("j");
+  await check("review: / focuses the filter, and keys type there", (h, slug) => {
+    const search = h.panel(slug).querySelector(".search");
+    const out = [];
+    if (document.activeElement !== search) out.push("filter not focused");
+    if (search.value !== "j") out.push(`filter reads "${search.value}"`);
+    h.input(search, "");
+    search.blur();
+    return out;
+  }, BIG);
+  const keysBox = await evaluate(() => {
+    const box = document.querySelector(".js-keys");
+    box.scrollIntoView();
+    box.click();
+    return [box.checked ? "still on" : ""];
+  });
+  await press("v");
+  await check("review: shortcuts turn off, and stay off", (h, { slug, keysBox }) => {
+    const out = keysBox.filter(Boolean);
+    if (localStorage.getItem("tf-diff-viz-keys") !== "off") out.push("not remembered");
+    if (!document.documentElement.classList.contains("kb-off")) out.push("kb-off not set");
+    out.push(...h.reviewCounts(slug));
+    document.querySelector(".js-keys").click();
+    if (localStorage.getItem("tf-diff-viz-keys") !== null) out.push("turning on left the key");
+    return out;
+  }, { slug: BIG, keysBox });
+
+  // What other reports on the origin may have left: junk is ignored, stale keys go.
+  await evaluate((h, slug) => {
+    const key = h.section(slug).getAttribute("data-rv-key");
+    localStorage.setItem(key, JSON.stringify({ t: Date.now(), ids: ["<img src=x onerror=alert(1)>", "__proto__", 5, null, "constructor"] }));
+    localStorage.setItem("tf-diff-viz:review:x/y:abc1234:old", '{"t":1,"ids":["a"]}');
+    localStorage.setItem("tf-diff-viz:review:x/y:abc1234:fresh", JSON.stringify({ t: Date.now(), ids: ["a"] }));
+    localStorage.setItem(h.section("prod").getAttribute("data-rv-key"), "not json {");
+    localStorage.setItem("unrelated", "keep");
+    return [];
+  }, BIG);
+  await open();
+  await check("review: hostile or stale storage is ignored, and stale keys are pruned", (h, slug) => {
+    const out = [];
+    if (h.reviewed(document).length !== 0) out.push("junk ids marked something");
+    h.$$(".res", h.panel(slug))[0].querySelector(".rvl input").click();
+    if (localStorage.getItem("tf-diff-viz:review:x/y:abc1234:old") !== null) out.push("stale key kept");
+    if (localStorage.getItem("tf-diff-viz:review:x/y:abc1234:fresh") === null) out.push("fresh key of another report pruned");
+    if (localStorage.getItem("unrelated") !== "keep") out.push("a key outside the prefix was touched");
+    out.push(...h.reviewCounts(slug));
+    h.$$(".res", h.panel(slug))[0].querySelector(".rvl input").click();
+    return out;
+  }, BIG);
+
+  // A filter narrows a group's or the plan's mark to the cards it shows.
+  await open();
+  await check("review: with a filter on, Mark module and Mark plan take only what it shows, and ask first", (h, slug) => {
+    const out = [];
+    const p = h.panel(slug);
+    const destructive = (c) => ["delete", "replace"].includes(c.getAttribute("data-action"));
+    const asked = [];
+    let answer = false;
+    window.confirm = (text) => { asked.push(text); return answer; };
+    const pill = p.querySelector('.pill[data-filter="delete"]');
+    pill.click();
+    const mod = h.partlyShown(p);
+    if (!mod) return ["the destroy pill leaves no module partly shown"];
+    const cards = h.$$(".res", mod);
+    const shown = cards.filter((c) => !c.hidden);
+    const btn = mod.querySelector(":scope > summary .rv-mod");
+    const bl = btn.querySelector(".rv-bl");
+    if (bl.textContent !== `Mark ${shown.length} shown reviewed`) out.push(`module button reads "${bl.textContent}"`);
+    btn.click();
+    if (asked[0] !== `${shown.filter(destructive).length} destroy/replace not reviewed yet in this module. Mark them reviewed?`) out.push(`asked: ${asked[0]}`);
+    if (h.reviewed(p).length !== 0) out.push("marked although refused");
+    answer = true;
+    btn.click();
+    let got = h.reviewed(p);
+    if (got.length !== shown.length || shown.some((c) => !got.includes(c))) out.push(`${got.length} marked, want the ${shown.length} shown`);
+    if (btn.getAttribute("aria-pressed") === "true") out.push("module pressed while some of its cards are not reviewed");
+    if (bl.textContent !== "All shown reviewed") out.push(`then reads "${bl.textContent}"`);
+    out.push(...h.reviewCounts(slug));
+    // Mark plan, the same rule.
+    const plan = h.section(slug).querySelector(".rv-head .js-rv-plan");
+    const rest = h.$$(".res", p).filter((c) => !c.hidden && !c.classList.contains("is-rv"));
+    if (plan.querySelector(".rv-bl").textContent !== `Mark ${rest.length} shown reviewed`) out.push(`plan button reads "${plan.querySelector(".rv-bl").textContent}"`);
+    asked.length = 0;
+    plan.click();
+    if (!(asked[0] ?? "").startsWith(`${rest.filter(destructive).length} destroy/replace not reviewed yet. `)) out.push(`plan asked: ${asked[0]}`);
+    got = h.reviewed(p);
+    if (got.length !== shown.length + rest.length) out.push(`plan: ${got.length} marked, want ${shown.length + rest.length}`);
+    if (got.some((c) => c.hidden)) out.push("plan marked a card the filter hides");
+    out.push(...h.reviewCounts(slug).map((f) => `after plan: ${f}`));
+    // Clearing a fully reviewed module clears all of it, filter or not.
+    pill.click();
+    btn.click();
+    if (btn.getAttribute("aria-pressed") !== "true") out.push("module not full once marked without a filter");
+    pill.click();
+    btn.click();
+    if (cards.some((c) => c.classList.contains("is-rv"))) out.push("clearing left marks on cards the filter hides");
+    out.push(...h.reviewCounts(slug).map((f) => `after clearing: ${f}`));
+    pill.click();
+    h.section(slug).querySelector(".js-rv-reset").click();
+    delete window.confirm;
+    return out;
+  }, BIG);
+
+  // Shift+V under the same filter, with real keys: refused, then accepted.
+  await evaluate((h, slug) => {
+    const p = h.panel(slug);
+    window.asked = [];
+    window.confirm = (text) => { window.asked.push(text); return false; };
+    p.querySelector('.pill[data-filter="delete"]').click();
+    const mod = h.partlyShown(p);
+    mod.setAttribute("data-probe-v", "1");
+    mod.querySelector(":scope > summary").focus();
+    return [];
+  }, BIG);
+  await press("V", 8);
+  await check("review: Shift+V with a filter on asks first, and a refusal changes nothing", (h, slug) => {
+    const out = [];
+    if (window.asked.length !== 1 || !/^\d+ destroy\/replace not reviewed yet in this module\./.test(window.asked[0])) out.push(`asked: ${window.asked.join(" | ")}`);
+    if (h.reviewed(h.panel(slug)).length !== 0) out.push("marked although refused");
+    out.push(...h.reviewCounts(slug));
+    window.confirm = () => true;
+    return out;
+  }, BIG);
+  await press("V", 8);
+  await check("review: Shift+V with a filter on marks only the cards shown", (h, slug) => {
+    const out = [];
+    const p = h.panel(slug);
+    const mod = document.querySelector("[data-probe-v]");
+    const shown = h.$$(".res", mod).filter((c) => !c.hidden);
+    const got = h.reviewed(p);
+    if (got.length !== shown.length || shown.some((c) => !got.includes(c))) out.push(`${got.length} marked, want the ${shown.length} shown`);
+    out.push(...h.reviewCounts(slug));
+    p.querySelector('.pill[data-filter="delete"]').click();
+    h.section(slug).querySelector(".js-rv-reset").click();
+    delete window.confirm;
+    return out;
+  }, BIG);
+
+  // Hide reviewed on: the control that marked a group must not take the focus
+  // into hiding with it.
+  await open();
+  await evaluate((h, slug) => {
+    window.confirm = () => true;
+    h.panel(slug).querySelector(".js-hide-rv").click();
+    return [];
+  }, BIG);
+  await clickOn((h, slug) => {
+    const mod = h.$$(".grp-mod", h.panel(slug)).find((g) => h.visible(g) && h.ancestorsOpen(g, h.panel(slug)));
+    mod.setAttribute("data-probe-hide", "1");
+    return mod.querySelector(":scope > summary .rv-mod");
+  }, BIG);
+  await check("review: Hide reviewed on, Mark module leaves the focus on something shown", (h, slug) => {
+    const out = h.focusShown();
+    if (h.visible(document.querySelector("[data-probe-hide]"))) out.push("the marked module still shows");
+    return [...out, ...h.reviewCounts(slug)];
+  }, BIG);
+  await clickOn((h, slug) => h.panel(slug).querySelector(".rv-pat"), BIG);
+  await check("review: Hide reviewed on, a repeated change's Mark reviewed leaves the focus on something shown", (h, slug) => {
+    return [...h.focusShown(), ...h.reviewCounts(slug)];
+  }, BIG);
+  await evaluate((h, slug) => {
+    h.section(slug).querySelector(".rv-head .js-rv-plan").focus();
+    return [];
+  }, BIG);
+  await key("Enter", "Enter", 13, "\r");
+  await check("review: Hide reviewed on, Mark plan by Enter leaves the focus on something shown", (h, slug) => {
+    const out = h.focusShown();
+    if (h.reviewed(h.panel(slug)).length !== h.$$(".res", h.panel(slug)).length) out.push("Enter did not mark the plan");
+    out.push(...h.reviewCounts(slug));
+    h.panel(slug).querySelector(".js-hide-rv").click();
+    h.section(slug).querySelector(".js-rv-reset").click();
+    delete window.confirm;
+    return out;
+  }, BIG);
+
+  // The same commit planned again: the marks of the two cards that changed
+  // lapse, every other mark stays.
+  await open();
+  const before = await evaluate((h, slug) => {
+    window.confirm = () => true;
+    h.section(slug).querySelector(".rv-head .js-rv-plan").click();
+    return h.$$(".res", h.panel(slug)).map((c) => [c.id, c.getAttribute("data-rv")]);
+  }, BIG);
+  await open("", "rerun.html");
+  await check("review: on a re-run of the commit, the cards that changed come back unreviewed", (h, { slug, before, changed }) => {
+    const out = [];
+    const p = h.panel(slug);
+    const old = new Map(before);
+    const cards = h.$$(".res", p);
+    const named = changed.map((a) => cards.find((c) => c.querySelector(".rvl input").getAttribute("aria-label") === `Reviewed: ${a}`));
+    if (named.some((c) => !c)) return ["a changed resource has no card"];
+    const lapsed = cards.filter((c) => old.get(c.id) !== c.getAttribute("data-rv"));
+    if (lapsed.length !== 2 || named.some((c) => !lapsed.includes(c))) out.push(`${lapsed.length} fingerprints changed, want the 2 changed resources`);
+    if (named[0].getAttribute("data-action") !== "delete") out.push("the re-run did not turn the update into a destroy");
+    if (named.some((c) => c.classList.contains("is-rv"))) out.push("a changed card is still marked");
+    const kept = cards.filter((c) => !named.includes(c));
+    if (kept.some((c) => !c.classList.contains("is-rv"))) out.push("an unchanged card lost its mark");
+    const asked = [];
+    window.confirm = (text) => { asked.push(text); return false; };
+    h.section(slug).querySelector(".rv-head .js-rv-plan").click();
+    if (asked[0] !== "1 destroy/replace not reviewed yet. Mark everything reviewed?") out.push(`Mark plan asked: ${asked[0]}`);
+    // The next write leaves the lapsed marks out of storage.
+    kept[0].querySelector(".rvl input").click();
+    kept[0].querySelector(".rvl input").click();
+    out.push(...h.reviewCounts(slug));
+    h.section(slug).querySelector(".js-rv-reset").click();
+    delete window.confirm;
+    return out;
+  }, { slug: BIG, before, changed: RERUN_CHANGED });
+  await evaluate(() => { localStorage.clear(); return []; });
+
+  // A write that fails: the last stored copy goes, so a reload cannot bring
+  // back a mark the reader took off.
+  await open();
+  await evaluate((h, slug) => {
+    for (const c of h.$$(".res", h.panel(slug)).slice(0, 5)) c.querySelector(".rvl input").click();
+    localStorage.setItem("unrelated", "keep");
+    return [];
+  }, BIG);
+  await check("review: a failed write drops the stored copy, keeps the marks for the page and says so", (h, slug) => {
+    const out = [];
+    const cards = h.$$(".res", h.panel(slug)).slice(0, 6);
+    if (h.stored(slug).length !== 5) out.push(`${h.stored(slug).length} stored before the failure`);
+    const real = Storage.prototype.setItem;
+    Storage.prototype.setItem = function () { throw new DOMException("full", "QuotaExceededError"); };
+    try {
+      cards[0].querySelector(".rvl input").click();
+      cards[5].querySelector(".rvl input").click();
+    } finally {
+      Storage.prototype.setItem = real;
+    }
+    if (cards[0].classList.contains("is-rv") || !cards[5].classList.contains("is-rv")) out.push("the page lost the change");
+    if (localStorage.getItem(h.section(slug).getAttribute("data-rv-key")) !== null) out.push("the last stored copy is still there");
+    if (localStorage.getItem("unrelated") !== "keep") out.push("a key outside the prefix was touched");
+    const note = h.$$(".rv-box").find((b) => b.getAttribute("data-ws") === slug).querySelector(".rv-mem");
+    if (!note || !h.visible(note)) out.push("no note that the marks last only as long as the page");
+    return out;
+  }, BIG);
+  await open();
+  await check("review: after a failed write, a reload brings back no mark", (h, slug) => {
+    const out = [];
+    if (h.reviewed(document).length !== 0) out.push(`${h.reviewed(document).length} marks came back`);
+    if (localStorage.getItem("unrelated") !== "keep") out.push("a key outside the prefix was touched");
+    out.push(...h.reviewCounts(slug));
+    return out;
+  }, BIG);
+  // Storage full of other reports' marks: the older half goes, and the write is tried once more.
+  await evaluate(() => {
+    for (let i = 0; i < 6; i++) localStorage.setItem(`tf-diff-viz:review:x/y:abc1234:w${i}`, JSON.stringify({ t: Date.now() - (6 - i) * 1000, ids: ["a"] }));
+    return [];
+  });
+  await open();
+  await check("review: storage full, the older half of other reports' marks makes room", (h, slug) => {
+    const out = [];
+    const real = Storage.prototype.setItem;
+    let fails = 1;
+    Storage.prototype.setItem = function (k, v) {
+      if (fails-- > 0) throw new DOMException("full", "QuotaExceededError");
+      return real.call(this, k, v);
+    };
+    try {
+      h.$$(".res", h.panel(slug))[0].querySelector(".rvl input").click();
+    } finally {
+      Storage.prototype.setItem = real;
+    }
+    const left = [0, 1, 2, 3, 4, 5].filter((i) => localStorage.getItem(`tf-diff-viz:review:x/y:abc1234:w${i}`) !== null);
+    if (left.join() !== "3,4,5") out.push(`other reports' keys left: ${left.join()}`);
+    if (localStorage.getItem("unrelated") !== "keep") out.push("a key outside the prefix was touched");
+    if (document.querySelector(".rv-mem")) out.push("says the marks are not kept although the retry stored them");
+    out.push(...h.reviewCounts(slug));
+    return out;
+  }, BIG);
+  await open();
+  await check("review: and the retried write survives a reload", (h, slug) => {
+    const out = h.reviewed(h.panel(slug)).length === 1 ? [] : [`${h.reviewed(h.panel(slug)).length} marked after the reload`];
+    out.push(...h.reviewCounts(slug));
+    localStorage.clear();
+    return out;
+  }, BIG);
+
   // Overflow, per skin and theme, at both widths, with every workspace fully expanded.
   const shots = process.env.BROWSER_CHECK_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
@@ -646,6 +1253,29 @@ try {
         if (shots) {
           const { data } = await cdp("Page.captureScreenshot", { format: "png" });
           writeFileSync(join(shots, `${skin}-${theme}-${width}.png`), Buffer.from(data, "base64"));
+        }
+        // The sticky toolbar keeps to the two rows it had before review
+        // state joined it: search and pills, then the views.
+        if (width === 1440) {
+          await check(`toolbar keeps to two rows (${skin}, ${theme})`, async (h, slug) => {
+            location.hash = `#${encodeURIComponent(slug)}/changes`;
+            await h.waitFor(() => h.shown(h.panel(slug)), `${slug} to show`);
+            const bar = h.panel(slug).querySelector(".toolbar");
+            const centres = h.$$("input, button, select", bar)
+              .filter((el) => h.visible(el))
+              .map((el) => el.getBoundingClientRect())
+              .map((r) => r.top + r.height / 2)
+              .sort((a, b) => a - b);
+            let rows = 0;
+            let start = -Infinity;
+            for (const y of centres) {
+              if (y - start > 12) {
+                rows++;
+                start = y;
+              }
+            }
+            return rows <= 2 ? [] : [`${rows} rows, ${Math.round(bar.getBoundingClientRect().height)}px tall`];
+          }, BIG);
         }
         await check(`no horizontal overflow (${skin}, ${theme}, ${width}px)`, async (h, { skin, theme }) => {
           const out = [];

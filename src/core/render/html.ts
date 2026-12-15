@@ -8,10 +8,12 @@ import {
   type ProviderInstance,
   type ProviderSetting,
   type RepeatedChange,
+  type ReportMeta,
   type ResourceChange,
   type WorkspaceReport,
 } from "../types";
 import { createHash } from "node:crypto";
+import { cardFingerprint, reviewKey } from "./review";
 import { DEFAULT_SKIN, SKINS, SKIN_LABELS, type Skin } from "./skins";
 import { escapeHtml, safeHttpUrl, truncate } from "../util";
 import { matchRepeated, type RepeatMatch } from "../repeated";
@@ -249,6 +251,26 @@ function renderAttrCounts(res: ResourceChange): string {
 }
 
 /**
+ * An update whose every row belongs to a repeated change, with none cut off:
+ * the "only repeated changes" chip, and the cards a repeated change's Mark
+ * reviewed may mark. A replacement never qualifies.
+ */
+function onlyRepeatedChanges(res: ResourceChange, repeats: readonly number[] | undefined): boolean {
+  if (res.action !== "update" || res.attrsTruncated || res.attrs.length === 0 || !repeats) return false;
+  return res.attrs.every((_, i) => (repeats[i] ?? -1) >= 0);
+}
+
+/**
+ * The Reviewed checkbox at the end of a Changes row. Its name carries the
+ * address, so a list of form controls tells the rows apart; the word itself
+ * is only a tooltip, as it would push long rows onto a second line. Hidden
+ * until the client script has wired it (see `.rv-on` in the stylesheet).
+ */
+function renderReviewBox(res: ResourceChange): string {
+  return `<label class="rvl" title="Reviewed"><input type="checkbox" aria-label="Reviewed: ${e(res.address)}"></label>`;
+}
+
+/**
  * One resource card. `kind` adds the provider and type to the summary, for
  * the lists that are not grouped by type (drift, data reads); in Changes the
  * type group already names the type.
@@ -258,6 +280,8 @@ function renderAttrCounts(res: ResourceChange): string {
  * `data-rep` for the List filter. On an update the rows are marked for
  * folding and one line stands in for them while folding is on; the markup is
  * the same either way. A replace never folds a row.
+ *
+ * `review` (Changes only) adds the Reviewed checkbox.
  */
 function renderResource(
   res: ResourceChange,
@@ -265,6 +289,7 @@ function renderResource(
   open: boolean,
   kind = false,
   repeats?: readonly number[],
+  review = false,
 ): string {
   const flags: string[] = [];
   if (forcesReplacement(res)) flags.push(`<span class="flag flag-forces">forces replacement</span>`);
@@ -291,14 +316,16 @@ function renderResource(
   // the row that forces it, or the reason it has none, must stay in view: its
   // rows still count toward the patterns, and List finds the card.
   const folds = (i: number) => res.action === "update" && repeatOf(i) >= 0;
-  const rows = res.attrs.map((attr, i) => renderAttrRow(attr, folds(i))).join("");
+  // Unfolded rows are also what a review mark is fingerprinted on: which
+  // rows fold depends on the other resources.
+  const plainRows = res.attrs.map((attr) => renderAttrRow(attr));
+  const rows = res.attrs.map((attr, i) => (folds(i) ? renderAttrRow(attr, true) : plainRows[i])).join("");
   const folded = res.attrs.filter((_, i) => folds(i));
   const patterns = [...new Set(res.attrs.map((_, i) => repeatOf(i)).filter((p) => p >= 0))].sort((a, b) => a - b);
   // A truncated list may hide rows that are not repeated.
-  const onlyRepeated = folded.length > 0 && folded.length === res.attrs.length && !res.attrsTruncated;
+  const onlyRepeated = onlyRepeatedChanges(res, repeats);
 
   const notes: string[] = [];
-  if (folded.length > 0) notes.push(renderFoldNote(folded));
   if (res.unchangedCount > 0) {
     notes.push(
       `<div class="hidden-note"># (${res.unchangedCount} unchanged attribute${res.unchangedCount === 1 ? "" : "s"} hidden)</div>`,
@@ -310,10 +337,14 @@ function renderResource(
   if (res.attrs.length === 0 && res.unchangedCount === 0) {
     notes.push(`<div class="hidden-note"># no attribute level diff available</div>`);
   }
+  const fingerprint = review
+    ? ` data-rv="${e(cardFingerprint([res.address, res.action, flags.join(""), reasonHtml, ...plainRows, ...notes]))}"`
+    : "";
+  if (folded.length > 0) notes.unshift(renderFoldNote(folded));
 
   return [
     `<details class="res res-${res.action}" id="${e(anchor)}" data-action="${e(res.action)}" data-search="${e(searchIndex(res))}"` +
-      `${patterns.length > 0 ? ` data-rep="${patterns.join(" ")}"` : ""}${open ? " open" : ""}>`,
+      `${patterns.length > 0 ? ` data-rep="${patterns.join(" ")}"` : ""}${fingerprint}${open ? " open" : ""}>`,
     `<summary>`,
     `<span class="chev">▶</span>`,
     `<span class="tag tag-${res.action}">${e(ACTION_GLYPH[res.action])} ${e(ACTION_TITLE[res.action])}</span>`,
@@ -322,6 +353,7 @@ function renderResource(
     flags.join(""),
     renderAttrCounts(res),
     kind ? `<span class="kind">${e(res.provider)}${res.provider && res.type ? " · " : ""}${e(res.type)}</span>` : "",
+    review ? renderReviewBox(res) : "",
     `</summary>`,
     `<div class="res-body">${reasonHtml}${rows}${notes.join("")}`,
     `<button type="button" class="icon-btn anchor-btn js-anchor" data-anchor="${e(anchor)}">link</button>`,
@@ -466,9 +498,13 @@ function renderToolbar(counts: Counts, resources: ResourceChange[], repeated: bo
     renderSegmented("Group by", "data-group", GROUP_MODES, "module"),
     // The page opens in the default fold, which is none of these levels.
     renderSegmented("Expand to", "data-level", EXPAND_LEVELS, ""),
+    // Hide reviewed shares a group with Fold repeated changes, which keeps
+    // the toolbar to two rows. Screen only: paper prints every card.
+    `<span class="seg${repeated ? "" : " rv-ui"}">`,
     repeated
-      ? `<span class="seg"><button type="button" class="fold-btn js-fold" aria-pressed="${FOLD_REPEATED_BY_DEFAULT}">Fold repeated changes</button></span>`
+      ? `<button type="button" class="fold-btn js-fold" aria-pressed="${FOLD_REPEATED_BY_DEFAULT}">Fold repeated changes</button>`
       : "",
+    `<button type="button" class="fold-btn js-hide-rv rv-ui" aria-pressed="false">Hide reviewed</button></span>`,
     `</div>`,
     // Names the repeated change a List button filtered down to; the client
     // fills it in from that change's row.
@@ -493,7 +529,7 @@ function renderTally(t: Tally): string {
  * action and an optional hint. Its text is also the group's accessible name,
  * e.g. "module.eks 87 resources +12 to add ~73 to change".
  */
-function renderGroupSummary(name: string, size: number, t: Tally, hint: string): string {
+function renderGroupSummary(name: string, size: number, t: Tally, hint: string, toggle = false): string {
   return [
     `<summary class="grp-sum">`,
     `<span class="chev">▶</span>`,
@@ -501,12 +537,29 @@ function renderGroupSummary(name: string, size: number, t: Tally, hint: string):
     `<span class="badge">${size}${sr(size === 1 ? " resource" : " resources")}</span>`,
     renderTally(t),
     hint ? `<span class="hint">${e(hint)}</span>` : "",
+    // Review progress, which the client keeps current; nothing is reviewed
+    // until it has read the reader's marks.
+    `<span class="rv-n rv-ui">0 of ${size} reviewed</span>`,
+    toggle ? renderModuleToggle(name) : "",
     `</summary>`,
   ].join("");
 }
 
+/**
+ * Marks every resource of a module reviewed; once all are, it reads
+ * "Reviewed", pressed, and clears the whole module. The client swaps the label.
+ */
+function renderModuleToggle(name: string): string {
+  return (
+    `<button type="button" class="icon-btn rv-tog rv-mod rv-ui" aria-pressed="false">` +
+    `<span class="rv-bl">Mark module reviewed</span>${sr(` ${name}`)}</button>`
+  );
+}
+
 function renderTypeGroup(group: TypeGroup, repeat: RepeatMatch): string {
-  const cards = group.members.map((p) => renderResource(p.res, p.anchor, p.open, false, repeat.rows[p.index])).join("");
+  const cards = group.members
+    .map((p) => renderResource(p.res, p.anchor, p.open, false, repeat.rows[p.index], true))
+    .join("");
   const typeHint = group.typeHint === undefined ? "" : ` data-type-hint="${e(group.typeHint)}"`;
   return [
     `<details class="grp grp-type" id="${e(group.id)}" data-type="${e(group.type)}"${typeHint}${group.open ? " open" : ""}>`,
@@ -519,7 +572,7 @@ function renderTypeGroup(group: TypeGroup, repeat: RepeatMatch): string {
 function renderModuleGroup(group: ModuleGroup, repeat: RepeatMatch): string {
   return [
     `<details class="grp grp-mod" id="${e(group.id)}"${group.open ? " open" : ""}>`,
-    renderGroupSummary(moduleTitle(group.module), group.size, group.tally, ""),
+    renderGroupSummary(moduleTitle(group.module), group.size, group.tally, "", true),
     `<div class="grp-body">${group.types.map((type) => renderTypeGroup(type, repeat)).join("")}</div>`,
     `</details>`,
   ].join("");
@@ -596,7 +649,10 @@ function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout): strin
     renderToolbar(ws.counts, ws.resources, layout.repeat.patterns.length > 0) +
     renderRepeatedCard(ws, layout.repeat) +
     `<div class="tree">${layout.groups.map((group) => renderModuleGroup(group, layout.repeat)).join("")}</div>` +
-    `<div class="no-results">No resources match the current filter.</div>`
+    `<div class="no-results">No resources match the current filter.</div>` +
+    // Shown instead when cards do match, but Hide reviewed hides every one.
+    `<div class="rv-empty rv-ui" hidden>Every resource that matches is reviewed and hidden. ` +
+    `<button type="button" class="icon-btn js-show-rv">Show reviewed</button></div>`
   );
 }
 
@@ -649,9 +705,32 @@ function repeatLine(change: RepeatedChange): { attr: AttrChange; line: string; c
 }
 
 /**
+ * Mark reviewed on a repeated change. It marks only the resources whose
+ * changes are all repeated ones (the "only repeated changes" cards): marking
+ * a card that also changes something else would let Hide reviewed hide that
+ * other change before anyone read it. So the label says how many it covers
+ * when that is not all of them, and with none there is nothing to press.
+ */
+function renderRepeatMark(change: RepeatedChange, index: number, resources: number, eligible: number): string {
+  const others = resources - eligible;
+  if (eligible === 0) {
+    return `<span class="rep-skip rv-ui">${resources === 1 ? "It has" : `All ${resources} have`} other changes</span>`;
+  }
+  const label = others === 0 ? "Mark reviewed" : `Mark ${eligible} of ${resources} reviewed`;
+  return [
+    `<button type="button" class="icon-btn rv-tog rv-pat rv-ui" data-rep-mark="${index}" aria-pressed="false">`,
+    `<span class="rv-bl">${label}</span>`,
+    sr(` the ${eligible === 1 ? "resource" : `${eligible} resources`} that only change ${change.path} and other repeated changes`),
+    `</button>`,
+    others > 0 ? `<span class="rep-skip rv-ui">${others} ha${others === 1 ? "s" : "ve"} other changes</span>` : "",
+  ].join("");
+}
+
+/**
  * One repeated change: its diff line once, how many resources and modules
- * share it, and a List button that filters the Changes tab down to them.
- * `alike` says another change in the card draws the same line.
+ * share it, a List button that filters the Changes tab down to them, and
+ * Mark reviewed. `alike` says another change in the card draws the same line;
+ * `eligible` counts the resources Mark reviewed may mark.
  */
 function renderRepeatRow(
   change: RepeatedChange,
@@ -660,6 +739,7 @@ function renderRepeatRow(
   resources: number,
   modules: number,
   alike: boolean,
+  eligible: number,
 ): string {
   let whole = "";
   if (cut) {
@@ -679,10 +759,10 @@ function renderRepeatRow(
     `<div class="rep-row">`,
     `<div class="rep-diff">${line}${same}${whole}</div>`,
     `<span class="rep-n">${plural(resources, "resource")} · ${plural(modules, "module")}</span>`,
-    // Actions on the change. Phase 4 adds "Mark reviewed" after List.
     `<span class="rep-acts">`,
     `<button type="button" class="icon-btn rep-list js-rep-list" data-rep-list="${index}" aria-pressed="false">`,
     `List${sr(` the ${resources} resources changing ${change.path}`)}</button>`,
+    renderRepeatMark(change, index, resources, eligible),
     `</span>`,
     `</div>`,
   ].join("");
@@ -699,7 +779,11 @@ function renderRepeatedCard(ws: WorkspaceReport, repeat: RepeatMatch): string {
   const rows = repeat.patterns.map(({ change, members }, i) => {
     const shape = lines[i] ?? repeatLine(change);
     const modules = new Set(members.map((r) => ws.resources[r]?.module ?? "")).size;
-    return renderRepeatRow(change, shape, i, members.length, modules, (drawn.get(shape.line) ?? 0) > 1);
+    const eligible = members.filter((r) => {
+      const res = ws.resources[r];
+      return res !== undefined && onlyRepeatedChanges(res, repeat.rows[r]);
+    }).length;
+    return renderRepeatRow(change, shape, i, members.length, modules, (drawn.get(shape.line) ?? 0) > 1, eligible);
   });
   // "+1 more" would take as much room as the row it hides.
   const shown = rows.length > REPEAT_VISIBLE + 1 ? REPEAT_VISIBLE : rows.length;
@@ -861,11 +945,17 @@ function renderMarkers(t: Tally): string {
     .join("");
 }
 
+/**
+ * One outline node. With the script running it reads "6/24", spoken as
+ * "6 of 24 resources reviewed"; the client keeps the first number current.
+ */
 function renderOutlineLink(target: string, name: string, size: number, t: Tally): string {
   return (
     `<button type="button" class="ol-link" data-target="${e(target)}">` +
     `<span class="ol-name">${e(name)}</span>${renderMarkers(t)}` +
-    `<span class="ol-n">${size}${sr(size === 1 ? " resource" : " resources")}</span></button>`
+    `<span class="ol-rv rv-ui">0<span aria-hidden="true">/</span><span class="sr"> of</span></span>` +
+    `<span class="ol-n">${size}${sr(size === 1 ? " resource" : " resources")}</span>` +
+    `<span class="sr rv-ui"> reviewed</span></button>`
   );
 }
 
@@ -937,7 +1027,25 @@ function reserveIds(workspaces: WorkspaceReport[]): Set<string> {
   return taken;
 }
 
-function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout): string {
+/**
+ * Review progress next to the workspace title: the count, Mark plan
+ * reviewed, and below the sidebar's breakpoint, where the Review box goes,
+ * Next unreviewed, Destructive first and Clear all marks. The client fills
+ * in the count and labels.
+ */
+function renderReviewHead(total: number, risky: number): string {
+  return [
+    `<div class="rv-head rv-ui">`,
+    `<span class="rv-count"><b class="rv-d">0</b> of ${total} reviewed</span>`,
+    `<button type="button" class="icon-btn js-rv-next rv-narrow">Next unreviewed</button>`,
+    risky > 0 ? `<button type="button" class="icon-btn js-rv-risky rv-narrow">Destructive first</button>` : "",
+    `<button type="button" class="icon-btn rv-tog js-rv-plan" aria-pressed="false"><span class="rv-bl">Mark plan reviewed</span></button>`,
+    `<button type="button" class="link-btn js-rv-reset rv-narrow" disabled>Clear all marks</button>`,
+    `</div>`,
+  ].join("");
+}
+
+function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout, meta: ReportMeta): string {
   const sub: string[] = [];
   if (ws.directory) sub.push(`<span>dir <code>${e(ws.directory)}</code></span>`);
   if (ws.workspace) sub.push(`<span>workspace <code>${e(ws.workspace)}</code></span>`);
@@ -989,19 +1097,26 @@ function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout): string {
     })
     .join("");
 
+  const changes = sections.changes.render();
   const panels = shown
     .map(
       (tab) =>
         // Repeated rows fold with one class on the Changes panel, which the
         // toolbar's toggle switches; the cards render the same either way.
         `<div class="tabpanel${tab === "changes" && foldRepeated ? " fold-rep" : ""}" role="tabpanel" id="${e(panelId(ws.slug, tab))}" aria-labelledby="${e(tabId(ws.slug, tab))}"` +
-        ` data-panel="${tab}" tabindex="0"${tab === "changes" ? "" : " hidden"}>${sections[tab].render()}</div>`,
+        ` data-panel="${tab}" tabindex="0"${tab === "changes" ? "" : " hidden"}>${tab === "changes" ? changes : sections[tab].render()}</div>`,
     )
     .join("");
 
+  // Only Changes cards are reviewed. The key's digest fallback reads the
+  // panel as rendered, so it changes whenever what a reader sees does.
+  const reviewable = layout.changes.length > 0;
+  const key = reviewable ? ` data-rv-key="${e(reviewKey(meta, ws.slug, () => changes))}"` : "";
+  const risky = layout.changes.filter((p) => isDestructive(p.res.action)).length;
+
   return [
-    `<section class="ws" data-ws="${e(ws.slug)}" data-filter="all" hidden>`,
-    `<div class="ws-head"><h1>${e(ws.label)}</h1><div class="sub">${sub.join("")}</div></div>`,
+    `<section class="ws" data-ws="${e(ws.slug)}" data-filter="all"${key} hidden>`,
+    `<div class="ws-head"><h1>${e(ws.label)}</h1>${reviewable ? renderReviewHead(layout.changes.length, risky) : ""}<div class="sub">${sub.join("")}</div></div>`,
     renderStats(ws.counts),
     banners.join(""),
     `<div class="tabs" role="tablist" aria-label="Plan sections">${tabs}</div>`,
@@ -1052,12 +1167,43 @@ function renderOutlineBox(workspaces: readonly WorkspaceReport[], layouts: reado
 }
 
 /**
- * The workspace list, when there is more than one, and the outline. Neither
- * fits below 900px, where a select replaces the list and the outline goes.
+ * Review progress of one workspace's Changes tab: count, bar, modules done,
+ * the ways to the next thing to review, and marking or clearing the whole
+ * plan. One box per workspace with changes; the client shows the one of the
+ * workspace on screen and keeps every number current.
+ */
+function renderReviewPanel(ws: WorkspaceReport, layout: WorkspaceLayout, shown: boolean): string {
+  const total = layout.changes.length;
+  if (total === 0) return "";
+  const risky = layout.changes.filter((p) => isDestructive(p.res.action)).length;
+  const modules = layout.groups.length;
+  return [
+    `<div class="rv-box rv-ui" data-ws="${e(ws.slug)}"${shown ? "" : " hidden"}>`,
+    `<div class="rv-top"><h2>Review</h2><span class="rv-count"><b class="rv-d">0</b> of ${total} reviewed</span></div>`,
+    `<progress class="rv-bar" max="${total}" value="0" aria-label="Review progress"></progress>`,
+    `<p class="rv-mods">0 of ${modules} module${modules === 1 ? "" : "s"} fully reviewed</p>`,
+    `<div class="rv-acts">`,
+    `<button type="button" class="icon-btn js-rv-next">Next unreviewed<span class="kbd kb-hint" aria-hidden="true">n</span></button>`,
+    risky > 0 ? `<button type="button" class="icon-btn js-rv-risky">Destructive first</button>` : "",
+    `</div>`,
+    `<button type="button" class="icon-btn rv-tog js-rv-plan" aria-pressed="false"><span class="rv-bl">Mark entire plan reviewed</span></button>`,
+    `<p class="rv-note">`,
+    risky > 0 ? `Asks to confirm while a destroy or replace is unreviewed (<span class="rv-dn">${risky}</span> now). ` : "",
+    `<button type="button" class="link-btn js-rv-reset" disabled>Clear all marks</button>`,
+    `</p>`,
+    `</div>`,
+  ].join("");
+}
+
+/**
+ * The workspace list, when there is more than one, the review progress and
+ * the outline. None of them fits below 900px, where a select replaces the
+ * list, the progress moves next to the workspace title and the outline goes.
  */
 function renderSidebar(workspaces: WorkspaceReport[], layouts: readonly WorkspaceLayout[]): string {
-  const outline = renderOutlineBox(workspaces, layouts);
-  if (workspaces.length < 2) return outline === "" ? `<div></div>` : `<aside class="sidebar">${outline}</aside>`;
+  const review = workspaces.map((ws, i) => renderReviewPanel(ws, layouts[i]!, i === 0)).join("");
+  const below = review + renderOutlineBox(workspaces, layouts);
+  if (workspaces.length < 2) return below === "" ? `<div></div>` : `<aside class="sidebar">${below}</aside>`;
   const links = workspaces
     .map((ws) => {
       const mini = (["create", "update", "replace", "delete"] as const)
@@ -1075,7 +1221,7 @@ function renderSidebar(workspaces: WorkspaceReport[], layouts: readonly Workspac
       ].join("");
     })
     .join("");
-  return `<aside class="sidebar"><h2>Workspaces (${workspaces.length})</h2><nav aria-label="Workspaces">${links}</nav>${outline}</aside>`;
+  return `<aside class="sidebar"><h2>Workspaces (${workspaces.length})</h2><nav aria-label="Workspaces">${links}</nav>${below}</aside>`;
 }
 
 function renderTopbarMeta(report: AggregateReport): string {
@@ -1093,6 +1239,37 @@ function renderTopbarMeta(report: AggregateReport): string {
   const runUrl = safeHttpUrl(meta.runUrl);
   if (runUrl) bits.push(`<a href="${e(runUrl)}" rel="noopener noreferrer">workflow run</a>`);
   return `<div class="meta">${bits.join("")}</div>`;
+}
+
+/** Single-key shortcuts of the Changes tab, as the legend lists them. */
+const SHORTCUTS: readonly (readonly [readonly string[], string])[] = [
+  [["j", "k"], "next / previous resource"],
+  [["[", "]"], "previous / next module"],
+  [["o"], "open or close"],
+  [["v"], "mark reviewed"],
+  [["Shift", "v"], "mark module reviewed"],
+  [["n"], "next unreviewed"],
+  [["/"], "filter"],
+];
+
+/**
+ * The shortcut legend with its on/off switch (WCAG 2.1.4: single-key
+ * shortcuts must be possible to turn off; `/` also shadows Firefox's quick
+ * find), and the live region that reads out review progress. Once per page.
+ */
+function renderKeys(): string {
+  const items = SHORTCUTS.map(([keys, what]) => {
+    const glyphs = keys.map((key) => `<span class="kbd">${e(key)}</span>`).join(keys[0] === "Shift" ? " + " : " / ");
+    return `<li>${glyphs} ${e(what)}</li>`;
+  }).join("");
+  return [
+    `<details class="keys rv-ui" open>`,
+    `<summary>Keyboard shortcuts</summary>`,
+    `<label class="keys-on"><input type="checkbox" class="js-keys" checked>Single-key shortcuts in the Changes tab</label>`,
+    `<ul class="keys-list">${items}</ul>`,
+    `</details>`,
+    `<div class="sr rv-live rv-ui" role="status"></div>`,
+  ].join("");
 }
 
 function cspHash(content: string): string {
@@ -1153,7 +1330,9 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     `</header>`,
     `<div class="app">`,
     renderSidebar(report.workspaces, layouts),
-    `<main id="${MAIN_ID}" tabindex="-1">${multi ? renderWorkspacePicker(report.workspaces) : ""}${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!)).join("")}</main>`,
+    `<main id="${MAIN_ID}" tabindex="-1">${multi ? renderWorkspacePicker(report.workspaces) : ""}` +
+      `${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!, report.meta ?? {})).join("")}` +
+      `${layouts.some((layout) => layout.changes.length > 0) ? renderKeys() : ""}</main>`,
     `</div>`,
     `<footer>Generated by <strong>tf-diff-viz</strong>${options.version ? ` ${e(options.version)}` : ""} · ${e(report.generatedAt)} · sensitive values are redacted before this file is written.</footer>`,
     `<script>${CLIENT_SCRIPT}</script>`,

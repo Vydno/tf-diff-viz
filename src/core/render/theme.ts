@@ -252,9 +252,10 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 
 /* ---------- workspace header ---------- */
 
-.ws-head { margin-bottom: 18px; }
-.ws-head h1 { font-size: 22px; margin: 0 0 6px; letter-spacing: -0.02em; }
-.ws-head .sub { color: var(--text-muted); font-size: 12.5px; display: flex; gap: 14px; flex-wrap: wrap; }
+/* The title shares its line with review progress when there is room. */
+.ws-head { margin-bottom: 18px; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 14px; }
+.ws-head h1 { font-size: 22px; margin: 0 0 6px; letter-spacing: -0.02em; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ws-head .sub { color: var(--text-muted); font-size: 12.5px; display: flex; gap: 14px; flex-wrap: wrap; flex: 1 1 100%; }
 .ws-head .sub code { font-family: var(--font-mono); }
 
 .stats { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 18px; }
@@ -781,6 +782,130 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
   .fold-rep:not(.fold-paused) .dl-rep { display: none; }
 }
 
+/* ---------- review ---------- */
+
+/* Review controls work only with the script, which marks the page once they
+   are wired; until then, and with scripting off, none of them is drawn. */
+:root:not(.rv-on) .rv-ui, :root:not(.rv-on) .rvl { display: none !important; }
+
+/* The Reviewed checkbox ends the row, after the attribute counts. */
+.rvl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.acnt ~ .rvl { margin-left: 0; }
+.rvl input, .keys-on input { margin: 0; width: 14px; height: 14px; accent-color: var(--ok); cursor: pointer; }
+/* Native boxes follow the page's light or dark theme, not the system's. */
+[data-theme="dark"] .rvl input, [data-theme="dark"] .keys-on input { color-scheme: dark; }
+[data-theme="light"] .rvl input, [data-theme="light"] .keys-on input { color-scheme: light; }
+
+/* Screen only: on paper nothing is dimmed or hidden for being reviewed. */
+@media screen {
+  /* Reviewed reads from the checked box, a green edge and tint, and dimmed
+     chips; the address, tags and counts keep their colours and contrast. */
+  .res.is-rv > summary { background: var(--ok-bg); box-shadow: inset 3px 0 0 var(--ok); }
+  .res.is-rv > summary:hover { background: var(--surface-alt); }
+  .res.is-rv > summary > .chips { opacity: 0.7; }
+  /* The box ends a Changes row in the room its tighter gaps and right edge
+     give back, so a row is no wider than it was without it. */
+  :root.rv-on .tree .res > summary { column-gap: 6px; padding-right: 8px; }
+  /* Hide reviewed is a class on the panel; a group goes once every card of
+     it that the filter shows is reviewed. */
+  .hide-rv .res.is-rv, .hide-rv .grp.rv-full { display: none; }
+  /* Where j and k are, kept while focus is elsewhere; drawn once the
+     keyboard has been used to move. */
+  :root.kb-used:not(.kb-off) .kb-cur > summary { box-shadow: inset 3px 0 0 var(--focus); }
+}
+
+/* "14 of 87 reviewed" in a group summary, green once the group is done. */
+.rv-n { margin-left: auto; font-size: 12px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rv-n.rv-all { color: var(--ok); font-weight: 600; }
+.grp-sum > .rv-tog { flex: none; }
+/* Mark module / plan / repeated change reviewed: pressed once all are. */
+.icon-btn.rv-tog[aria-pressed="true"] { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); font-weight: 600; }
+.rv-tog[aria-pressed="true"] .rv-bl::before { content: "\2713\00a0"; content: "\2713\00a0" / ""; }
+.rep-acts { flex-shrink: 1; flex-wrap: wrap; align-items: center; justify-content: flex-end; min-width: 0; }
+.rep-skip { font-size: 12px; color: var(--text-muted); }
+
+/* Outline nodes read "6/24", drawn as one word: the link's gap is taken back.
+   "24/24" already says done, so the colour adds no check mark and no width
+   for the long type names the sidebar barely fits. */
+.ol-rv { margin-left: auto; padding-left: 4px; color: var(--text-faint); font-size: 11px; font-variant-numeric: tabular-nums; flex: none; }
+.rv-on .ol-rv + .ol-n { margin-left: -6px; padding-left: 0; }
+.ol-link.rv-all .ol-rv, .ol-link.rv-all .ol-n { color: var(--ok); font-weight: 600; }
+
+/* Next to the workspace title: count and Mark plan reviewed. */
+.rv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 6px auto; font-size: 12px; color: var(--text-muted); }
+.rv-count b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rv-narrow { display: none; }
+
+/* Sidebar Review box. */
+.rv-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 18px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.sidebar > .rv-box:first-child { margin-top: 0; }
+.rv-top { display: flex; align-items: baseline; gap: 6px; }
+.sidebar .rv-box .rv-top > h2 { margin: 0; padding: 0; border: none; }
+.rv-top .rv-count { margin-left: auto; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.rv-bar {
+  display: block;
+  width: 100%;
+  height: 8px;
+  border: none;
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.rv-bar::-webkit-progress-bar { background: var(--border); border-radius: 4px; }
+.rv-bar::-webkit-progress-value { background: var(--ok); border-radius: 4px; }
+.rv-bar::-moz-progress-bar { background: var(--ok); border-radius: 4px; }
+.rv-mods { margin: 0; font-size: 12px; color: var(--text-muted); }
+.rv-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.rv-box > .rv-tog { width: 100%; }
+.rv-note { margin: 0; font-size: 11px; color: var(--text-faint); }
+.link-btn { padding: 0; border: none; background: none; font: inherit; color: var(--link); text-decoration: underline; cursor: pointer; }
+.link-btn:disabled { color: var(--text-faint); text-decoration: none; cursor: default; }
+.kbd {
+  display: inline-block;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+}
+.icon-btn .kbd { margin-left: 6px; }
+:root.kb-off .kb-hint { display: none; }
+
+/* Hide reviewed left nothing to show, though cards do match. */
+.rv-empty { padding: 28px; text-align: center; color: var(--text-muted); }
+
+/* Shortcut legend and its switch, at the end of the page. */
+.keys { margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
+.keys > summary { cursor: pointer; width: max-content; max-width: 100%; font-weight: 600; color: var(--text); }
+.keys-on { display: inline-flex; align-items: center; gap: 6px; margin: 10px 0 8px; cursor: pointer; }
+.keys-list { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; }
+:root.kb-off .keys-list { opacity: 0.55; }
+
 /* ---------- outputs, drift, empty ---------- */
 
 section.block { margin-top: 32px; }
@@ -830,6 +955,8 @@ ${SKIN_LAYOUTS}
   .sidebar { display: none; }
   /* Without the sidebar this is the only way to reach the other workspaces. */
   .ws-picker-wrap { display: flex; }
+  /* Nor to the Review box's Next unreviewed. */
+  .rv-narrow { display: inline-block; }
 }
 
 @media (max-width: 620px) {
@@ -858,6 +985,8 @@ ${SKIN_LAYOUTS}
 
 @media print {
   .sidebar, .toolbar, .topbar .spacer, .icon-btn { display: none; }
+  /* Review state is the reader's own: paper shows the plan, not the marks. */
+  .rv-ui, .rvl, .keys { display: none !important; }
   /* Paper has no tabs: print every section of the workspace in turn. */
   .tabs { display: none; }
   .tabpanel[hidden] { display: block !important; }

@@ -279,8 +279,11 @@ function buildReport(): { report: AggregateReport; title: string; version: strin
 const ALLOWED_TAGS = new Set([
   "html", "head", "meta", "title", "link", "style", "body", "header", "div", "span", "a", "select",
   "option", "button", "main", "aside", "nav", "h1", "h2", "h3", "section", "details", "summary",
-  "p", "code", "strong", "b", "pre", "input", "label", "footer", "script", "ul", "li",
+  "p", "code", "strong", "b", "pre", "input", "label", "footer", "script", "ul", "li", "progress",
 ]);
+
+/** The only `<input>` types the template writes. */
+const INPUT_TYPES = new Set(["checkbox", "search"]);
 
 /** Elements whose content is raw text: a second one means a plan value opened it. */
 const SINGLE_TAGS = ["title", "style", "script"];
@@ -339,6 +342,10 @@ function check(html: string): { failures: string[]; tags: number; attributes: nu
     const name = rawName!.toLowerCase();
     if (!ALLOWED_TAGS.has(name)) failures.push(`unexpected <${closing}${name}> element: ${JSON.stringify(match[0].slice(0, 80))}`);
     if (!closing) counts.set(name, (counts.get(name) ?? 0) + 1);
+    if (name === "input" && !closing) {
+      const type = /\stype="([^"]*)"/.exec(rawAttrs ?? "")?.[1];
+      if (type === undefined || !INPUT_TYPES.has(type)) failures.push(`<input> of type ${JSON.stringify(type ?? "text")}: ${JSON.stringify(match[0].slice(0, 80))}`);
+    }
 
     for (const attr of (rawAttrs ?? "").matchAll(ATTR)) {
       attributes++;
@@ -397,6 +404,23 @@ for (const card of repCards) {
   for (const s of ["repeated.path", "repeated.before", "repeated.after"]) {
     if (!card.includes(`XSS[${s}]`)) failures.push(`surface "${s}" never reached the Repeated changes card`);
   }
+}
+
+// Review state: the Reviewed boxes name hostile addresses, escaped, and the
+// storage key and card fingerprints written as data attributes keep to their
+// alphabets whatever the metadata, slug and plan hold.
+for (const s of ["resource.address", "destroy.address"]) {
+  if (!html.includes(`aria-label="Reviewed: XSS[${s}]`)) failures.push(`surface "${s}" never reached a Reviewed box`);
+}
+const rvKeys = [...html.matchAll(/ data-rv-key="([^"]*)"/g)].map((m) => m[1]!);
+if (rvKeys.length !== report.workspaces.length) failures.push(`expected a review key per workspace, found ${rvKeys.length}`);
+for (const key of rvKeys) {
+  if (!/^tf-diff-viz:review:[A-Za-z0-9_./~-]+:[~0-9a-f]+:[A-Za-z0-9._~-]+$/.test(key)) failures.push(`review key out of its alphabet: ${JSON.stringify(key)}`);
+}
+const rvMarks = [...html.matchAll(/ data-rv="([^"]*)"/g)].map((m) => m[1]!);
+if (rvMarks.length === 0) failures.push("no card fingerprint was written, so none was tested");
+for (const mark of rvMarks) {
+  if (!/^[0-9a-f]{16}$/.test(mark)) failures.push(`card fingerprint is not 16 hex digits: ${JSON.stringify(mark)}`);
 }
 
 if (failures.length > 0) {

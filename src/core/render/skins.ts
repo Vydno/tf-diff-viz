@@ -58,6 +58,10 @@ const TERRAFORM_LIGHT: Palette = {
   read: "#0c56e9",
   forget: "#656a76",
   "create-bg": "#f2fbf6",
+  // Review state ("Reviewed", fully reviewed counts and buttons): the theme's
+  // green, as its own pair of tokens so it can part from "create" later.
+  ok: "#00781e",
+  "ok-bg": "#f2fbf6",
   "update-bg": "#fff9e8",
   "delete-bg": "#fff5f5",
   "replace-bg": "#f9f2ff",
@@ -96,6 +100,9 @@ const TERRAFORM_DARK: Palette = {
   read: "#6aa9ff",
   forget: "#8c909c",
   "create-bg": "rgba(76, 196, 90, 0.12)",
+  ok: "#4cc45a",
+  // Half the create tint: faint text on a reviewed row keeps 4.5:1.
+  "ok-bg": "rgba(76, 196, 90, 0.06)",
   "update-bg": "rgba(240, 160, 48, 0.12)",
   "delete-bg": "rgba(255, 107, 112, 0.12)",
   "replace-bg": "rgba(193, 139, 255, 0.12)",
@@ -131,6 +138,8 @@ const GITHUB_LIGHT: Palette = {
   read: "#0969da",
   forget: "#59636e",
   "create-bg": "#dafbe1",
+  ok: "#1a7f37",
+  "ok-bg": "#dafbe1",
   "update-bg": "#fff8c5",
   "delete-bg": "#ffebe9",
   "replace-bg": "#fbefff",
@@ -169,6 +178,8 @@ const GITHUB_DARK: Palette = {
   read: "#4493f8",
   forget: "#9198a1",
   "create-bg": "rgba(46, 160, 67, 0.15)",
+  ok: "#3fb950",
+  "ok-bg": "rgba(46, 160, 67, 0.15)",
   "update-bg": "rgba(187, 128, 9, 0.15)",
   "delete-bg": "rgba(248, 81, 73, 0.15)",
   "replace-bg": "rgba(171, 125, 248, 0.15)",
@@ -207,6 +218,8 @@ const AWS_LIGHT: Palette = {
   read: "#006ce0",
   forget: "#656871",
   "create-bg": "#effff1",
+  ok: "#00802f",
+  "ok-bg": "#effff1",
   "update-bg": "#fffef0",
   "delete-bg": "#fff5f5",
   "replace-bg": "#f7f0ff",
@@ -246,6 +259,9 @@ const AWS_DARK: Palette = {
   read: "#42b4ff",
   forget: "#a4a4ad",
   "create-bg": "rgba(43, 181, 52, 0.12)",
+  ok: "#2bb534",
+  // Half the create tint: faint text on a reviewed row keeps 4.5:1.
+  "ok-bg": "rgba(43, 181, 52, 0.06)",
   "update-bg": "rgba(251, 211, 50, 0.1)",
   "delete-bg": "rgba(255, 122, 122, 0.12)",
   "replace-bg": "rgba(191, 128, 255, 0.12)",
@@ -289,6 +305,8 @@ const GITHUB_LAYOUT = String.raw`
 [data-skin="github"] .tag { font-family: var(--font-ui); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: capitalize; line-height: 18px; padding: 0 7px; border: 1px solid currentColor; border-radius: 2em; background: transparent; }
 [data-skin="github"] .flag { border-radius: 2em; font-weight: 500; }
 [data-skin="github"] .res, [data-skin="github"] .prov { border-left: 1px solid var(--border); }
+/* Reviewed rows keep this grey header rather than the green tint, which
+   would take the faint text below 4.5:1; the green edge and box remain. */
 [data-skin="github"] .res > summary { background: var(--surface-alt); }
 [data-skin="github"] .res > summary:hover { background: var(--surface-alt); }
 [data-skin="github"] .res .addr { font-weight: 600; }
@@ -353,7 +371,9 @@ const AWS_LAYOUT = String.raw`
 [data-skin="aws"] .rep-title { font-size: 16px; font-weight: 700; }
 [data-skin="aws"] .badge { border: none; background: none; padding: 0; color: var(--text-faint); font-size: 14px; font-weight: 400; }
 [data-skin="aws"] .seg { border: 2px solid var(--border-strong); border-radius: 20px; }
-[data-skin="aws"] .seg button { font-size: 13px; font-weight: 700; padding: 3px 14px; color: var(--text); }
+/* 12px sides, not 14: with Hide reviewed beside Fold repeated changes the
+   views still share one row at 1440px. */
+[data-skin="aws"] .seg button { font-size: 13px; font-weight: 700; padding: 3px 12px; color: var(--text); }
 [data-skin="aws"] .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-contrast); }
 [data-skin="aws"] .chip { border-radius: 8px; }
 `;

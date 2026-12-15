@@ -163,6 +163,10 @@ jobs:
           git push
 ```
 
+Every Pages site of one owner shares the origin `<owner>.github.io`, and with it
+the browser storage that holds review marks, so any of them can read or change
+those marks; see [security.md](security.md#review-marks-stay-in-the-browser).
+
 ## Linking it up
 
 Whatever you choose, hand the public URL to the aggregate action:

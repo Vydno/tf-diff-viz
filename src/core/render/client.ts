@@ -2,14 +2,16 @@
  * Client side behaviour for the standalone report: theme, workspace switching,
  * section tabs and `#<workspace>/<tab>/<anchor>` links, search and action
  * filters, Group by and Expand to in the Changes tab, repeated changes (List
- * and Fold), the outline and the risk banner.
+ * and Fold), the outline and the risk banner, review state and the keyboard.
  *
- * Plan text only ever reaches the page through `textContent` and attribute
- * comparisons: never markup, never a selector.
+ * Plan text, and anything read back from storage, only ever reaches the page
+ * through `textContent` and attribute comparisons or id lookups: never markup,
+ * never a selector.
  *
  * Deliberately dependency free and ES5-compatible so the report opens from
  * `file://` in whatever browser the reviewer happens to have.
  */
+import { REVIEW_PREFIX } from "./review";
 import { stripComments } from "./strip";
 
 /** The client as written, comments and all. Tests lift pure functions out of it. */
@@ -186,6 +188,7 @@ export const CLIENT_SOURCE = String.raw`
     var filter = section.getAttribute("data-filter") || "all";
     var rep = filterRep(filter);
     var resources = panel.querySelectorAll(".res");
+    var rv = reviewOf(section);
     var hits = [];
     var i;
 
@@ -196,7 +199,10 @@ export const CLIENT_SOURCE = String.raw`
         (query === "" || (res.getAttribute("data-search") || "").indexOf(query) !== -1);
       if (res.hidden === show) res.hidden = !show;
       if (show) hits.push(res);
+      if (rv && rv.byId["k" + res.id]) rv.byId["k" + res.id].pass = show;
     }
+    // Hide reviewed works on what the filter left: see recount.
+    if (rv) recount(rv);
 
     // A group with nothing left to show goes too. Counts in its summary stay
     // the totals: they describe the plan, not the filter.
@@ -354,7 +360,10 @@ export const CLIENT_SOURCE = String.raw`
       rows: null,
       hints: {},
       mode: "module",
-      level: ""
+      level: "",
+      // Review state, set up the first time the workspace shows: null when
+      // its Changes tab has no cards.
+      rv: undefined
     };
     states.push(st);
     return st;
@@ -402,8 +411,9 @@ export const CLIENT_SOURCE = String.raw`
     return el;
   }
 
-  // Same markup as a server-rendered group, written with textContent only.
-  function buildGroup(kind, name, nameClass, rows, hint) {
+  // Same markup as a server-rendered group, written with textContent only;
+  // "counted" adds the "x of N reviewed" the review state keeps current.
+  function buildGroup(kind, name, nameClass, rows, hint, counted) {
     var group = document.createElement("details");
     group.className = "grp grp-" + kind;
     var summary = document.createElement("summary");
@@ -422,6 +432,7 @@ export const CLIENT_SOURCE = String.raw`
     }
     if (mini.firstChild) summary.appendChild(mini);
     if (hint) addSpan(summary, "hint", hint);
+    if (counted) addSpan(summary, "rv-n rv-ui", "");
     var body = document.createElement("div");
     body.className = "grp-body";
     for (i = 0; i < rows.length; i++) body.appendChild(rows[i].el);
@@ -456,6 +467,10 @@ export const CLIENT_SOURCE = String.raw`
     var st = stateOf(section);
     if (!st.tree || mode === st.mode) return;
     var rows = rowsOf(st);
+    var rv = reviewOf(section);
+    // Display order of the cards, for j, k and Next unreviewed.
+    var order = mode === "module" ? rows : [];
+    var alts = [];
     var i;
     // Cards only move between containers that are off screen at the time,
     // so the page is laid out once rather than per card.
@@ -483,20 +498,23 @@ export const CLIENT_SOURCE = String.raw`
       var buckets = bucketRows(rows, mode);
       for (i = 0; i < buckets.length; i++) {
         var bucket = buckets[i];
+        for (var o = 0; o < bucket.rows.length; o++) order.push(bucket.rows[o]);
         if (mode === "flat") {
           for (var r = 0; r < bucket.rows.length; r++) alt.appendChild(bucket.rows[r].el);
           continue;
         }
         var group = mode === "type"
-          ? buildGroup("type", bucket.key, "", bucket.rows, st.hints["k" + bucket.key] || "")
-          : buildGroup("act", ACTION_LABEL.hasOwnProperty(bucket.key) ? ACTION_LABEL[bucket.key] : bucket.key, " c-" + bucket.key, bucket.rows, "");
+          ? buildGroup("type", bucket.key, "", bucket.rows, st.hints["k" + bucket.key] || "", !!rv)
+          : buildGroup("act", ACTION_LABEL.hasOwnProperty(bucket.key) ? ACTION_LABEL[bucket.key] : bucket.key, " c-" + bucket.key, bucket.rows, "", !!rv);
         group.open = st.level ? levelOpens(st.level, "group") : defaultOpen(bucket.rows);
         alt.appendChild(group);
+        alts.push({ el: group, rows: bucket.rows });
       }
       st.tree.parentNode.insertBefore(alt, st.tree.nextSibling);
       st.alt = alt;
     }
     st.mode = mode;
+    if (rv) regroupReview(rv, mode, order, alts);
     pressOnly(st.panel, "data-group", mode);
     applyFilters(section);
   }
@@ -834,6 +852,7 @@ export const CLIENT_SOURCE = String.raw`
     var picker = document.getElementById("ws-picker");
     if (picker && picker.value !== slug) picker.value = slug;
     syncOutline(slug);
+    syncReview(target);
     // Each workspace keeps the tab it was left on.
     if (updateHash) writeHash(target);
     return true;
@@ -886,11 +905,929 @@ export const CLIENT_SOURCE = String.raw`
       var st = stateOf(section);
       if (st.mode !== "module" && target.classList.contains("grp")) regroup(section, "module");
       if (isFiltered(target, panel)) clearFilters(section);
+      // Nor Hide reviewed, for a card or group it would hide.
+      var rv = reviewOf(section);
+      if (rv && rv.hide && target.closest(".is-rv, .rv-full")) setHide(rv, false);
     }
     if (target.tagName === "DETAILS") target.open = true;
     openAncestors(target, panel || section);
     var top = target.getBoundingClientRect().top + window.pageYOffset - pinnedHeight(section) - 8;
     window.scrollTo(0, Math.max(0, top));
+  }
+
+  /* ---------- review state ---------- */
+
+  // Marks live in localStorage under one key per workspace, worked out by the
+  // server (data-rv-key); the script reads and writes only keys under this
+  // prefix. A mark is a card's fingerprint (data-rv). Any report on the same
+  // origin can write there too, so what comes back is only ever compared with
+  // this workspace's own fingerprints.
+  var REVIEW_PREFIX = ${JSON.stringify(REVIEW_PREFIX)};
+  // Keys unused this long go, and past this many the oldest go first.
+  var REVIEW_MAX_AGE = 90 * 24 * 3600 * 1000;
+  var REVIEW_MAX_KEYS = 200;
+  var KEYS_KEY = "tf-diff-viz-keys";
+  var rvLive = document.querySelector(".rv-live");
+  var rvPruned = false;
+
+  function reviewOf(section) {
+    return stateOf(section).rv || null;
+  }
+
+  function setText(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
+  function setPressed(el, on) {
+    var value = on ? "true" : "false";
+    if (el.getAttribute("aria-pressed") !== value) el.setAttribute("aria-pressed", value);
+  }
+
+  // Polite read-out for what has no control of its own to announce it.
+  function announce(text) {
+    if (!rvLive) return;
+    // The same words twice still count as a change.
+    rvLive.textContent = rvLive.textContent === text ? text + " " : text;
+  }
+
+  // What is stored under a key: the write time first, which pruning reads
+  // without parsing the rest, then the fingerprints of the reviewed cards.
+  function marksValue(ids, now) {
+    return JSON.stringify({ t: now, ids: ids });
+  }
+
+  // The write time at the head of a stored value; 0 when there is none.
+  function writeTime(raw) {
+    var head = /^\{"t":(\d{1,16})[,}]/.exec(String(raw).slice(0, 32));
+    return head ? Number(head[1]) : 0;
+  }
+
+  // The fingerprints in a stored value: only the strings of an array, and []
+  // for anything else, as any page on the origin can write there.
+  function marksIn(raw) {
+    var data = null;
+    try { data = JSON.parse(raw); } catch (err) { /* someone else's junk */ }
+    var ids = data && typeof data === "object" ? data.ids : null;
+    var out = [];
+    if (Object.prototype.toString.call(ids) !== "[object Array]") return out;
+    for (var i = 0; i < ids.length; i++) {
+      if (typeof ids[i] === "string") out.push(ids[i]);
+    }
+    return out;
+  }
+
+  // The marks stored under a key: [] for none, null when storage is out of
+  // reach (private mode, blocked cookies, a sandbox).
+  function readMarks(key) {
+    var raw;
+    try {
+      raw = window.localStorage.getItem(key);
+    } catch (err) {
+      return null;
+    }
+    return raw === null ? [] : marksIn(raw);
+  }
+
+  // The review keys of other reports, newest first, with their write times.
+  function otherKeys(store, keep) {
+    var found = [];
+    for (var i = 0; i < store.length; i++) {
+      var key = store.key(i);
+      if (typeof key !== "string" || key.indexOf(REVIEW_PREFIX) !== 0 || key === keep) continue;
+      found.push({ key: key, t: writeTime(store.getItem(key)) });
+    }
+    found.sort(function (a, b) { return b.t - a.t; });
+    return found;
+  }
+
+  // Of those, the ones to drop: unused for REVIEW_MAX_AGE, or past
+  // REVIEW_MAX_KEYS counting this report's own.
+  function staleKeys(found, now) {
+    var out = [];
+    for (var j = 0; j < found.length; j++) {
+      if (j >= REVIEW_MAX_KEYS - 1 || now - found[j].t > REVIEW_MAX_AGE) out.push(found[j].key);
+    }
+    return out;
+  }
+
+  // Once a page.
+  function pruneMarks(keep) {
+    if (rvPruned) return;
+    rvPruned = true;
+    try {
+      var store = window.localStorage;
+      var stale = staleKeys(otherKeys(store, keep), Date.now());
+      for (var i = 0; i < stale.length; i++) store.removeItem(stale[i]);
+    } catch (err) { /* storage out of reach: nothing to tidy */ }
+  }
+
+  // Storage full: the older half of the other reports' marks goes. False
+  // when there was nothing to drop.
+  function dropOldest(keep) {
+    try {
+      var store = window.localStorage;
+      var found = otherKeys(store, keep);
+      var from = Math.floor(found.length / 2);
+      for (var i = from; i < found.length; i++) store.removeItem(found[i].key);
+      return found.length > 0;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function isQuota(err) {
+    return !!err && (err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED" || err.code === 22 || err.code === 1014);
+  }
+
+  // Null once written, else what the browser threw.
+  function writeMarks(key, ids) {
+    try {
+      if (ids.length === 0) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, marksValue(ids, Date.now()));
+      return null;
+    } catch (err) {
+      return err || {};
+    }
+  }
+
+  function saveMarks(rv) {
+    if (!rv.stored) return;
+    var ids = [];
+    for (var i = 0; i < rv.cards.length; i++) {
+      if (rv.cards[i].done && rv.cards[i].fp) ids.push(rv.cards[i].fp);
+    }
+    pruneMarks(rv.key);
+    var err = writeMarks(rv.key, ids);
+    if (!err) return;
+    // The last copy that did get stored must not come back on a reload.
+    try { window.localStorage.removeItem(rv.key); } catch (err2) { /* blocked */ }
+    if (isQuota(err) && dropOldest(rv.key) && !writeMarks(rv.key, ids)) return;
+    // Full or blocked: the marks stay for as long as the page does.
+    rv.stored = false;
+    noteMemoryOnly(rv);
+  }
+
+  function noteMemoryOnly(rv) {
+    for (var i = 0; i < rv.boxes.length; i++) {
+      if (rv.boxes[i].querySelector(".rv-mem")) continue;
+      var note = document.createElement("p");
+      note.className = "rv-note rv-mem";
+      note.textContent = "This browser is not keeping these marks: they last until the page is closed.";
+      rv.boxes[i].appendChild(note);
+    }
+  }
+
+  function boxesOf(slug) {
+    var out = [];
+    var boxes = document.querySelectorAll(".rv-box");
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].getAttribute("data-ws") === slug) out.push(boxes[i]);
+    }
+    return out;
+  }
+
+  function groupEntry(el, cards) {
+    var summary = el.firstElementChild;
+    var tog = summary ? summary.querySelector(".rv-mod") : null;
+    var label = tog ? tog.querySelector(".rv-bl") : null;
+    return {
+      el: el,
+      cards: cards,
+      count: summary ? summary.querySelector(".rv-n") : null,
+      tog: tog,
+      label: label,
+      text: label ? label.textContent : "",
+      done: 0
+    };
+  }
+
+  // Everything review needs about one workspace, read once, the first time
+  // it shows; null when its Changes tab has no cards.
+  function setUpReview(section) {
+    var st = stateOf(section);
+    if (st.rv !== undefined) return st.rv;
+    st.rv = null;
+    var key = section.getAttribute("data-rv-key") || "";
+    if (key.indexOf(REVIEW_PREFIX) !== 0 || !st.tree) return null;
+    var rows = rowsOf(st);
+    var slug = section.getAttribute("data-ws");
+    var rv = {
+      section: section,
+      panel: st.panel,
+      key: key,
+      stored: true,
+      cards: [],
+      byId: {},
+      order: [],
+      tree: [],
+      mods: [],
+      alts: [],
+      groups: [],
+      links: [],
+      pats: [],
+      heads: [],
+      boxes: boxesOf(slug),
+      hide: false,
+      head: null,
+      hideBtn: st.panel.querySelector(".js-hide-rv"),
+      empty: st.panel.querySelector(".rv-empty"),
+      cur: null,
+      at: -1,
+      done: 0
+    };
+    var i, j;
+
+    for (i = 0; i < rows.length; i++) {
+      var el = rows[i].el;
+      var input = el.firstElementChild ? el.firstElementChild.querySelector(".rvl input") : null;
+      if (!input || !el.id) continue;
+      var card = {
+        el: el,
+        id: el.id,
+        fp: el.getAttribute("data-rv") || "",
+        input: input,
+        risky: rows[i].action === "delete" || rows[i].action === "replace",
+        pass: !el.hidden,
+        done: false,
+        pos: rv.cards.length,
+        mod: null,
+        alt: null
+      };
+      rv.cards.push(card);
+      rv.order.push(card);
+      rv.byId["k" + card.id] = card;
+    }
+    if (rv.cards.length === 0) return null;
+
+    // The server-rendered groups, module and type, with their cards.
+    var byGroup = {};
+    var groups = st.tree.querySelectorAll(".grp");
+    for (i = 0; i < groups.length; i++) {
+      var members = [];
+      var inside = groups[i].querySelectorAll(".res");
+      for (j = 0; j < inside.length; j++) {
+        if (rv.byId["k" + inside[j].id]) members.push(rv.byId["k" + inside[j].id]);
+      }
+      var entry = groupEntry(groups[i], members);
+      rv.tree.push(entry);
+      if (groups[i].id) byGroup["k" + groups[i].id] = entry;
+      if (groups[i].classList.contains("grp-mod")) {
+        entry.first = members.length > 0 ? members[0].pos : 0;
+        rv.mods.push(entry);
+        for (j = 0; j < members.length; j++) members[j].mod = entry;
+      }
+    }
+    rv.groups = rv.tree;
+
+    // Outline nodes point at those groups.
+    var outlines = document.querySelectorAll(".outline");
+    for (i = 0; i < outlines.length; i++) {
+      if (outlines[i].getAttribute("data-ws") !== slug) continue;
+      var links = outlines[i].querySelectorAll(".ol-link");
+      for (j = 0; j < links.length; j++) {
+        var target = byGroup["k" + links[j].getAttribute("data-target")];
+        var num = links[j].querySelector(".ol-rv");
+        if (target && num && num.firstChild) rv.links.push({ el: links[j], group: target, num: num.firstChild });
+      }
+    }
+
+    // A repeated change's Mark reviewed covers its "only repeated changes"
+    // cards: the ones listing it whose every row is a repeated change.
+    var pats = st.panel.querySelectorAll(".rv-pat");
+    var patBy = {};
+    for (i = 0; i < pats.length; i++) {
+      var label = pats[i].querySelector(".rv-bl");
+      var pat = { el: pats[i], label: label, text: label ? label.textContent : "", cards: [] };
+      rv.pats.push(pat);
+      patBy["k" + pats[i].getAttribute("data-rep-mark")] = pat;
+    }
+    for (i = 0; i < rv.cards.length; i++) {
+      var tokens = (rv.cards[i].el.getAttribute("data-rep") || "").split(" ");
+      if (tokens[0] === "" || !rv.cards[i].el.firstElementChild.querySelector(".chip-rep")) continue;
+      for (j = 0; j < tokens.length; j++) {
+        if (patBy["k" + tokens[j]]) patBy["k" + tokens[j]].cards.push(rv.cards[i]);
+      }
+    }
+
+    var heads = [section.querySelector(".rv-head")].concat(rv.boxes);
+    for (i = 0; i < heads.length; i++) {
+      if (!heads[i]) continue;
+      var plans = heads[i].querySelectorAll(".js-rv-plan");
+      var planned = [];
+      for (j = 0; j < plans.length; j++) {
+        var planLabel = plans[j].querySelector(".rv-bl");
+        planned.push({ el: plans[j], label: planLabel, text: planLabel ? planLabel.textContent : "" });
+      }
+      rv.heads.push({
+        el: heads[i],
+        counts: heads[i].querySelectorAll(".rv-d"),
+        bar: heads[i].querySelector(".rv-bar"),
+        mods: heads[i].querySelector(".rv-mods"),
+        risky: heads[i].querySelector(".rv-dn"),
+        reset: heads[i].querySelector(".js-rv-reset"),
+        plans: planned
+      });
+    }
+
+    st.rv = rv;
+    var stored = readMarks(key);
+    if (stored === null) {
+      rv.stored = false;
+      noteMemoryOnly(rv);
+    } else {
+      applyStored(rv, stored);
+    }
+    recount(rv);
+    return rv;
+  }
+
+  function applyStored(rv, ids) {
+    var want = {};
+    var limit = Math.min(ids.length, rv.cards.length * 2 + 1000);
+    for (var i = 0; i < limit; i++) {
+      if (typeof ids[i] === "string") want["k" + ids[i]] = true;
+    }
+    // A mark counts only for a card that reads as it did when it was marked.
+    for (var j = 0; j < rv.cards.length; j++) markCard(rv.cards[j], rv.cards[j].fp !== "" && want["k" + rv.cards[j].fp] === true);
+  }
+
+  function markCard(card, on) {
+    if (card.done === on) return;
+    card.done = on;
+    card.el.classList.toggle("is-rv", on);
+    card.input.checked = on;
+  }
+
+  // Mark or clear some cards, then bring every count, button and the stored
+  // copy up to date.
+  function setMarks(rv, cards, on) {
+    for (var i = 0; i < cards.length; i++) markCard(cards[i], on);
+    recount(rv);
+    saveMarks(rv);
+  }
+
+  function allDone(cards) {
+    for (var i = 0; i < cards.length; i++) {
+      if (!cards[i].done) return false;
+    }
+    return cards.length > 0;
+  }
+
+  function plural(n, word) {
+    return n + " " + word + (n === 1 ? "" : "s");
+  }
+
+  function setToggle(btn, label, text, on, pressedText) {
+    if (!btn) return;
+    setPressed(btn, on);
+    setText(label, on ? pressedText : text);
+  }
+
+  // A group or plan mark covers only the cards the filter shows. While it
+  // hides some unreviewed ones, the label says how many it would mark.
+  function markText(text, left, shownLeft) {
+    if (left === shownLeft) return text;
+    return shownLeft > 0 ? "Mark " + shownLeft + " shown reviewed" : "All shown reviewed";
+  }
+
+  function recount(rv) {
+    var i, j, g;
+    var done = 0, riskLeft = 0, passing = 0, passDone = 0;
+    for (i = 0; i < rv.cards.length; i++) {
+      var card = rv.cards[i];
+      if (card.done) done++;
+      else if (card.risky) riskLeft++;
+      if (card.pass) {
+        passing++;
+        if (card.done) passDone++;
+      }
+    }
+    rv.done = done;
+
+    var modsDone = 0;
+    for (i = 0; i < rv.groups.length; i++) {
+      g = rv.groups[i];
+      var d = 0, p = 0, pd = 0;
+      for (j = 0; j < g.cards.length; j++) {
+        if (g.cards[j].done) d++;
+        if (g.cards[j].pass) {
+          p++;
+          if (g.cards[j].done) pd++;
+        }
+      }
+      g.done = d;
+      var full = d === g.cards.length && d > 0;
+      if (g.count) {
+        setText(g.count, d + " of " + g.cards.length + " reviewed");
+        g.count.classList.toggle("rv-all", full);
+      }
+      setToggle(g.tog, g.label, markText(g.text, g.cards.length - d, p - pd), full, "Reviewed");
+      // Hide reviewed takes a group once all it shows is reviewed.
+      g.el.classList.toggle("rv-full", p > 0 && pd === p);
+    }
+    for (i = 0; i < rv.mods.length; i++) {
+      if (rv.mods[i].done === rv.mods[i].cards.length && rv.mods[i].done > 0) modsDone++;
+    }
+
+    for (i = 0; i < rv.links.length; i++) {
+      var link = rv.links[i];
+      var n = String(link.group.done);
+      if (link.num.nodeValue !== n) link.num.nodeValue = n;
+      link.el.classList.toggle("rv-all", link.group.done === link.group.cards.length && link.group.done > 0);
+    }
+
+    for (i = 0; i < rv.pats.length; i++) {
+      var pat = rv.pats[i];
+      var left = 0, leftShown = 0;
+      for (j = 0; j < pat.cards.length; j++) {
+        if (pat.cards[j].done) continue;
+        left++;
+        if (pat.cards[j].pass) leftShown++;
+      }
+      setToggle(pat.el, pat.label, markText(pat.text, left, leftShown), pat.cards.length > 0 && left === 0, "Reviewed");
+    }
+
+    var total = rv.cards.length;
+    for (i = 0; i < rv.heads.length; i++) {
+      var head = rv.heads[i];
+      for (j = 0; j < head.counts.length; j++) setText(head.counts[j], String(done));
+      if (head.bar && head.bar.value !== done) head.bar.value = done;
+      if (head.mods) setText(head.mods, modsDone + " of " + plural(rv.mods.length, "module") + " fully reviewed");
+      if (head.risky) setText(head.risky, String(riskLeft));
+      if (head.reset) head.reset.disabled = done === 0;
+      for (j = 0; j < head.plans.length; j++) {
+        setToggle(head.plans[j].el, head.plans[j].label, markText(head.plans[j].text, total - done, passing - passDone), done === total, "Plan reviewed");
+      }
+    }
+
+    rv.panel.classList.toggle("hide-rv", rv.hide);
+    if (rv.hideBtn) setPressed(rv.hideBtn, rv.hide);
+    // Cards match, but Hide reviewed hides every one of them.
+    if (rv.empty) {
+      var empty = rv.hide && passing > 0 && passDone === passing;
+      if (rv.empty.hidden === empty) rv.empty.hidden = !empty;
+    }
+  }
+
+  function regroupReview(rv, mode, order, alts) {
+    var i, j;
+    rv.order = [];
+    for (i = 0; i < order.length; i++) {
+      var card = rv.byId["k" + order[i].el.id];
+      if (!card) continue;
+      card.pos = rv.order.length;
+      card.alt = null;
+      rv.order.push(card);
+    }
+    rv.alts = [];
+    for (i = 0; i < alts.length; i++) {
+      var cards = [];
+      for (j = 0; j < alts[i].rows.length; j++) {
+        var member = rv.byId["k" + alts[i].rows[j].el.id];
+        if (member) cards.push(member);
+      }
+      var entry = groupEntry(alts[i].el, cards);
+      entry.first = cards.length > 0 ? cards[0].pos : 0;
+      for (j = 0; j < cards.length; j++) cards[j].alt = entry;
+      rv.alts.push(entry);
+    }
+    for (i = 0; i < rv.mods.length; i++) {
+      rv.mods[i].first = rv.mods[i].cards.length > 0 ? rv.mods[i].cards[0].pos : 0;
+    }
+    rv.groups = rv.tree.concat(rv.alts);
+    rv.at = rv.cur ? rv.cur.pos : -1;
+  }
+
+  function setHide(rv, on) {
+    rv.hide = on;
+    recount(rv);
+  }
+
+  // Shown means matched by the filter and not hidden by Hide reviewed.
+  function shown(rv, card) {
+    return card.pass && !(rv.hide && card.done);
+  }
+
+  function changesShown(rv) {
+    return !!rv.panel && !rv.panel.hidden;
+  }
+
+  // The cursor is a card, or the head of a group after "[" or "]", which
+  // puts it just before that group's first card.
+  function setCurrent(rv, card) {
+    rv.head = null;
+    if (rv.cur === card) return;
+    if (rv.cur) rv.cur.el.classList.remove("kb-cur");
+    rv.cur = card;
+    if (card) {
+      card.el.classList.add("kb-cur");
+      rv.at = card.pos;
+    }
+  }
+
+  // Scroll only as far as it takes to have the element below the pinned bars.
+  function bringIntoView(section, el) {
+    var rect = el.getBoundingClientRect();
+    var top = pinnedHeight(section) + 8;
+    if (rect.top < top || rect.bottom > window.innerHeight) window.scrollBy(0, rect.top - top);
+  }
+
+  function focusCard(rv, card) {
+    setCurrent(rv, card);
+    openAncestors(card.el, rv.panel);
+    var summary = card.el.firstElementChild;
+    bringIntoView(rv.section, summary);
+    summary.focus({ preventScroll: true });
+  }
+
+  // The next or previous shown card from where the reader is.
+  function step(rv, forward) {
+    var i = forward ? rv.at + 1 : (rv.cur ? rv.at - 1 : rv.at);
+    for (; i >= 0 && i < rv.order.length; i += forward ? 1 : -1) {
+      if (shown(rv, rv.order[i])) return rv.order[i];
+    }
+    return null;
+  }
+
+  // Next card for which "test" holds, wrapping around: among the shown ones
+  // first, then any, which reveal brings back by clearing what hides it.
+  function seek(rv, test) {
+    var count = rv.order.length;
+    var start = rv.at + 1;
+    var fallback = null;
+    for (var k = 0; k < count; k++) {
+      var card = rv.order[(start + k) % count];
+      if (!test(card)) continue;
+      if (shown(rv, card)) return card;
+      if (!fallback) fallback = card;
+    }
+    return fallback;
+  }
+
+  function jump(rv, test, none) {
+    var card = seek(rv, test);
+    if (!card) {
+      announce(none);
+      return;
+    }
+    // Opened as well: the point is to read it.
+    reveal(rv.section, card.el);
+    setCurrent(rv, card);
+    card.el.firstElementChild.focus({ preventScroll: true });
+  }
+
+  function nextUnreviewed(rv) {
+    jump(rv, function (card) { return !card.done; }, "Every resource is reviewed.");
+  }
+
+  // Leave focus somewhere sensible when the card holding it is hidden.
+  function afterHide(rv, card) {
+    if (!rv.hide || !card || !card.done) return;
+    setCurrent(rv, card);
+    var next = step(rv, true) || step(rv, false);
+    if (next) focusCard(rv, next);
+    else if (rv.empty && !rv.empty.hidden) rv.empty.querySelector("button").focus();
+  }
+
+  function toggleCard(rv, card) {
+    setMarks(rv, [card], !card.done);
+    announce((card.done ? "Reviewed. " : "Not reviewed. ") + rv.done + " of " + rv.cards.length + ".");
+    afterHide(rv, card);
+  }
+
+  // The unreviewed cards the filter shows: what a group or plan mark covers.
+  function shownLeft(cards) {
+    var out = [];
+    for (var i = 0; i < cards.length; i++) {
+      if (cards[i].pass && !cards[i].done) out.push(cards[i]);
+    }
+    return out;
+  }
+
+  function riskyIn(cards) {
+    var n = 0;
+    for (var i = 0; i < cards.length; i++) {
+      if (cards[i].risky) n++;
+    }
+    return n;
+  }
+
+  // Clears a fully reviewed group; otherwise marks what the filter shows of
+  // it, after a confirm when that includes a destroy or replace.
+  function toggleGroup(rv, entry) {
+    if (allDone(entry.cards)) {
+      setMarks(rv, entry.cards, false);
+      announce("Cleared " + plural(entry.cards.length, "resource") + ". " + rv.done + " of " + rv.cards.length + " reviewed.");
+      return;
+    }
+    var cards = shownLeft(entry.cards);
+    if (cards.length === 0) {
+      announce("Every resource shown here is reviewed.");
+      return;
+    }
+    var risky = riskyIn(cards);
+    if (risky > 0 && !window.confirm(risky + " destroy/replace not reviewed yet in this module. Mark them reviewed?")) return;
+    setMarks(rv, cards, true);
+    announce("Marked " + plural(cards.length, "resource") + ". " + rv.done + " of " + rv.cards.length + " reviewed.");
+  }
+
+  // A mark that hid the element holding focus moves focus on, as Shift+V
+  // does: to the next shown card after "cards", else to a control that stays.
+  function keepFocus(rv, el, cards) {
+    if (!el || el.getClientRects().length > 0) return;
+    var last = -1;
+    for (var i = 0; i < cards.length; i++) last = Math.max(last, cards[i].pos);
+    setCurrent(rv, null);
+    rv.at = last;
+    var next = step(rv, true) || step(rv, false);
+    if (next) focusCard(rv, next);
+    else if (rv.empty && !rv.empty.hidden) rv.empty.querySelector("button").focus();
+    else if (rv.hideBtn) rv.hideBtn.focus();
+  }
+
+  function clearAll(rv) {
+    if (rv.done === 0) return;
+    if (!window.confirm("Clear all " + rv.done + " review marks in this workspace?")) return;
+    setMarks(rv, rv.cards, false);
+    announce("All marks cleared.");
+  }
+
+  function markPlan(rv) {
+    if (rv.done === rv.cards.length) {
+      clearAll(rv);
+      return;
+    }
+    // Like a group: only what the filter shows.
+    var cards = shownLeft(rv.cards);
+    if (cards.length === 0) {
+      announce("Every resource shown is reviewed.");
+      return;
+    }
+    var all = cards.length === rv.cards.length - rv.done;
+    var risky = riskyIn(cards);
+    var ask = all ? "Mark everything reviewed?" : "Mark the " + cards.length + " shown reviewed?";
+    if (risky > 0 && !window.confirm(risky + " destroy/replace not reviewed yet. " + ask)) return;
+    setMarks(rv, cards, true);
+    announce(all ? "Every resource is marked reviewed." : "Marked " + plural(cards.length, "resource") + ". " + rv.done + " of " + rv.cards.length + " reviewed.");
+  }
+
+  function cardOf(el) {
+    var res = el && el.closest ? el.closest(".res") : null;
+    var section = res ? res.closest(".ws") : null;
+    var rv = section ? reviewOf(section) : null;
+    var card = rv ? rv.byId["k" + res.id] : null;
+    return card && card.el === res ? { rv: rv, card: card } : null;
+  }
+
+  function reviewFor(el) {
+    var box = el.closest(".rv-box");
+    var section = box ? sectionFor(box.getAttribute("data-ws")) : el.closest(".ws");
+    return section ? reviewOf(section) : null;
+  }
+
+  function syncReview(section) {
+    var slug = section.getAttribute("data-ws");
+    var boxes = document.querySelectorAll(".rv-box");
+    for (var i = 0; i < boxes.length; i++) {
+      var on = boxes[i].getAttribute("data-ws") === slug;
+      if (boxes[i].hidden === on) boxes[i].hidden = !on;
+    }
+    setUpReview(section);
+  }
+
+  document.addEventListener("click", function (event) {
+    var origin = event.target;
+    if (!origin || !origin.closest) return;
+    // The Reviewed label sits in a summary: a click on its text would also
+    // fold the card. Click the box instead, which leaves the fold alone.
+    var label = origin.closest(".rvl");
+    if (label) {
+      event.stopPropagation();
+      if (origin.tagName !== "INPUT") {
+        event.preventDefault();
+        var box = label.querySelector("input");
+        if (box) box.click();
+      }
+      return;
+    }
+    var control = origin.closest(".rv-tog, .js-rv-next, .js-rv-risky, .js-rv-reset, .js-hide-rv, .js-show-rv");
+    if (!control) return;
+    var rv = reviewFor(control);
+    if (!rv) return;
+    // Buttons in a group's summary must not fold it either.
+    event.preventDefault();
+    // Safari leaves focus where it was on a click; the control then.
+    var focused = document.activeElement && document.activeElement !== document.body ? document.activeElement : control;
+    if (control.classList.contains("rv-mod")) {
+      var group = control.closest(".grp");
+      for (var i = 0; i < rv.mods.length; i++) {
+        if (rv.mods[i].el !== group) continue;
+        toggleGroup(rv, rv.mods[i]);
+        keepFocus(rv, focused, rv.mods[i].cards);
+      }
+    } else if (control.classList.contains("rv-pat")) {
+      for (var j = 0; j < rv.pats.length; j++) {
+        if (rv.pats[j].el !== control) continue;
+        toggleGroup(rv, rv.pats[j]);
+        keepFocus(rv, focused, rv.pats[j].cards);
+      }
+    } else if (control.classList.contains("js-rv-plan")) {
+      markPlan(rv);
+      keepFocus(rv, focused, rv.cards);
+    } else if (control.classList.contains("js-rv-reset")) {
+      clearAll(rv);
+    } else if (control.classList.contains("js-rv-next")) {
+      nextUnreviewed(rv);
+    } else if (control.classList.contains("js-rv-risky")) {
+      jump(rv, function (card) { return card.risky && !card.done; }, "Every destroy and replace is reviewed.");
+    } else if (control.classList.contains("js-hide-rv")) {
+      setHide(rv, !rv.hide);
+    } else if (control.classList.contains("js-show-rv")) {
+      setHide(rv, false);
+      if (rv.hideBtn) rv.hideBtn.focus();
+    }
+  });
+
+  document.addEventListener("change", function (event) {
+    var input = event.target;
+    if (!input || !input.closest || !input.closest(".rvl")) return;
+    var found = cardOf(input);
+    if (!found) return;
+    if (found.card.done === input.checked) return;
+    toggleCard(found.rv, found.card);
+  });
+
+  // j and k carry on from whatever card the reader last focused.
+  document.addEventListener("focusin", function (event) {
+    var found = cardOf(event.target);
+    if (found && event.target.closest(".res") === found.card.el) setCurrent(found.rv, found.card);
+  });
+
+  // Another tab of the same report changed the marks.
+  window.addEventListener("storage", function (event) {
+    for (var i = 0; i < states.length; i++) {
+      var rv = states[i].rv;
+      if (!rv || !rv.stored || (event.key !== null && event.key !== rv.key)) continue;
+      var ids = readMarks(rv.key);
+      if (ids === null) continue;
+      applyStored(rv, ids);
+      recount(rv);
+    }
+  });
+
+  /* ---------- keyboard ---------- */
+
+  // Single keys, so they can be turned off (and are remembered off), and
+  // never while typing.
+  var keysOn = true;
+  try { keysOn = localStorage.getItem(KEYS_KEY) !== "off"; } catch (err) { /* default on */ }
+
+  function applyKeys() {
+    root.classList.toggle("kb-off", !keysOn);
+    var boxes = document.querySelectorAll(".js-keys");
+    for (var i = 0; i < boxes.length; i++) boxes[i].checked = keysOn;
+  }
+
+  document.addEventListener("change", function (event) {
+    if (!event.target || !event.target.classList || !event.target.classList.contains("js-keys")) return;
+    keysOn = event.target.checked;
+    try {
+      if (keysOn) localStorage.removeItem(KEYS_KEY);
+      else localStorage.setItem(KEYS_KEY, "off");
+    } catch (err) { /* this page only */ }
+    applyKeys();
+  });
+
+  function typing(el) {
+    if (!el || !el.tagName) return false;
+    if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+    if (el.tagName !== "INPUT") return false;
+    var type = (el.getAttribute("type") || "text").toLowerCase();
+    return type !== "checkbox" && type !== "radio" && type !== "button";
+  }
+
+  function visibleSection() {
+    for (var i = 0; i < sections.length; i++) {
+      if (!sections[i].hidden) return sections[i];
+    }
+    return null;
+  }
+
+  // The group of the current grouping that j and k are in, and its siblings:
+  // modules, types or actions; Flat has none.
+  function groupsNow(rv) {
+    return stateOf(rv.section).mode === "module" ? rv.mods : rv.alts;
+  }
+
+  function stepGroup(rv, forward) {
+    var mode = stateOf(rv.section).mode;
+    var groups = groupsNow(rv);
+    if (groups.length === 0) {
+      announce("Flat has no groups.");
+      return;
+    }
+    var from = rv.head || (rv.cur ? (mode === "module" ? rv.cur.mod : rv.cur.alt) : null);
+    var at = -1;
+    for (var i = 0; i < groups.length; i++) {
+      if (groups[i] === from) at = i;
+    }
+    // Before any group, only forward goes anywhere.
+    if (at === -1 && !forward) at = 0;
+    for (var k = at + (forward ? 1 : -1); k >= 0 && k < groups.length; k += forward ? 1 : -1) {
+      var g = groups[k];
+      if (g.cards.length === 0 || g.el.hidden || (rv.hide && g.el.classList.contains("rv-full"))) continue;
+      setCurrent(rv, null);
+      rv.head = g;
+      rv.at = g.first - 1;
+      g.el.open = true;
+      openAncestors(g.el, rv.panel);
+      bringIntoView(rv.section, g.el.firstElementChild);
+      g.el.firstElementChild.focus({ preventScroll: true });
+      return;
+    }
+    announce(forward ? "No next group." : "No previous group.");
+  }
+
+  function focusedSummary(rv) {
+    var el = document.activeElement;
+    if (!el || el.tagName !== "SUMMARY" || !rv.panel.contains(el)) return null;
+    return el.parentNode;
+  }
+
+  // The module Shift+V marks: the one whose summary, or a type of which, has
+  // focus, else the one of the current card.
+  function moduleNow(rv) {
+    var focused = focusedSummary(rv);
+    var el = focused ? focused.closest(".grp-mod") : null;
+    for (var i = 0; el && i < rv.mods.length; i++) {
+      if (rv.mods[i].el === el) return rv.mods[i];
+    }
+    return rv.cur ? rv.cur.mod : null;
+  }
+
+  // The shortcut a key press stands for, or "" for none. A letter goes with
+  // no modifier but Shift, and only v with that. "[", "]" and "/" are typed
+  // with Option or AltGr (which reports Ctrl+Alt) on some layouts, so only
+  // Cmd, and Ctrl without Alt, rule them out.
+  function shortcutOf(event) {
+    var key = event.key;
+    if (event.isComposing || event.metaKey) return "";
+    if (key === "[" || key === "]" || key === "/") return event.ctrlKey && !event.altKey ? "" : key;
+    if (event.ctrlKey || event.altKey) return "";
+    if (["j", "k", "J", "K", "o", "O", "v", "V", "n", "N"].indexOf(key) === -1) return "";
+    return event.shiftKey && key !== "v" && key !== "V" ? "" : key;
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (!keysOn || event.defaultPrevented || typing(event.target)) return;
+    var key = shortcutOf(event);
+    if (key === "") return;
+    var section = visibleSection();
+    var rv = section ? reviewOf(section) : null;
+    if (!rv) return;
+    var lower = key.toLowerCase();
+    if (!changesShown(rv)) {
+      // Only these reach for the Changes tab from another one.
+      if (lower !== "n" && key !== "/") return;
+      selectTab(section, "changes");
+      writeHash(section);
+    }
+    event.preventDefault();
+    root.classList.add("kb-used");
+
+    if (key === "/") {
+      var search = rv.panel.querySelector(".search");
+      if (search) {
+        search.focus();
+        search.select();
+      }
+    } else if (lower === "j" || lower === "k") {
+      var next = step(rv, lower === "j");
+      if (next) focusCard(rv, next);
+      else announce(lower === "j" ? "Last resource." : "First resource.");
+    } else if (key === "[" || key === "]") {
+      stepGroup(rv, key === "]");
+    } else if (lower === "o") {
+      var fold = focusedSummary(rv) || (rv.cur ? rv.cur.el : null);
+      if (fold) fold.open = !fold.open;
+    } else if (lower === "n") {
+      nextUnreviewed(rv);
+    } else if (lower === "v" && event.shiftKey) {
+      var mod = moduleNow(rv);
+      if (!mod) return;
+      var holder = document.activeElement;
+      toggleGroup(rv, mod);
+      if (rv.cur) afterHide(rv, rv.cur);
+      keepFocus(rv, document.activeElement === holder ? holder : null, mod.cards);
+    } else if (lower === "v" && rv.cur) {
+      toggleCard(rv, rv.cur);
+    }
+  });
+
+  applyKeys();
+  // Review controls show from here on; without the script they never do.
+  for (var w = 0; w < sections.length; w++) {
+    if ((sections[w].getAttribute("data-rv-key") || "").indexOf(REVIEW_PREFIX) === 0) root.classList.add("rv-on");
   }
 
   /* ---------- deep links ---------- */
