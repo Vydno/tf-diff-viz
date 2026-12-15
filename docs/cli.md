@@ -103,8 +103,46 @@ banner above the changes links the first three destroys and replaces by address
 and has a *Show only these* button that filters the view down to them. Destroys
 and replaces are open on arrival when there are at most 10 of them; with more,
 their cards start closed. Search covers addresses and attribute values, and
-filters work per action. Embedded JSON documents such as IAM policies are pretty
-printed, and shell scripts keep their line breaks instead of showing `\n`.
+filters work per action. Short values show inline; embedded JSON documents such
+as IAM policies are pretty printed, and shell scripts keep their line breaks
+instead of showing `\n`.
+
+An open card lists *Forces replacement* first, then the other changed
+attributes, with values known only after apply last. A replacement says why
+(the raw `action_reason` code, with this tool's reading of a code it knows,
+which says no more than the code's name) and in what order (create before
+destroy, or destroy then create). Rows inside nested
+blocks are grouped under the block's name and index or key (a name or index
+with a single row stays a row); a block of at most 10 rows is open, a larger
+one starts closed unless it is the only one or forces the replacement. Every
+figure counts the rows it heads, and with *Fold repeated changes* on it says
+how many of them are folded.
+Unchanged attributes of an update or a replacement are listed by name at the
+bottom (at most 50), never with their values; other cards keep the count line.
+
+A string that has a line break, however short, is shown as a line diff with
+line numbers and `-`/`+` marks. A string on one line is shown as a line diff
+only when it is too long to show inline and is a JSON object or array; any
+other long string on one line keeps its own row, cut at 400 characters, as
+does a string of more than 2,000,000 characters. Runs of unchanged lines are
+folded down to three lines of context, and *Expand all* opens them. When a
+value parses as a JSON object or array, both sides are shown formatted with
+**sorted keys**, so that key order and whitespace are not reported as changes,
+and the header says so; the original text of the new value is kept under
+*as in the plan*. An empty string next to a JSON document is shown as `""`,
+and the document alone. Nothing else is rewritten: a value that cannot be
+shown formatted is shown as the plan has it. *Copy after* (*Copy value* when
+there is only one side) gives back that string from the plan, byte for byte,
+whenever the page holds it whole. Each value draws at most 1,000 lines and
+100,000 characters, each card at most 2,000 lines and 200,000 characters
+across its long values, and the whole page at most 100,000 lines and
+10,000,000 characters, taken in page order; the page says what it left out,
+and a value past a card's or the page's budget keeps its plain row and says
+why. Sensitive
+values and values known only after apply are never diffed or measured. The
+card's bar sets *Unified* or *Split* and *Wrap long lines* for the whole page.
+The browser remembers that choice, and narrow screens always get Unified. It
+also copies the address or a link to the card.
 
 An attribute change made the same way to at least five updated or replaced
 resources (`--repeat-threshold`) is listed once in a *Repeated changes* card

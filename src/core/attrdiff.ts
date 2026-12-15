@@ -1,4 +1,4 @@
-import type { AttrChange, AttrKind, JsonValue } from "./types";
+import { MAX_UNCHANGED_PATHS, type AttrChange, type AttrKind, type JsonValue } from "./types";
 import { deepEqual, isPlainObject, pathToString } from "./util";
 
 /**
@@ -22,6 +22,8 @@ export interface DiffResult {
   attrs: AttrChange[];
   /** Top level attributes that produced no changes (terraform hides these too). */
   unchangedCount: number;
+  /** The first `MAX_UNCHANGED_PATHS` of their names, sorted. */
+  unchangedPaths: string[];
   /** True when `maxAttrs` cut the list short. */
   truncated: boolean;
 }
@@ -265,6 +267,7 @@ export function diffAttributes(
   }
 
   let unchangedCount = 0;
+  const unchangedPaths: string[] = [];
   for (const key of [...topKeys].sort()) {
     const emittedBefore = attrs.length;
     walk(
@@ -276,8 +279,11 @@ export function diffAttributes(
       shadowAt(afterSensitive, key),
       1,
     );
-    if (attrs.length === emittedBefore && !truncated) unchangedCount++;
+    if (attrs.length === emittedBefore && !truncated) {
+      unchangedCount++;
+      if (unchangedPaths.length < MAX_UNCHANGED_PATHS) unchangedPaths.push(key);
+    }
   }
 
-  return { attrs, unchangedCount, truncated };
+  return { attrs, unchangedCount, unchangedPaths, truncated };
 }

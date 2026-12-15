@@ -10,6 +10,9 @@
 
 export const SCHEMA_VERSION = 2;
 
+/** Unchanged attribute names a resource keeps; `unchangedCount` counts them all. */
+export const MAX_UNCHANGED_PATHS = 50;
+
 export type JsonValue =
   | string
   | number
@@ -91,6 +94,12 @@ export interface ResourceChange {
   attrs: AttrChange[];
   /** Number of top level attributes that did not change (terraform hides these too). */
   unchangedCount: number;
+  /**
+   * Names of those attributes, as keys of the plan's `before`/`after`, sorted
+   * and at most `MAX_UNCHANGED_PATHS` of them; never their values. Absent in
+   * models written before names were kept, which show only the count.
+   */
+  unchangedPaths?: string[];
   /** Rendered paths that force replacement, for the resource header. */
   forcesReplacementPaths: string[];
   /** True when `attrs` was capped by `maxAttrsPerResource`. */

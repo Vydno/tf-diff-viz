@@ -512,10 +512,18 @@ function nested(depth: number, value: unknown): unknown {
 }
 
 /** The resource cards of a page, by address. */
+/** A card to its own closing tag: its body holds details of its own. */
 function cardOf(page: string, address: string): string {
   const start = page.indexOf(`data-search="${address}`);
   const open = page.lastIndexOf("<details", start);
-  return page.slice(open, page.indexOf("</details>", start));
+  const tags = /<details[\s>]|<\/details>/g;
+  tags.lastIndex = open;
+  let depth = 0;
+  for (let m = tags.exec(page); m; m = tags.exec(page)) {
+    depth += m[0] === "</details>" ? -1 : 1;
+    if (depth === 0) return page.slice(open, m.index);
+  }
+  return page.slice(open);
 }
 
 describe("replacements never fold", () => {
@@ -556,13 +564,16 @@ describe("replacements never fold", () => {
       for (let i = 0; i < 5; i++) {
         const card = cardOf(page, `aws_instance.r${i}`);
         expect(card).toContain(`class="res res-replace"`);
+        // The only row under its top-level name: a row, not a block.
         expect(card).toContain(`<span class="dl-p">tags.CostCenter</span>`);
         expect(card).not.toContain("dl-rep");
         expect(card).not.toContain("rep-note");
         expect(card).not.toContain("chip-rep");
       }
     }
-    expect(render(parsed(planOf(triggered)))).toContain(`<p class="reason">a replace_triggered_by reference changed</p>`);
+    expect(render(parsed(planOf(triggered)))).toContain(
+      `<span class="rsum-k">Why replaced</span><span class="rsum-v">replacement was triggered by replace_triggered_by <code class="rcode">replace_by_triggers</code></span>`,
+    );
   });
 
   it("still folds the same change on an update next to the replacements", () => {
@@ -630,7 +641,22 @@ describe("long values in the card", () => {
     expect(count(card, `<span class="rep-same">differs from a change shown alike</span>`)).toBe(2);
     expect(count(card, `<summary>Whole value</summary>`)).toBe(2);
     expect(card).toContain("arn:aws:s3:::new");
-    expect(card).toContain("&quot;Resource&quot;: &quot;*&quot;");
+    // Each whole value as the plan has it, never parsed and written again.
+    expect(card).toContain(`\\&quot;Resource\\&quot;:\\&quot;*\\&quot;}]}&quot;`);
+    expect(card).not.toContain("&quot;Resource&quot;: &quot;*&quot;");
+  });
+
+  it("never writes a whole value again as JSON: big numbers, repeated keys and escapes stay as sent", () => {
+    const doc = (tail: string) => `{"n":12345678901234567890,"big":1e400,"z":-0,"k":1,"k":2,"esc":"\\u0041","pad":"${"p".repeat(400)}","t":"${tail}"}`;
+    const plan = planOf(
+      times(10, (i) => ({ before: { doc: doc("old") }, after: { doc: doc(i < 5 ? "a" : "b") } })),
+      "aws_thing",
+    );
+    const page = render(parsed(plan));
+    const card = page.slice(page.indexOf(`<details class="rep-card"`), page.indexOf(`<div class="tree">`));
+    expect(count(card, `<summary>Whole value</summary>`)).toBe(2);
+    for (const text of ["12345678901234567890", "1e400", "-0", `\\&quot;k\\&quot;:1,\\&quot;k\\&quot;:2`, "\\\\u0041"]) expect(card).toContain(text);
+    expect(card).not.toContain("12345678901234567000");
   });
 
   it("does not mark changes whose lines differ", () => {

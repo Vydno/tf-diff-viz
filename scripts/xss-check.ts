@@ -94,6 +94,14 @@ function plan(): unknown {
             nested: { [hostile("attr.nested-path")]: [hostile("attr.list-value")] },
             policy: JSON.stringify({ [hostile("attr.json-key")]: hostile("attr.json-value") }),
             script: `#!/bin/sh\necho ${hostile("attr.multiline-value")}\n`,
+            // Long values drawn as a line diff: lines on both sides, the path
+            // in the buttons' labels and the diff's name, a block heading
+            // and the sub-heading of a key under it.
+            [hostile("attr.long-path")]: `one\n${hostile("attr.diff-removed")}\nthree\n`,
+            [hostile("attr.block-name")]: { a: "1", [hostile("attr.block-key")]: { b: "1", c: "1" } },
+            // A line inside a folded run, which ships as one text.
+            folded: ["zero", ...Array.from({ length: 30 }, (_, i) => (i === 15 ? hostile("attr.fold-line") : `line ${i}`))].join("\n"),
+            [hostile("attr.unchanged-name")]: "same",
           },
           after: {
             [hostile("attr.path")]: hostile("attr.after-value"),
@@ -101,6 +109,10 @@ function plan(): unknown {
             nested: { [hostile("attr.nested-path")]: [] },
             policy: JSON.stringify({ [hostile("attr.json-key")]: "changed" }),
             script: "#!/bin/sh\n",
+            [hostile("attr.long-path")]: `one\n${hostile("attr.diff-added")}\nthree\n`,
+            [hostile("attr.block-name")]: { a: "2", [hostile("attr.block-key")]: { b: "2", c: "2" } },
+            folded: ["one", ...Array.from({ length: 30 }, (_, i) => (i === 15 ? hostile("attr.fold-line") : `line ${i}`))].join("\n"),
+            [hostile("attr.unchanged-name")]: "same",
           },
           ...unchanged,
         },
@@ -113,6 +125,8 @@ function plan(): unknown {
         index: hostile("resource.index"),
         deposed: hostile("resource.deposed"),
         provider_name: "registry.terraform.io/hashicorp/aws",
+        // A reason code terraform does not document: shown as sent.
+        action_reason: hostile("resource.replace-reason"),
         change: {
           actions: ["delete", "create"],
           before: { [hostile("attr.replace-path")]: "a" },
@@ -422,6 +436,22 @@ if (rvMarks.length === 0) failures.push("no card fingerprint was written, so non
 for (const mark of rvMarks) {
   if (!/^[0-9a-f]{16}$/.test(mark)) failures.push(`card fingerprint is not 16 hex digits: ${JSON.stringify(mark)}`);
 }
+
+// Inside a card: the surfaces drawn by the card body itself must reach the
+// places they are drawn in, not just the page.
+const inCard = (s: string, needle: string) => {
+  if (!html.includes(needle)) failures.push(`surface "${s}" never reached ${JSON.stringify(needle.slice(0, 40))}`);
+};
+inCard("attr.diff-removed", `<li class="ld" data-o="2">XSS[attr.diff-removed]`);
+inCard("attr.diff-added", `<li class="la" data-n="2">XSS[attr.diff-added]`);
+inCard("attr.long-path", `<span class="sr"> of [&quot;XSS[attr.long-path]`);
+inCard("attr.long-path", `aria-label="Line diff of [&quot;XSS[attr.long-path]`);
+inCard("attr.block-name", `<span class="nb-name">[&quot;XSS[attr.block-name]`);
+inCard("attr.block-key", `<div class="nb-sh">[&quot;XSS[attr.block-key]`);
+inCard("attr.fold-line", `\nline 14\nXSS[attr.fold-line]`);
+inCard("attr.unchanged-name", `<div class="un-list">[&quot;XSS[attr.unchanged-name]`);
+inCard("resource.replace-reason", `<span class="rsum-v"><code class="rcode">XSS[resource.replace-reason]`);
+inCard("attr.json-key", `<pre class="lv-orig">\n{&quot;XSS[attr.json-key]`);
 
 if (failures.length > 0) {
   console.error(`xss-check: FAIL (${failures.length} problem${failures.length === 1 ? "" : "s"})`);

@@ -546,7 +546,17 @@ export const CLIENT_SOURCE = String.raw`
     for (i = 0; i < cards.length; i++) {
       if (cards[i].open !== open) cards[i].open = open;
     }
+    setBlocks(root.querySelectorAll("details.nb"), level === "attributes");
     setLevel(st, level);
+  }
+
+  // Nested blocks inside cards: every one open, or each as it arrived
+  // (the ones that arrive closed are marked nb-c).
+  function setBlocks(blocks, all) {
+    for (var i = 0; i < blocks.length; i++) {
+      var open = all || !blocks[i].classList.contains("nb-c");
+      if (blocks[i].open !== open) blocks[i].open = open;
+    }
   }
 
   // Expand all / Collapse all: the extremes of Expand to, for what is visible.
@@ -556,6 +566,7 @@ export const CLIENT_SOURCE = String.raw`
     if (!root) return;
     var items = root.querySelectorAll(".grp:not([hidden]), .res:not([hidden])");
     for (var i = 0; i < items.length; i++) items[i].open = open;
+    setBlocks(root.querySelectorAll(".res:not([hidden]) details.nb"), open);
     setLevel(st, open ? "attributes" : "modules");
   }
 
@@ -1973,6 +1984,249 @@ export const CLIENT_SOURCE = String.raw`
       navigator.clipboard.writeText(url).then(function () { done("copied"); }, function () { done("press ⌘C"); });
     } else {
       done("press ⌘C");
+    }
+  });
+
+  /* ---------- inside an open card ---------- */
+
+  // Unified or Split, and wrapping, are one choice for the whole page, kept
+  // like the theme and drawn by classes on the root: switching never walks
+  // the cards. A card's bar only shows and sets that choice.
+  var LAYOUT_KEY = "tf-diff-viz:diff-layout";
+  var WRAP_KEY = "tf-diff-viz:diff-wrap";
+
+  function savedChoice(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function saveChoice(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) { /* private browsing */ }
+  }
+
+  root.classList.toggle("ld-split", savedChoice(LAYOUT_KEY) === "split");
+  root.classList.toggle("ld-wrap", savedChoice(WRAP_KEY) === "on");
+  root.classList.add("dv-on");
+
+  function cardButton(className, text) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = text;
+    return button;
+  }
+
+  // The bars of open cards say what the page shows; nothing else changes.
+  function syncCardBars(only) {
+    var split = root.classList.contains("ld-split") ? "true" : "false";
+    var wrap = root.classList.contains("ld-wrap") ? "true" : "false";
+    var bars = only ? [only] : document.querySelectorAll(".ct");
+    for (var i = 0; i < bars.length; i++) {
+      var modes = bars[i].querySelectorAll("[data-ld]");
+      for (var j = 0; j < modes.length; j++) {
+        modes[j].setAttribute("aria-pressed", modes[j].getAttribute("data-ld") === "split" ? split : split === "true" ? "false" : "true");
+      }
+      var wrapButton = bars[i].querySelector(".js-ld-wrap");
+      if (wrapButton) wrapButton.setAttribute("aria-pressed", wrap);
+    }
+  }
+
+  function cardBody(card) {
+    for (var el = card.firstElementChild; el; el = el.nextElementSibling) {
+      if (el.classList.contains("cb")) return el;
+    }
+    return null;
+  }
+
+  // A card gets its bar the first time it is open: layout only with a line
+  // diff of two sides, wrapping with any long value, and always Copy address
+  // and Link.
+  function addCardBar(card) {
+    var body = cardBody(card);
+    if (!body || (body.firstElementChild && body.firstElementChild.classList.contains("ct"))) return;
+    var bar = document.createElement("div");
+    bar.className = "ct";
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "Card");
+    if (body.querySelector(".ldv")) {
+      if (body.querySelector(".ldv:not(.ldv1)")) {
+        var modes = document.createElement("span");
+        modes.className = "seg ct-lay";
+        modes.setAttribute("role", "group");
+        modes.setAttribute("aria-label", "Diff layout");
+        var unified = cardButton("", "Unified");
+        unified.setAttribute("data-ld", "unified");
+        var split = cardButton("", "Split");
+        split.setAttribute("data-ld", "split");
+        modes.appendChild(unified);
+        modes.appendChild(split);
+        bar.appendChild(modes);
+      }
+      var wrapFrame = document.createElement("span");
+      wrapFrame.className = "seg";
+      wrapFrame.appendChild(cardButton("fold-btn js-ld-wrap", "Wrap long lines"));
+      bar.appendChild(wrapFrame);
+    }
+    var end = document.createElement("span");
+    end.className = "ct-end";
+    end.appendChild(cardButton("icon-btn js-copy-addr", "Copy address"));
+    var link = cardButton("icon-btn js-anchor", "Link");
+    link.setAttribute("data-anchor", card.id);
+    end.appendChild(link);
+    bar.appendChild(end);
+    body.insertBefore(bar, body.firstChild);
+    syncCardBars(bar);
+  }
+
+  // A folded run arrives as one text, its first line's numbers on the fold;
+  // opened, it becomes numbered lines like the rest. Text nodes are split at
+  // line breaks, and a cut line's marker goes with its line.
+  function numberFold(fold) {
+    var text = fold.querySelector("pre.lfp");
+    if (!text) return;
+    var o = Number(fold.getAttribute("data-o"));
+    var n = fold.hasAttribute("data-n") ? Number(fold.getAttribute("data-n")) : -1;
+    var list = document.createElement("ul");
+    function nextLine() {
+      var li = document.createElement("li");
+      li.className = n < 0 ? "ls" : "lc";
+      li.setAttribute("data-o", String(o));
+      o++;
+      if (n >= 0) {
+        li.setAttribute("data-n", String(n));
+        n++;
+      }
+      list.appendChild(li);
+      return li;
+    }
+    var line = nextLine();
+    for (var node = text.firstChild; node; node = node.nextSibling) {
+      if (node.nodeType !== 3) {
+        line.appendChild(node.cloneNode(true));
+        continue;
+      }
+      var parts = node.nodeValue.split("\n");
+      for (var k = 0; k < parts.length; k++) {
+        if (k > 0) line = nextLine();
+        if (parts[k] !== "") line.appendChild(document.createTextNode(parts[k]));
+      }
+    }
+    text.parentNode.replaceChild(list, text);
+  }
+
+  // Expand all says whether every fold of its value is open.
+  function syncExpandAll(value) {
+    var button = value.querySelector(".js-lv-all");
+    if (!button) return;
+    var folds = value.querySelectorAll(".lf > details");
+    var all = folds.length > 0;
+    for (var i = 0; i < folds.length; i++) {
+      if (!folds[i].open) all = false;
+    }
+    button.setAttribute("aria-pressed", all ? "true" : "false");
+  }
+
+  // Toggle does not bubble: listen on the way down. Only the card or value
+  // that changed is looked at.
+  document.addEventListener("toggle", function (event) {
+    var el = event.target;
+    if (!el || !el.classList) return;
+    if (el.classList.contains("res")) {
+      if (el.open) addCardBar(el);
+      return;
+    }
+    if (el.parentNode && el.parentNode.classList && el.parentNode.classList.contains("lf")) {
+      if (el.open) numberFold(el.parentNode);
+      var value = el.closest(".dl-lv");
+      if (value) syncExpandAll(value);
+    }
+  }, true);
+
+  var openCards = document.querySelectorAll(".res[open]");
+  for (var oc = 0; oc < openCards.length; oc++) addCardBar(openCards[oc]);
+
+  // Copy, saying on the button what happened, as Link does.
+  function copyText(button, label, text) {
+    var restore = label.textContent;
+    function done(said) {
+      label.textContent = said;
+      setTimeout(function () { label.textContent = restore; }, 1200);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done("Copied"); }, function () { done("Press ⌘C"); });
+    } else {
+      done("Press ⌘C");
+    }
+  }
+
+  // The value as the plan has it: the original text kept for a formatted
+  // value, or else the lines of the side shown, which the page then holds
+  // whole.
+  function valueText(value, button) {
+    var original = value.querySelector(".lv-orig");
+    if (original) return original.textContent;
+    // A fold not opened yet holds its lines as one text, already joined.
+    var rows = value.querySelectorAll(".ldi .lc, .ldi .la, .ldi .ls, .ldi .lfp");
+    var lines = [];
+    for (var i = 0; i < rows.length; i++) lines.push(rows[i].textContent);
+    return lines.join("\n") + (button.getAttribute("data-nl") === "1" ? "\n" : "");
+  }
+
+  // Keep the pressed button where it was while every open card reflows.
+  function keepInPlace(button, change) {
+    var before = button.getBoundingClientRect().top;
+    change();
+    var after = button.getBoundingClientRect().top;
+    if (after !== before) window.scrollBy(0, after - before);
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var mode = target.closest(".ct [data-ld]");
+    if (mode) {
+      var split = mode.getAttribute("data-ld") === "split";
+      keepInPlace(mode, function () {
+        root.classList.toggle("ld-split", split);
+        syncCardBars();
+      });
+      saveChoice(LAYOUT_KEY, split ? "split" : "unified");
+      return;
+    }
+    var wrapButton = target.closest(".js-ld-wrap");
+    if (wrapButton) {
+      var wrap = !root.classList.contains("ld-wrap");
+      keepInPlace(wrapButton, function () {
+        root.classList.toggle("ld-wrap", wrap);
+        syncCardBars();
+      });
+      saveChoice(WRAP_KEY, wrap ? "on" : "off");
+      return;
+    }
+    var expand = target.closest(".js-lv-all");
+    if (expand) {
+      var value = expand.closest(".dl-lv");
+      var open = expand.getAttribute("aria-pressed") !== "true";
+      var folds = value ? value.querySelectorAll(".lf > details") : [];
+      for (var i = 0; i < folds.length; i++) folds[i].open = open;
+      expand.setAttribute("aria-pressed", open ? "true" : "false");
+      return;
+    }
+    var copyAddress = target.closest(".js-copy-addr");
+    if (copyAddress) {
+      var card = copyAddress.closest(".res");
+      var address = card ? card.querySelector(".addr") : null;
+      if (address) copyText(copyAddress, copyAddress, address.textContent);
+      return;
+    }
+    var copyValue = target.closest(".js-lv-copy");
+    if (copyValue) {
+      var holder = copyValue.closest(".dl-lv");
+      var label = copyValue.querySelector(".btl") || copyValue;
+      if (holder) copyText(copyValue, label, valueText(holder, copyValue));
     }
   });
 

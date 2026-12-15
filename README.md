@@ -31,8 +31,9 @@ renderer misses:
   parsing*, so they never reach any file this action writes;
 - **`replace_paths`** — the exact attribute that forces a replacement is
   flagged inline;
-- **`action_reason`** — "tainted", "immutable attribute changed", "removed from
-  the configuration" are spelled out instead of inferred;
+- **`action_reason`** — the code terraform sends ("tainted", "cannot update",
+  "no resource config") is read out in a sentence that says no more than the
+  code does, never guessed from the diff;
 - nested blocks, lists and maps, diffed recursively down to the leaf.
 
 ## Quick start
@@ -87,11 +88,11 @@ without any HTML:
 
 ```diff
 @@ - delete  aws_s3_bucket.legacy_logs @@
-# the resource block was removed from the configuration
+# no configuration exists for this resource instance
 - bucket = "legacy-logs-2019"
 
 @@ ± replace  aws_launch_template.api  (destroy then create) @@
-# an immutable attribute changed, so it must be replaced
+# the provider cannot update this resource in place
 ! image_id = "ami-old111" -> "ami-new222"  # forces replacement
 + arn = (known after apply)
 
@@ -116,8 +117,17 @@ outline is there even for a single workspace. A banner links the first three
 destroys and replaces by address, and *Show only these* narrows the view to them.
 Destroys and replaces are open on arrival when there are at most 10 of them.
 Live search covers addresses and attribute values, alongside filters per
-action, deep links and a light/dark theme. Embedded IAM policies are pretty
-printed and shell scripts keep their line breaks. An attribute change made the
+action, deep links and a light/dark theme. Inside a card, the rows that force
+a replacement come first and values known only after apply come last. A
+replacement states why and in what order, with terraform's reason code and
+this tool's reading of it, and nested blocks fold under their own names. A long value (a
+policy, a chart's values, a script) is shown as a line diff with numbered
+lines, and unchanged runs are folded down to three lines of context. A value
+that is JSON is shown formatted with its keys sorted, and the card says so;
+*Copy after* gives back the original string from the plan. The card's bar switches
+the page between *Unified* and *Split*, wraps long lines, and copies the
+address or a link. Sensitive and unknown values are never diffed, and
+unchanged attributes are listed by name only. An attribute change made the
 same way to many resources, a tag added everywhere say, is listed once in a
 *Repeated changes* card with a *List* button that filters to those resources,
 and folded out of the cards of updates by default; an update with nothing else

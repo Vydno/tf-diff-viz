@@ -51,3 +51,17 @@ const rerun: AggregateReport = {
 };
 writeFileSync(".preview/rerun.html", renderHtml(rerun, { title: "Terraform plan", version: "v1.0.0", theme: parseSkin(process.env["THEME"]) }));
 writeFileSync(".preview/rerun.json", JSON.stringify([destroyed.address, edited.address]));
+
+// What a value's Copy button must give back: the string as the plan has it,
+// the after side when there is one. browser-check compares the clipboard
+// with this, keyed by workspace, address and attribute path.
+const copies: Record<string, string> = {};
+for (const ws of workspaces) {
+  for (const r of ws.resources) {
+    for (const a of r.attrs) {
+      const value = typeof a.after === "string" ? a.after : a.before;
+      if (typeof value === "string" && (value.length > 110 || value.includes("\n"))) copies[`${ws.slug} ${r.address} ${a.path}`] = value;
+    }
+  }
+}
+writeFileSync(".preview/copy.json", JSON.stringify(copies));
