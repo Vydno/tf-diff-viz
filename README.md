@@ -125,6 +125,21 @@ to show is marked *only repeated changes*. The toggle unfolds them, and search
 and print always show them. Outputs, drift and data source reads each get a
 tab of their own.
 
+*Review state* keeps track of what you have read. Every card in *Changes* has a
+*Reviewed* box, each module a *Mark module reviewed* button, and the workspace
+a *Mark plan reviewed* one, which asks first while a destroy or replace is still
+unreviewed, as the module button does. With a search, pill or *List* filter on,
+these mark only the cards it shows and say how many (*Mark 3 shown
+reviewed*). A repeated change's *Mark reviewed* covers the resources whose
+every change is that repeated one. Counts show per group, in the outline and in
+the sidebar's progress box with *Next unreviewed* and *Destructive first*, and
+*Hide reviewed* drops reviewed cards from view. On the keyboard, `j`/`k` move
+between cards, `[`/`]` between groups, `o` folds, `v` marks, `Shift+V` marks
+the module, `n` jumps to the next unreviewed card and `/` searches; a switch in
+the shortcut legend turns them off. Marks stay in the browser for that commit and
+workspace, and a mark lapses when the resource's change reads differently in a
+later run.
+
 *Providers* answers a question the directory name cannot: what does this root
 actually talk to? A terraform root is not bound to a cloud or a region — it can
 configure several providers at once, aliased or not, across different clouds and

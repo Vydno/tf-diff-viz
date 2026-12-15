@@ -110,6 +110,24 @@ In the pull request comment, plan values sit inside code fences that are
 always longer than any backtick run in the value, so a resource attribute
 cannot close the block and inject markdown, mentions or links.
 
+## Review marks stay in the browser
+
+The *Reviewed* boxes keep their state in the browser's `localStorage`, one key
+per workspace: `tf-diff-viz:review:<repository>:<commit sha>:<workspace slug>`,
+with digests standing in when the repository or commit is not known or a part
+does not fit the key's alphabet. The value is the time of the last change and,
+for each reviewed card, a 16-hex-digit digest of its address and of the change
+as shown; no attribute value is stored, and nothing is ever sent anywhere.
+Values read back are checked and only ever compared with the page's own
+digests, never put into markup.
+
+Any page on the same origin can read and change these keys; on GitHub Pages
+that is every site under one `<owner>.github.io`. So a mark is a personal aid
+for keeping your place, not a record that anyone approved anything. Keys of
+other reports are dropped after 90 days unused or beyond the 200 most recent,
+and when storage is blocked or full the marks last only as long as the page,
+which says so.
+
 ## Models are rebuilt, not trusted
 
 The aggregate action reads `tf-diff-viz.json` files from artifacts. In the

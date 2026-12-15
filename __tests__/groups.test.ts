@@ -219,7 +219,7 @@ describe("Changes tab", () => {
 
   it("shows only non-zero mini counts, with words for screen readers", () => {
     const panel = changesPanel(renderHtml(aggregate([mixed()])));
-    const minis = [...panel.matchAll(/<span class="mini">([\s\S]*?)<\/span><\/span>(?=<span class="hint"|<\/summary>)/g)];
+    const minis = [...panel.matchAll(/<span class="mini">([\s\S]*?)<\/span><\/span>(?=<span class="hint"|<span class="rv-n|<\/summary>)/g)];
     expect(minis.length).toBeGreaterThan(0);
     expect(panel).not.toMatch(/class="c-[a-z]+">[+~±-]0</);
     expect(panel).toMatch(/<span class="sr"> to (add|change|replace|destroy)<\/span>/);

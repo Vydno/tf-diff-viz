@@ -27,3 +27,27 @@ const report: AggregateReport = {
 mkdirSync(".preview", { recursive: true });
 writeFileSync(".preview/index.html", renderHtml(report, { title: "Terraform plan", version: "v1.0.0", theme: parseSkin(process.env["THEME"]) }));
 console.log("wrote .preview/index.html");
+
+// The same commit planned again with two resources changed: an update that now
+// destroys, and one whose new value differs. browser-check marks cards on
+// index.html, then opens this: only the marks of those two must lapse.
+const large = workspaces[0]!;
+const updates = large.resources.filter((r) => r.action === "update" && r.attrs.some((a) => typeof a.after === "string"));
+const [destroyed, edited] = [updates[0]!, updates[updates.length - 1]!];
+const rerun: AggregateReport = {
+  ...report,
+  workspaces: [
+    {
+      ...large,
+      resources: large.resources.map((r) => {
+        if (r === destroyed) return { ...r, action: "delete" };
+        if (r !== edited) return r;
+        const at = r.attrs.findIndex((a) => typeof a.after === "string");
+        return { ...r, attrs: r.attrs.map((a, i) => (i === at ? { ...a, after: `${String(a.after)}-2` } : a)) };
+      }),
+    },
+    ...workspaces.slice(1),
+  ],
+};
+writeFileSync(".preview/rerun.html", renderHtml(rerun, { title: "Terraform plan", version: "v1.0.0", theme: parseSkin(process.env["THEME"]) }));
+writeFileSync(".preview/rerun.json", JSON.stringify([destroyed.address, edited.address]));

@@ -116,6 +116,26 @@ Turn the toggle off to unfold them. A search shows the rows again while the
 box has text in it, and a printed report shows every row. The rows of a
 replacement are never folded.
 
+Review state is for keeping your place in a long plan. Each card has a
+*Reviewed* box at the end of its row; each module has *Mark module reviewed*;
+the line under the workspace title counts what is done and has *Mark plan
+reviewed*. Marking a module or the plan asks to confirm when it would mark a
+destroy or replace that is not reviewed yet. While a search, pill, *List* or
+*Show only these* filter is on, both mark only the cards it shows, and the
+button says so (*Mark 3 shown reviewed*); a module turns *✓ Reviewed* only
+once all its cards are, and clicking that clears the whole module. A repeated
+change's *Mark reviewed* covers the resources whose every change is that
+repeated one. Groups, outline nodes and the sidebar's progress box count what
+is reviewed, the box adds *Next unreviewed* and *Destructive first*, and *Hide
+reviewed* in the toolbar takes reviewed cards, and groups with nothing else to
+show, out of view. Keyboard: `j`/`k` next and previous card, `[`/`]` next and
+previous group, `o` open or close, `v` mark the card, `Shift+V` mark the
+module, `n` next unreviewed, `/` search; a switch in the shortcut legend at
+the end of the page turns these off and is remembered. Marks are kept in the browser per repository,
+commit and workspace (see [security.md](security.md#review-marks-stay-in-the-browser));
+a mark lapses when the resource's change reads differently in a later run of
+the same commit, so a card that changed comes back unreviewed.
+
 **Outputs** and **Drift** list changed outputs and the changes terraform found
 outside terraform during refresh. **Data reads** lists the data sources the plan
 will read; reading one changes no infrastructure, so they stay out of Changes.
