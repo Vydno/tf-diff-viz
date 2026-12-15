@@ -159,6 +159,7 @@ async function main(argv: string[]): Promise<number> {
         includeDrift: options.includeDrift,
         maxResources: options.maxResources,
         maxAttrsPerResource: options.maxAttributes,
+        repeatThreshold: options.repeatThreshold,
       }),
     );
   }

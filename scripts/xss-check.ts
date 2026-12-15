@@ -124,6 +124,22 @@ function plan(): unknown {
           importing: { id: hostile("resource.import_id") },
         },
       },
+      // One change made the same way on enough resources to be listed under
+      // Repeated changes: its path and values reach that card, the fold note
+      // and the List button's label, not only the resource cards.
+      ...Array.from({ length: 5 }, (_, i) => ({
+        address: `aws_s3_bucket.repeated_${i}`,
+        mode: "managed",
+        type: "aws_s3_bucket",
+        name: `repeated_${i}`,
+        provider_name: "registry.terraform.io/hashicorp/aws",
+        change: {
+          actions: ["update"],
+          before: { [hostile("repeated.path")]: hostile("repeated.before") },
+          after: { [hostile("repeated.path")]: hostile("repeated.after") },
+          ...unchanged,
+        },
+      })),
       {
         // A destroy is linked from the risk banner and marked in the outline.
         address: hostile("destroy.address"),
@@ -369,6 +385,19 @@ const { failures, tags, attributes } = check(html);
 const missing = [...surfaces].filter((s) => !NOT_RENDERED_VERBATIM.has(s) && !html.includes(`XSS[${s}]`));
 for (const s of missing) failures.push(`surface "${s}" never reached the page, so it was not tested`);
 const reached = [...surfaces].filter((s) => html.includes(`XSS[${s}]`)).length;
+
+// The repeated change also shows in the resource cards, so reaching the page
+// does not prove the Repeated changes card drew it: look inside each card,
+// one per workspace (the parsed plan and the model rebuilt from it).
+const repCards = html.split(`<details class="rep-card"`).slice(1).map((rest) => rest.split(`<div class="tree">`)[0] ?? "");
+if (repCards.length !== report.workspaces.length) {
+  failures.push(`expected a Repeated changes card per workspace, found ${repCards.length}`);
+}
+for (const card of repCards) {
+  for (const s of ["repeated.path", "repeated.before", "repeated.after"]) {
+    if (!card.includes(`XSS[${s}]`)) failures.push(`surface "${s}" never reached the Repeated changes card`);
+  }
+}
 
 if (failures.length > 0) {
   console.error(`xss-check: FAIL (${failures.length} problem${failures.length === 1 ? "" : "s"})`);

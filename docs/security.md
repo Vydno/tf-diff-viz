@@ -123,6 +123,11 @@ show, so its summary and risk banner agree with the resources it lists; this
 is a consistency check, not a security boundary, since in the fork-safe
 workflow the plan itself comes from the pull request's code.
 
+Repeated changes are never read from a model: they are worked out again from
+the rebuilt resources, using the repeat threshold the model carries, so a fork
+can only change how its own report folds. Sensitive and unknown values never
+join a repeated change, and the rows of a replacement are never folded.
+
 Report links are never taken from a model. The aggregate action builds every
 "open the report" link from its own `base-url` input, and omits the links when
 `base-url` is not set, so a pull request cannot make the comment or the check

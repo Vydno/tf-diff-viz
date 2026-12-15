@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 
 import { parsePlan } from "../core/parse";
+import { parseRepeatThreshold } from "../core/repeated";
 import { decide, parseFailOn } from "../core/policy";
 import { renderHtml } from "../core/render/html";
 import { parseSkin } from "../core/render/skins";
@@ -29,6 +30,14 @@ import { writeJobSummary } from "./summary";
 
 const MODEL_FILENAME = "tf-diff-viz.json";
 const REPORT_FILENAME = "index.html";
+
+/**
+ * Empty for the default, 0 to turn detection off, otherwise a whole number
+ * from 2. Here rather than in inputs.ts, which the discover action bundles too.
+ */
+function repeatThresholdInput(name = "repeat-threshold"): number {
+  return parseRepeatThreshold(core.getInput(name), `Input "${name}"`);
+}
 
 /** Publish the counters other workflow steps are likely to branch on. */
 function exportOutputs(report: WorkspaceReport, outDir: string): void {
@@ -82,6 +91,7 @@ async function run(): Promise<void> {
     includeDrift: booleanInput("include-drift", true),
     maxAttrsPerResource: numberInput("max-attributes", 500),
     maxResources: numberInput("max-resources", 2000),
+    repeatThreshold: repeatThresholdInput(),
     meta: {
       repo: runContext.slug,
       sha: runContext.headSha,

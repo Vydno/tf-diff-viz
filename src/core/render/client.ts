@@ -1,8 +1,8 @@
 /**
  * Client side behaviour for the standalone report: theme, workspace switching,
  * section tabs and `#<workspace>/<tab>/<anchor>` links, search and action
- * filters, Group by and Expand to in the Changes tab, the outline and the
- * risk banner.
+ * filters, Group by and Expand to in the Changes tab, repeated changes (List
+ * and Fold), the outline and the risk banner.
  *
  * Plan text only ever reaches the page through `textContent` and attribute
  * comparisons: never markup, never a selector.
@@ -115,11 +115,45 @@ export const CLIENT_SOURCE = String.raw`
     return section.querySelector('[role="tabpanel"][data-panel="changes"]');
   }
 
-  // The action filter is "all" or the actions to show, sorted and separated by
-  // spaces. Pure string work, so the test suite can run it on its own.
+  // Whether a list of tokens separated by spaces holds this one.
+  function hasToken(list, token) {
+    return (" " + (list || "") + " ").indexOf(" " + token + " ") !== -1;
+  }
+
+  // The filter is "all" or tokens, sorted and separated by spaces: the actions
+  // to show, and at most one "rep:<n>", a repeated change whose resources to
+  // show. A card has to pass both. Pure string work, so the test suite can run
+  // these on their own.
   function filterHas(filter, action) {
-    if (!filter || filter === "all") return true;
-    return (" " + filter + " ").indexOf(" " + action + " ") !== -1;
+    var list = !filter || filter === "all" ? [] : filter.split(" ");
+    var any = false;
+    for (var i = 0; i < list.length; i++) {
+      if (!list[i] || list[i].indexOf("rep:") === 0) continue;
+      if (list[i] === action) return true;
+      any = true;
+    }
+    return !any;
+  }
+
+  // The repeated change a filter lists, as its index, or "".
+  function filterRep(filter) {
+    var list = !filter || filter === "all" ? [] : filter.split(" ");
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].indexOf("rep:") === 0) return list[i].slice(4);
+    }
+    return "";
+  }
+
+  // The same filter listing another repeated change; "" lists none.
+  function withRep(filter, rep) {
+    var list = !filter || filter === "all" ? [] : filter.split(" ");
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].indexOf("rep:") !== 0) out.push(list[i]);
+    }
+    if (rep !== "") out.push("rep:" + rep);
+    out.sort();
+    return out.length === 0 ? "all" : out.join(" ");
   }
 
   // A pill adds its action to the filter or takes it out again; with none
@@ -150,6 +184,7 @@ export const CLIENT_SOURCE = String.raw`
     var input = panel.querySelector(".search");
     var query = input ? input.value.trim().toLowerCase() : "";
     var filter = section.getAttribute("data-filter") || "all";
+    var rep = filterRep(filter);
     var resources = panel.querySelectorAll(".res");
     var hits = [];
     var i;
@@ -157,6 +192,7 @@ export const CLIENT_SOURCE = String.raw`
     for (i = 0; i < resources.length; i++) {
       var res = resources[i];
       var show = filterHas(filter, res.getAttribute("data-action")) &&
+        (rep === "" || hasToken(res.getAttribute("data-rep"), rep)) &&
         (query === "" || (res.getAttribute("data-search") || "").indexOf(query) !== -1);
       if (res.hidden === show) res.hidden = !show;
       if (show) hits.push(res);
@@ -182,15 +218,47 @@ export const CLIENT_SOURCE = String.raw`
 
     var none = panel.querySelector(".no-results");
     if (none) none.style.display = hits.length === 0 ? "block" : "none";
+
+    // A search pauses folding, so a hit on a repeated row shows; the Fold
+    // toggle keeps its state and folding resumes once the box is empty.
+    panel.classList.toggle("fold-paused", query !== "");
+  }
+
+  // A diff line as words: "tags.CostCenter = "platform"", with the spaces
+  // that only the layout puts between its parts.
+  function lineText(line) {
+    var parts = [];
+    var body = line ? line.querySelector(".dl-body") : null;
+    for (var node = body ? body.firstElementChild : null; node; node = node.nextElementSibling) {
+      parts.push(node.textContent);
+    }
+    return parts.join(" ");
   }
 
   function setFilter(section, filter) {
     section.setAttribute("data-filter", filter);
     var panel = changesPanel(section);
     var pills = panel ? panel.querySelectorAll(".pill") : [];
-    for (var i = 0; i < pills.length; i++) {
-      var on = filter !== "all" && filterHas(filter, pills[i].getAttribute("data-filter"));
+    var i;
+    for (i = 0; i < pills.length; i++) {
+      var on = hasToken(filter, pills[i].getAttribute("data-filter"));
       pills[i].setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    // The List button of the repeated change being listed stays pressed, and
+    // the toolbar names that change in the words of its row.
+    var rep = filterRep(filter);
+    var lists = panel ? panel.querySelectorAll(".js-rep-list") : [];
+    var listed = null;
+    for (i = 0; i < lists.length; i++) {
+      var listing = rep !== "" && lists[i].getAttribute("data-rep-list") === rep;
+      lists[i].setAttribute("aria-pressed", listing ? "true" : "false");
+      if (listing) listed = lists[i].closest(".rep-row");
+    }
+    var active = panel ? panel.querySelector(".rep-active") : null;
+    if (active) {
+      var what = active.querySelector(".rep-active-what");
+      if (what) what.textContent = listed ? lineText(listed.querySelector(".rep-line")) : "";
+      active.hidden = !listed;
     }
     applyFilters(section);
   }
@@ -624,6 +692,17 @@ export const CLIENT_SOURCE = String.raw`
         expandAll(section, expand.getAttribute("data-state") !== "open");
       });
     }
+
+    // Fold repeated changes: one class on the panel hides every marked row
+    // and shows each card's folded line, in whatever grouping the cards are.
+    var fold = panel ? panel.querySelector(".js-fold") : null;
+    if (fold) {
+      fold.addEventListener("click", function () {
+        var on = fold.getAttribute("aria-pressed") !== "true";
+        fold.setAttribute("aria-pressed", on ? "true" : "false");
+        panel.classList.toggle("fold-rep", on);
+      });
+    }
   }
 
   var sections = document.querySelectorAll(".ws");
@@ -856,7 +935,7 @@ export const CLIENT_SOURCE = String.raw`
   }
   window.addEventListener("hashchange", openFromHash);
 
-  /* ---------- outline, risk banner and skip link ---------- */
+  /* ---------- outline, risk banner, repeated changes and skip link ---------- */
 
   document.addEventListener("click", function (event) {
     var origin = event.target;
@@ -912,6 +991,26 @@ export const CLIENT_SOURCE = String.raw`
       selectTab(section, "changes");
       writeHash(section);
       setFilter(section, "delete replace");
+      return;
+    }
+
+    // List, on a repeated change: like "Show only these", it replaces the
+    // filter with the resources that share the change. Pressed again, or
+    // Clear in the toolbar, takes the change out of the filter.
+    var list = origin.closest(".js-rep-list, .js-rep-clear");
+    if (list) {
+      var listed = list.closest(".ws");
+      if (!listed) return;
+      var current = listed.getAttribute("data-filter") || "all";
+      var rep = list.getAttribute("data-rep-list") || "";
+      if (rep === "" || filterRep(current) === rep) {
+        setFilter(listed, withRep(current, ""));
+        return;
+      }
+      var changes = changesPanel(listed);
+      var search = changes ? changes.querySelector(".search") : null;
+      if (search) search.value = "";
+      setFilter(listed, withRep("all", rep));
     }
   });
 
@@ -938,6 +1037,23 @@ export const CLIENT_SOURCE = String.raw`
     } else {
       done("press ⌘C");
     }
+  });
+
+  /* ---------- print ---------- */
+
+  // Paper shows everything: every closed fold opens for printing, and the
+  // ones this opened close again after. The stylesheet unfolds the rows.
+  var openedForPrint = [];
+  window.addEventListener("beforeprint", function () {
+    var closed = document.querySelectorAll("details:not([open])");
+    for (var i = 0; i < closed.length; i++) {
+      closed[i].open = true;
+      openedForPrint.push(closed[i]);
+    }
+  });
+  window.addEventListener("afterprint", function () {
+    for (var i = 0; i < openedForPrint.length; i++) openedForPrint[i].open = false;
+    openedForPrint = [];
   });
 })();
 `;

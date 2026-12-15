@@ -474,6 +474,45 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 /* The row clips anything drawn outside it, so the focus ring goes inside. */
 .seg button:focus-visible { outline-offset: -2px; }
 .seg button[aria-pressed="true"] { background: var(--read-bg); color: var(--accent); font-weight: 600; }
+/* Fold repeated changes: a lone toggle in a segmented frame, with a box that
+   is ticked while it is on. currentColor keeps the box legible on every skin. */
+.fold-btn::before {
+  content: "";
+  display: inline-block;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 10px;
+  text-align: center;
+}
+.fold-btn[aria-pressed="true"]::before { content: "\2713"; }
+/* Which repeated change a List button filtered the cards down to. */
+.rep-active {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.rep-active-what {
+  font-family: var(--font-mono);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 
 /* ---------- module and type groups ---------- */
 
@@ -519,6 +558,57 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 .grp .grp > summary { padding: 7px 12px; }
 .grp .grp .grp-name { font-size: 12.5px; }
 .grp .grp > .grp-body { padding: 8px 8px 0; }
+
+/* ---------- repeated changes ---------- */
+
+.rep-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.rep-card > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.rep-card > summary::-webkit-details-marker { display: none; }
+.rep-card > summary:hover { background: var(--surface-alt); }
+.rep-card > summary:focus-visible { outline-offset: -2px; }
+.rep-card[open] > summary { border-bottom: 1px solid var(--border); }
+.rep-card[open] > summary > .chev { transform: rotate(90deg); }
+.rep-title { font-weight: 600; font-size: 13.5px; }
+.rep-cap { margin: 0; padding: 8px 14px; font-size: 12px; color: var(--text-muted); }
+.rep-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+}
+.rep-body > .rep-row:first-child { border-top: none; }
+.rep-diff { flex: 1 1 360px; min-width: 0; }
+.rep-n { font-size: 12px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rep-n b { color: var(--text); font-weight: 600; }
+.rep-acts { display: flex; gap: 6px; margin-left: auto; flex: none; }
+.icon-btn.rep-list[aria-pressed="true"] { background: var(--read-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.rep-full { margin-top: 2px; }
+.rep-full > summary, .rep-more > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--link);
+}
+.rep-full > summary { padding: 2px 8px; width: max-content; max-width: 100%; }
+.rep-full[open] > summary { margin-bottom: 4px; }
+.rep-more > summary { padding: 8px 14px; border-top: 1px solid var(--border); }
+.rep-same { display: block; margin-top: 2px; font-size: 12px; color: var(--text-muted); }
 
 /* ---------- resource cards ---------- */
 
@@ -603,6 +693,7 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 }
 .chip-forces { color: var(--replace); border-color: currentColor; background: var(--replace-bg); }
 .chip-more { border-style: dashed; background: none; }
+.chip-rep { border-style: dashed; background: none; font-family: var(--font-ui); }
 .acnt { margin-left: auto; display: flex; gap: 6px; font-family: var(--font-mono); font-size: 11.5px; flex: none; }
 .res .kind { color: var(--text-faint); font-size: 11.5px; font-family: var(--font-mono); flex: none; }
 .acnt + .kind { margin-left: 4px; }
@@ -679,6 +770,15 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
   font-size: 12px;
   padding: 4px 8px;
   font-style: italic;
+}
+
+/* Fold repeated changes: the panel's class hides the rows the Repeated
+   changes card already shows, and each card says what it left out. A search
+   pauses folding so a hit can show, and paper always shows every row. */
+.rep-note { display: none; }
+@media screen {
+  .fold-rep:not(.fold-paused) .rep-note { display: block; }
+  .fold-rep:not(.fold-paused) .dl-rep { display: none; }
 }
 
 /* ---------- outputs, drift, empty ---------- */
@@ -764,6 +864,9 @@ ${SKIN_LAYOUTS}
   .app { grid-template-columns: 1fr; }
   .res { break-inside: avoid; }
   .res-body, .grp-body { display: block !important; }
+  /* The client opens every closed fold before printing; without it, a
+     browser that draws closed content through this pseudo-element shows it. */
+  details::details-content { content-visibility: visible; }
 }
 `,
   false,

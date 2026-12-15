@@ -163,3 +163,77 @@ describe("diffAttributes unknown value classification", () => {
     expect(result.attrs[0]).toMatchObject({ path: "arn", kind: "add", before: undefined });
   });
 });
+
+describe("diffAttributes replace paths and emitted containers", () => {
+  const forcing = (result: ReturnType<typeof diffAttributes>) =>
+    result.attrs.filter((a) => a.forcesReplacement).map((a) => a.path);
+
+  it("flags a container emitted whole that holds a replace path", () => {
+    // An object turning into a scalar is one row at the shorter path.
+    const result = diffAttributes({ user_data: { mode: "a" } }, { user_data: "b" }, {}, {}, {}, {
+      replacePaths: [["user_data", "mode"]],
+    });
+    expect(result.attrs).toHaveLength(1);
+    expect(forcing(result)).toEqual(["user_data"]);
+  });
+
+  it("flags the row where maxDepth stopped above a deep replace path", () => {
+    const path = Array.from({ length: 15 }, (_, i) => `l${i}`);
+    const nest = (leaf: string) => path.reduceRight<Record<string, unknown>>((inner, key) => ({ [key]: inner }), { v: leaf });
+    const result = diffAttributes(nest("a") as never, nest("b") as never, {}, {}, {}, { replacePaths: [[...path, "v"]] });
+    expect(result.attrs).toHaveLength(1);
+    expect(result.attrs[0]?.segments.length).toBeLessThan(path.length);
+    expect(forcing(result)).toEqual([result.attrs[0]?.path]);
+  });
+
+  it("matches list indexes and the keys that name them either way round", () => {
+    const before = { disks: [{ size: 1 }, { size: 2 }] };
+    const after = { disks: [{ size: 1 }, "gone"] };
+    // The row is disks[1]; the replace paths name a field inside it.
+    expect(forcing(diffAttributes(before, after, {}, {}, {}, { replacePaths: [["disks", 1, "size"]] }))).toEqual(["disks[1]"]);
+    expect(forcing(diffAttributes(before, after, {}, {}, {}, { replacePaths: [["disks", "1", "size"]] }))).toEqual(["disks[1]"]);
+    // And a path that stops above the row still covers it.
+    expect(forcing(diffAttributes(before, after, {}, {}, {}, { replacePaths: [["disks", "1"]] }))).toEqual(["disks[1]"]);
+  });
+
+  it("does not flag a sibling or a container that holds no replace path", () => {
+    const result = diffAttributes(
+      { a: { x: 1 }, b: { y: 1 }, c: 1 },
+      { a: "s", b: "t", c: 2 },
+      {},
+      {},
+      {},
+      { replacePaths: [["a", "x"], ["d"]] },
+    );
+    expect(forcing(result)).toEqual(["a"]);
+  });
+});
+
+describe("diffAttributes partly unknown rows", () => {
+  it("marks a container row with a value known only after apply inside it", () => {
+    const result = diffAttributes({ v: "str" }, { v: {} }, { v: { inner: true } }, {}, {});
+    expect(result.attrs).toHaveLength(1);
+    expect(result.attrs[0]).toMatchObject({ path: "v", unknown: false, partlyUnknown: true });
+  });
+
+  it("marks a value 14 levels deep, past where the walk stops", () => {
+    let unknown: Record<string, unknown> = { leaf: true };
+    let before: Record<string, unknown> = { leaf: "a" };
+    let after: Record<string, unknown> = { leaf: "a", other: 1 };
+    for (let i = 0; i < 13; i++) {
+      unknown = { n: unknown };
+      before = { n: before };
+      after = { n: after };
+    }
+    const result = diffAttributes(before as never, after as never, unknown as never, {}, {});
+    expect(result.attrs).toHaveLength(1);
+    expect(result.attrs[0]?.partlyUnknown).toBe(true);
+  });
+
+  it("leaves the field off rows that are wholly known or wholly unknown", () => {
+    const result = diffAttributes({ a: 1, b: 1 }, { a: 2, b: null }, { b: true }, {}, {});
+    expect(result.attrs.find((a) => a.path === "a")).not.toHaveProperty("partlyUnknown");
+    expect(result.attrs.find((a) => a.path === "b")).toMatchObject({ unknown: true });
+    expect(result.attrs.find((a) => a.path === "b")).not.toHaveProperty("partlyUnknown");
+  });
+});

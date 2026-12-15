@@ -24,6 +24,7 @@ import {
   type ResourceChange,
   type WorkspaceReport,
 } from "./types";
+import { findRepeatedChanges, normalizeRepeatThreshold } from "./repeated";
 import { safeHttpUrl, slugify } from "./util";
 
 const MAX_STRING = 4096;
@@ -122,6 +123,7 @@ function attr(value: unknown): AttrChange | undefined {
     beforeSensitive: value["beforeSensitive"] === true,
     afterSensitive: value["afterSensitive"] === true,
     unknown: value["unknown"] === true,
+    ...(value["partlyUnknown"] === true ? { partlyUnknown: true } : {}),
     forcesReplacement: value["forcesReplacement"] === true,
   };
 }
@@ -245,6 +247,7 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
   const changes = resources(input["resources"]);
   // Absent from models written before data reads got their own list.
   const dataReads = resources(input["dataReads"]);
+  const repeatThreshold = normalizeRepeatThreshold(input["repeatThreshold"]);
 
   return {
     schema: input["schema"],
@@ -262,6 +265,13 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
     resources: changes,
     dataReads,
     ...(input["dataReadsInMarkdown"] === true ? { dataReadsInMarkdown: true } : {}),
+    // The model's own list is never read: folding hides rows, so a pattern it
+    // invented would take real changes out of their cards. Recomputed from
+    // the rebuilt resources instead, by the same function as for a fresh
+    // plan, which also keeps sensitive and unknown values out. A model
+    // written before repeated changes existed has none.
+    repeated: Array.isArray(input["repeated"]) ? findRepeatedChanges(changes, repeatThreshold) : [],
+    repeatThreshold,
     drift: resources(input["drift"]),
     outputs: list(input["outputs"], MAX_LIST).map(output).filter((o): o is OutputChange => o !== undefined),
     providers: list(input["providers"], MAX_LIST).map(provider).filter((p): p is ProviderInstance => p !== undefined),

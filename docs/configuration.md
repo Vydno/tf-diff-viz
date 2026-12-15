@@ -33,6 +33,7 @@ Three actions, used together or separately:
 | `include-drift` | `true` | Include changes terraform found outside terraform. |
 | `max-resources` | `2000` | Cap on changed resources kept in the report, applied separately to data source reads. |
 | `max-attributes` | `500` | Cap on attribute rows per resource. |
+| `repeat-threshold` | `5` | An attribute change made identically to at least this many updated or replaced resources is listed once under Repeated changes in the HTML report, and folded out of the cards of updates. `0` turns this off. |
 | `pr-number` | from the event | Required on `workflow_run`. |
 | `head-sha` | pull request head | Commit the check attaches to. |
 | `github-token` | `github.token` | Token used for the check run. |

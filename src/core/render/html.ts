@@ -7,12 +7,14 @@ import {
   type OutputChange,
   type ProviderInstance,
   type ProviderSetting,
+  type RepeatedChange,
   type ResourceChange,
   type WorkspaceReport,
 } from "../types";
 import { createHash } from "node:crypto";
 import { DEFAULT_SKIN, SKINS, SKIN_LABELS, type Skin } from "./skins";
-import { escapeHtml, safeHttpUrl } from "../util";
+import { escapeHtml, safeHttpUrl, truncate } from "../util";
+import { matchRepeated, type RepeatMatch } from "../repeated";
 import {
   ACTION_GLYPH,
   ACTION_TITLE,
@@ -77,54 +79,76 @@ function valueSpan(text: string, cls: string, special: boolean): string {
   return `<span class="val ${special ? "val-special" : cls}">${e(text)}</span>`;
 }
 
-function renderAttrRow(attr: AttrChange): string {
-  const kindClass = attr.kind === "add" ? "dl-add" : attr.kind === "remove" ? "dl-remove" : "dl-update";
+function kindClassOf(attr: AttrChange): string {
+  return attr.kind === "add" ? "dl-add" : attr.kind === "remove" ? "dl-remove" : "dl-update";
+}
 
+/**
+ * The one-line form of an attribute row, `path = before → after`, from values
+ * already formatted. `cls` is appended to the row's classes.
+ */
+function attrLine(attr: AttrChange, before: string, after: string, cls: string): string {
+  const beforeSpecial = attr.beforeSensitive;
+  const afterSpecial = attr.unknown || attr.afterSensitive;
+  const forces = attr.forcesReplacement
+    ? `<span class="forces"># forces replacement</span>`
+    : "";
+  const glyph = `<span class="dl-g">${e(attrGlyph(attr))}</span>`;
+  const path = `<span class="dl-p">${e(attr.path)}</span>`;
+
+  let values: string;
+  if (attr.kind === "add") {
+    values = valueSpan(after, "val-after", afterSpecial);
+  } else if (attr.kind === "remove") {
+    values = valueSpan(before, "val-before", beforeSpecial);
+  } else {
+    values =
+      valueSpan(before, "val-before", beforeSpecial) +
+      `<span class="arrow">→</span>` +
+      valueSpan(after, "val-after", afterSpecial);
+  }
+  return (
+    `<div class="dl ${kindClassOf(attr)}${cls}">${glyph}` +
+    `<div class="dl-body">${path}<span class="dl-eq">=</span>${values}${forces}</div>` +
+    `</div>`
+  );
+}
+
+/**
+ * One attribute row. A row that belongs to a repeated change is marked
+ * `dl-rep`, which "Fold repeated changes" hides with one class on the panel.
+ * `maxLength` caps each value, `formatValue`'s default when left out.
+ */
+function renderAttrRow(attr: AttrChange, repeated = false, maxLength?: number): string {
+  const cls = repeated ? " dl-rep" : "";
   const beforeSpecial = attr.beforeSensitive;
   const afterSpecial = attr.unknown || attr.afterSensitive;
 
   const render = (expand: boolean): { before: string; after: string } => ({
     before: attr.beforeSensitive
       ? SENSITIVE_TEXT
-      : formatValue(attr.before, { pretty: true, expand }),
+      : formatValue(attr.before, { pretty: true, expand, maxLength }),
     after: attr.unknown
       ? UNKNOWN_TEXT
       : attr.afterSensitive
         ? SENSITIVE_TEXT
-        : formatValue(attr.after, { pretty: true, expand }),
+        : formatValue(attr.after, { pretty: true, expand, maxLength }),
   });
 
   const inline = render(false);
-  const forces = attr.forcesReplacement
-    ? `<span class="forces"># forces replacement</span>`
-    : "";
-
-  const glyph = `<span class="dl-g">${e(attrGlyph(attr))}</span>`;
-  const path = `<span class="dl-p">${e(attr.path)}</span>`;
 
   const fitsOnOneLine =
     inline.before.length + inline.after.length <= INLINE_VALUE_BUDGET &&
     !inline.before.includes("\n") &&
     !inline.after.includes("\n");
 
-  if (fitsOnOneLine) {
-    let values: string;
-    if (attr.kind === "add") {
-      values = valueSpan(inline.after, "val-after", afterSpecial);
-    } else if (attr.kind === "remove") {
-      values = valueSpan(inline.before, "val-before", beforeSpecial);
-    } else {
-      values =
-        valueSpan(inline.before, "val-before", beforeSpecial) +
-        `<span class="arrow">→</span>` +
-        valueSpan(inline.after, "val-after", afterSpecial);
-    }
-    return (
-      `<div class="dl ${kindClass}">${glyph}` +
-      `<div class="dl-body">${path}<span class="dl-eq">=</span>${values}${forces}</div>` +
-      `</div>`
-    );
-  }
+  if (fitsOnOneLine) return attrLine(attr, inline.before, inline.after, cls);
+
+  const forces = attr.forcesReplacement
+    ? `<span class="forces"># forces replacement</span>`
+    : "";
+  const glyph = `<span class="dl-g">${e(attrGlyph(attr))}</span>`;
+  const path = `<span class="dl-p">${e(attr.path)}</span>`;
 
   // Block form: one line per side, with embedded JSON and shell scripts
   // unwrapped so an IAM policy reads as a policy and not a wall of escaped
@@ -135,7 +159,7 @@ function renderAttrRow(attr: AttrChange): string {
   if (attr.kind !== "remove") lines.push(valueSpan(`+ ${block.after}`, "val-after", afterSpecial));
 
   return (
-    `<div class="dl ${kindClass}">${glyph}<div class="dl-body">${path}${forces}</div>` +
+    `<div class="dl ${kindClassOf(attr)}${cls}">${glyph}<div class="dl-body">${path}${forces}</div>` +
     `<pre>${lines.join("\n")}</pre></div>`
   );
 }
@@ -182,8 +206,11 @@ function renderAddress(res: ResourceChange): string {
   return `<span class="addr">${prefix ? `<span class="addr-mod">${e(prefix)}</span>` : ""}${own}</span>`;
 }
 
-/** Up to CHIP_LIMIT changed top-level attributes, then "+N" for the rest. */
-function renderChips(res: ResourceChange): string {
+/**
+ * Up to CHIP_LIMIT changed top-level attributes, then "+N" for the rest, and
+ * "only repeated changes" when every row of an update folds.
+ */
+function renderChips(res: ResourceChange, onlyRepeated: boolean): string {
   const paths = topLevelPaths(res);
   if (paths.length === 0) return "";
   const chips = paths
@@ -191,7 +218,19 @@ function renderChips(res: ResourceChange): string {
     .map(({ path, forces }) => `<span class="chip${forces ? " chip-forces" : ""}">${e(path)}</span>`);
   const rest = paths.length - CHIP_LIMIT;
   if (rest > 0) chips.push(`<span class="chip chip-more">+${rest}${sr(" more")}</span>`);
+  if (onlyRepeated) chips.push(`<span class="chip chip-rep">only repeated changes</span>`);
   return `<span class="chips">${chips.join("")}</span>`;
+}
+
+/** Paths a folded-repeats line names before it trails off. */
+const FOLD_NOTE_PATHS = 3;
+
+/** "+2 repeated changes folded (tags.CostCenter, tags_all.CostCenter)", shown while folding is on. */
+function renderFoldNote(folded: readonly AttrChange[]): string {
+  const n = folded.length;
+  const paths = folded.slice(0, FOLD_NOTE_PATHS).map((attr) => attr.path);
+  if (n > FOLD_NOTE_PATHS) paths.push("…");
+  return `<div class="hidden-note rep-note">+${n} repeated change${n === 1 ? "" : "s"} folded (${e(paths.join(", "))})</div>`;
 }
 
 /** `~n +n -n` changed, added and removed attributes; zeroes are left out. */
@@ -213,8 +252,20 @@ function renderAttrCounts(res: ResourceChange): string {
  * One resource card. `kind` adds the provider and type to the summary, for
  * the lists that are not grouped by type (drift, data reads); in Changes the
  * type group already names the type.
+ *
+ * `repeats` (Changes only) holds, per attribute row, the index of the
+ * repeated change it belongs to or -1. The card lists those indexes in
+ * `data-rep` for the List filter. On an update the rows are marked for
+ * folding and one line stands in for them while folding is on; the markup is
+ * the same either way. A replace never folds a row.
  */
-function renderResource(res: ResourceChange, anchor: string, open: boolean, kind = false): string {
+function renderResource(
+  res: ResourceChange,
+  anchor: string,
+  open: boolean,
+  kind = false,
+  repeats?: readonly number[],
+): string {
   const flags: string[] = [];
   if (forcesReplacement(res)) flags.push(`<span class="flag flag-forces">forces replacement</span>`);
   if (res.action === "replace") {
@@ -235,9 +286,19 @@ function renderResource(res: ResourceChange, anchor: string, open: boolean, kind
   const reason = actionReasonText(res.actionReason);
   const reasonHtml = reason ? `<p class="reason">${e(reason)}</p>` : "";
 
-  const rows = res.attrs.map(renderAttrRow).join("");
+  const repeatOf = (i: number) => repeats?.[i] ?? -1;
+  // Only an update folds. A replacement is never only a repeated change, and
+  // the row that forces it, or the reason it has none, must stay in view: its
+  // rows still count toward the patterns, and List finds the card.
+  const folds = (i: number) => res.action === "update" && repeatOf(i) >= 0;
+  const rows = res.attrs.map((attr, i) => renderAttrRow(attr, folds(i))).join("");
+  const folded = res.attrs.filter((_, i) => folds(i));
+  const patterns = [...new Set(res.attrs.map((_, i) => repeatOf(i)).filter((p) => p >= 0))].sort((a, b) => a - b);
+  // A truncated list may hide rows that are not repeated.
+  const onlyRepeated = folded.length > 0 && folded.length === res.attrs.length && !res.attrsTruncated;
 
   const notes: string[] = [];
+  if (folded.length > 0) notes.push(renderFoldNote(folded));
   if (res.unchangedCount > 0) {
     notes.push(
       `<div class="hidden-note"># (${res.unchangedCount} unchanged attribute${res.unchangedCount === 1 ? "" : "s"} hidden)</div>`,
@@ -251,12 +312,13 @@ function renderResource(res: ResourceChange, anchor: string, open: boolean, kind
   }
 
   return [
-    `<details class="res res-${res.action}" id="${e(anchor)}" data-action="${e(res.action)}" data-search="${e(searchIndex(res))}"${open ? " open" : ""}>`,
+    `<details class="res res-${res.action}" id="${e(anchor)}" data-action="${e(res.action)}" data-search="${e(searchIndex(res))}"` +
+      `${patterns.length > 0 ? ` data-rep="${patterns.join(" ")}"` : ""}${open ? " open" : ""}>`,
     `<summary>`,
     `<span class="chev">▶</span>`,
     `<span class="tag tag-${res.action}">${e(ACTION_GLYPH[res.action])} ${e(ACTION_TITLE[res.action])}</span>`,
     renderAddress(res),
-    renderChips(res),
+    renderChips(res, onlyRepeated),
     flags.join(""),
     renderAttrCounts(res),
     kind ? `<span class="kind">${e(res.provider)}${res.provider && res.type ? " · " : ""}${e(res.type)}</span>` : "",
@@ -377,7 +439,14 @@ function renderSegmented(label: string, attr: string, options: readonly (readonl
   );
 }
 
-function renderToolbar(counts: Counts, resources: ResourceChange[]): string {
+/**
+ * Repeated rows start folded, as the design draws the toggle. Nothing goes
+ * missing: the Repeated changes card shows each of them once, and every card
+ * that folds one says so.
+ */
+const FOLD_REPEATED_BY_DEFAULT = true;
+
+function renderToolbar(counts: Counts, resources: ResourceChange[], repeated: boolean): string {
   // Only actions the list below actually holds: data source reads have their
   // own tab, so a "Read" pill here would filter down to nothing.
   const listed = new Set(resources.map((res) => res.action));
@@ -397,7 +466,16 @@ function renderToolbar(counts: Counts, resources: ResourceChange[]): string {
     renderSegmented("Group by", "data-group", GROUP_MODES, "module"),
     // The page opens in the default fold, which is none of these levels.
     renderSegmented("Expand to", "data-level", EXPAND_LEVELS, ""),
+    repeated
+      ? `<span class="seg"><button type="button" class="fold-btn js-fold" aria-pressed="${FOLD_REPEATED_BY_DEFAULT}">Fold repeated changes</button></span>`
+      : "",
     `</div>`,
+    // Names the repeated change a List button filtered down to; the client
+    // fills it in from that change's row.
+    repeated
+      ? `<div class="rep-active" role="status" hidden><span class="rep-active-label">Only resources with</span>` +
+        `<code class="rep-active-what"></code><button type="button" class="icon-btn js-rep-clear">Clear</button></div>`
+      : "",
     `</div>`,
   ].join("");
 }
@@ -427,8 +505,8 @@ function renderGroupSummary(name: string, size: number, t: Tally, hint: string):
   ].join("");
 }
 
-function renderTypeGroup(group: TypeGroup): string {
-  const cards = group.members.map((p) => renderResource(p.res, p.anchor, p.open)).join("");
+function renderTypeGroup(group: TypeGroup, repeat: RepeatMatch): string {
+  const cards = group.members.map((p) => renderResource(p.res, p.anchor, p.open, false, repeat.rows[p.index])).join("");
   const typeHint = group.typeHint === undefined ? "" : ` data-type-hint="${e(group.typeHint)}"`;
   return [
     `<details class="grp grp-type" id="${e(group.id)}" data-type="${e(group.type)}"${typeHint}${group.open ? " open" : ""}>`,
@@ -438,11 +516,11 @@ function renderTypeGroup(group: TypeGroup): string {
   ].join("");
 }
 
-function renderModuleGroup(group: ModuleGroup): string {
+function renderModuleGroup(group: ModuleGroup, repeat: RepeatMatch): string {
   return [
     `<details class="grp grp-mod" id="${e(group.id)}"${group.open ? " open" : ""}>`,
     renderGroupSummary(moduleTitle(group.module), group.size, group.tally, ""),
-    `<div class="grp-body">${group.types.map(renderTypeGroup).join("")}</div>`,
+    `<div class="grp-body">${group.types.map((type) => renderTypeGroup(type, repeat)).join("")}</div>`,
     `</details>`,
   ].join("");
 }
@@ -515,10 +593,134 @@ function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout): strin
     return `<div class="empty"><div class="big">✓</div><div>${e(message)}</div></div>`;
   }
   return (
-    renderToolbar(ws.counts, ws.resources) +
-    `<div class="tree">${layout.groups.map(renderModuleGroup).join("")}</div>` +
+    renderToolbar(ws.counts, ws.resources, layout.repeat.patterns.length > 0) +
+    renderRepeatedCard(ws, layout.repeat) +
+    `<div class="tree">${layout.groups.map((group) => renderModuleGroup(group, layout.repeat)).join("")}</div>` +
     `<div class="no-results">No resources match the current filter.</div>`
   );
+}
+
+/* ------------------------------------------------------------------ *
+ * repeated changes
+ * ------------------------------------------------------------------ */
+
+/** Rows of the Repeated changes card shown before the rest fold into "+N more". */
+const REPEAT_VISIBLE = 5;
+
+/** Fit `before → after` into a character budget, eliding the longer side first. */
+function fitInline(before: string, after: string, budget: number): [string, string] {
+  if (before.length + after.length <= budget) return [before, after];
+  const half = Math.floor(budget / 2);
+  if (before.length <= half) return [before, truncate(after, budget - before.length)];
+  if (after.length <= half) return [truncate(before, budget - after.length), after];
+  return [truncate(before, half), truncate(after, budget - half)];
+}
+
+/**
+ * Characters of each value the card draws behind a line it had to cut. The
+ * long form exists once per repeated change, not once per resource.
+ */
+const WHOLE_VALUE_LIMIT = 20000;
+
+/** A repeated change as an attribute row, and its one-line form in the card. */
+function repeatLine(change: RepeatedChange): { attr: AttrChange; line: string; cut: boolean } {
+  // A pattern never holds a sensitive or unknown value (see repeated.ts).
+  const attr: AttrChange = {
+    path: change.path,
+    segments: [],
+    kind: change.kind,
+    before: change.before,
+    after: change.after,
+    beforeSensitive: false,
+    afterSensitive: false,
+    unknown: false,
+    forcesReplacement: false,
+  };
+  // Always one line, in the inline budget of an attribute row; a value it had
+  // to cut is drawn in full, as the cards draw it, behind a disclosure.
+  const before = change.kind === "add" ? "" : formatValue(change.before);
+  const after = change.kind === "remove" ? "" : formatValue(change.after);
+  const [shortBefore, shortAfter] = fitInline(before, after, INLINE_VALUE_BUDGET);
+  return {
+    attr,
+    line: attrLine(attr, shortBefore, shortAfter, " rep-line"),
+    cut: shortBefore !== before || shortAfter !== after,
+  };
+}
+
+/**
+ * One repeated change: its diff line once, how many resources and modules
+ * share it, and a List button that filters the Changes tab down to them.
+ * `alike` says another change in the card draws the same line.
+ */
+function renderRepeatRow(
+  change: RepeatedChange,
+  { attr, line, cut }: ReturnType<typeof repeatLine>,
+  index: number,
+  resources: number,
+  modules: number,
+  alike: boolean,
+): string {
+  let whole = "";
+  if (cut) {
+    const shown = [change.kind === "add" ? undefined : change.before, change.kind === "remove" ? undefined : change.after];
+    const longer = shown.some(
+      (value) =>
+        value !== undefined &&
+        formatValue(value, { pretty: true, expand: true, maxLength: Infinity }).length > WHOLE_VALUE_LIMIT,
+    );
+    const label = longer ? `First ${WHOLE_VALUE_LIMIT} characters` : "Whole value";
+    whole = `<details class="rep-full"><summary>${label}</summary>${renderAttrRow(attr, false, WHOLE_VALUE_LIMIT)}</details>`;
+  }
+  const same = alike ? `<span class="rep-same">differs from a change shown alike</span>` : "";
+
+  const plural = (n: number, word: string) => `<b>${n}</b> ${word}${n === 1 ? "" : "s"}`;
+  return [
+    `<div class="rep-row">`,
+    `<div class="rep-diff">${line}${same}${whole}</div>`,
+    `<span class="rep-n">${plural(resources, "resource")} · ${plural(modules, "module")}</span>`,
+    // Actions on the change. Phase 4 adds "Mark reviewed" after List.
+    `<span class="rep-acts">`,
+    `<button type="button" class="icon-btn rep-list js-rep-list" data-rep-list="${index}" aria-pressed="false">`,
+    `List${sr(` the ${resources} resources changing ${change.path}`)}</button>`,
+    `</span>`,
+    `</div>`,
+  ].join("");
+}
+
+/** The card at the top of Changes listing each repeated change once; nothing when there are none. */
+function renderRepeatedCard(ws: WorkspaceReport, repeat: RepeatMatch): string {
+  const n = repeat.patterns.length;
+  if (n === 0) return "";
+  const lines = repeat.patterns.map(({ change }) => repeatLine(change));
+  // Changes that differ only past the cut draw the same line; each says so.
+  const drawn = new Map<string, number>();
+  for (const { line } of lines) drawn.set(line, (drawn.get(line) ?? 0) + 1);
+  const rows = repeat.patterns.map(({ change, members }, i) => {
+    const shape = lines[i] ?? repeatLine(change);
+    const modules = new Set(members.map((r) => ws.resources[r]?.module ?? "")).size;
+    return renderRepeatRow(change, shape, i, members.length, modules, (drawn.get(shape.line) ?? 0) > 1);
+  });
+  // "+1 more" would take as much room as the row it hides.
+  const shown = rows.length > REPEAT_VISIBLE + 1 ? REPEAT_VISIBLE : rows.length;
+  const capped = ws.resourcesTruncated
+    ? `<p class="rep-cap">Counted over the ${ws.resources.length} resources listed here, of ${ws.resourcesTruncated.total} in the plan.</p>`
+    : "";
+  return [
+    `<details class="rep-card" open>`,
+    `<summary class="rep-sum">`,
+    `<span class="chev">▶</span>`,
+    `<span class="rep-title">Repeated changes</span>`,
+    `<span class="badge">${n}${sr(n === 1 ? " change" : " changes")}</span>`,
+    `<span class="hint">Identical attribute changes, shown once. While Fold repeated changes is on, the cards of updates below leave them out.</span>`,
+    `</summary>`,
+    `<div class="rep-body">${capped}${rows.slice(0, shown).join("")}`,
+    shown < rows.length
+      ? `<details class="rep-more"><summary>+${rows.length - shown} more</summary>${rows.slice(shown).join("")}</details>`
+      : "",
+    `</div>`,
+    `</details>`,
+  ].join("");
 }
 
 function dataReadsTotal(ws: WorkspaceReport): number {
@@ -555,9 +757,10 @@ interface Placement {
   reads: Placed[];
 }
 
-/** Placement plus the module › type groups of the Changes tab. */
+/** Placement plus the module › type groups and the repeated rows of the Changes tab. */
 interface WorkspaceLayout extends Placement {
   groups: ModuleGroup[];
+  repeat: RepeatMatch;
 }
 
 /**
@@ -606,8 +809,12 @@ function placeResources(ws: WorkspaceReport, taken: Set<string>): Placement {
 function layoutWorkspaces(workspaces: readonly WorkspaceReport[], taken: Set<string>): WorkspaceLayout[] {
   const placements = workspaces.map((ws) => placeResources(ws, taken));
   return placements.map((placement, i) => {
-    const slug = workspaces[i]!.slug;
-    return { ...placement, groups: layoutChanges(placement.changes, (base) => anchorFor(slug, base, taken)) };
+    const ws = workspaces[i]!;
+    return {
+      ...placement,
+      groups: layoutChanges(placement.changes, (base) => anchorFor(ws.slug, base, taken)),
+      repeat: matchRepeated(ws.resources, ws.repeated ?? []),
+    };
   });
 }
 
@@ -763,6 +970,8 @@ function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout): string {
     providers: { count: (ws.providers ?? []).length, render: () => renderProvidersPanel(ws) },
   };
 
+  const foldRepeated = FOLD_REPEATED_BY_DEFAULT && layout.repeat.patterns.length > 0;
+
   // An empty section gets neither a tab nor a panel. Changes always exists, so
   // a link to a tab this plan does not have still lands somewhere.
   const shown = SECTION_TABS.filter((tab) => tab === "changes" || sections[tab].count > 0);
@@ -783,7 +992,9 @@ function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout): string {
   const panels = shown
     .map(
       (tab) =>
-        `<div class="tabpanel" role="tabpanel" id="${e(panelId(ws.slug, tab))}" aria-labelledby="${e(tabId(ws.slug, tab))}"` +
+        // Repeated rows fold with one class on the Changes panel, which the
+        // toolbar's toggle switches; the cards render the same either way.
+        `<div class="tabpanel${tab === "changes" && foldRepeated ? " fold-rep" : ""}" role="tabpanel" id="${e(panelId(ws.slug, tab))}" aria-labelledby="${e(tabId(ws.slug, tab))}"` +
         ` data-panel="${tab}" tabindex="0"${tab === "changes" ? "" : " hidden"}>${sections[tab].render()}</div>`,
     )
     .join("");

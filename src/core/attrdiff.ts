@@ -83,16 +83,26 @@ function kindOf(before: unknown, after: unknown): AttrKind {
   return "update";
 }
 
+/**
+ * Whether a row at `segments` holds a change that forces the replacement: the
+ * row is a replace path or sits inside one, or the row is a container emitted
+ * whole (its kind changed, or `maxDepth` stopped the walk) that holds one.
+ * Segments compare as text either way round, so a list index never misses a
+ * path that names it as a string; flagging too much is safe, too little hides
+ * the reason for a replacement.
+ */
 function replacePathMatches(
   segments: readonly (string | number)[],
   replacePaths: readonly (readonly (string | number)[])[],
 ): boolean {
-  return replacePaths.some(
-    (path) =>
-      path.length > 0 &&
-      path.length <= segments.length &&
-      path.every((seg, i) => String(seg) === String(segments[i])),
-  );
+  return replacePaths.some((path) => {
+    if (path.length === 0) return false;
+    const shared = Math.min(path.length, segments.length);
+    for (let i = 0; i < shared; i++) {
+      if (String(path[i]) !== String(segments[i])) return false;
+    }
+    return true;
+  });
 }
 
 /**
@@ -122,6 +132,7 @@ export function diffAttributes(
     b: JsonValue | undefined,
     a: JsonValue | undefined,
     unknown: boolean,
+    uSpec: ShadowSpec,
     bsSpec: ShadowSpec,
     asSpec: ShadowSpec,
   ): void => {
@@ -133,6 +144,9 @@ export function diffAttributes(
     // every nested leaf along with it.
     const bSensitive = shadowContainsTrue(bsSpec);
     const aSensitive = shadowContainsTrue(asSpec);
+    // The same for "known after apply": the row shows the container, but part
+    // of it is not known yet. Only set when true, so other rows keep their shape.
+    const partlyUnknown = !unknown && shadowContainsTrue(uSpec);
     attrs.push({
       path: pathToString(segments),
       segments: [...segments],
@@ -146,6 +160,7 @@ export function diffAttributes(
       beforeSensitive: bSensitive,
       afterSensitive: aSensitive,
       unknown,
+      ...(partlyUnknown ? { partlyUnknown: true } : {}),
       forcesReplacement: replacePathMatches(segments, replacePaths),
     });
   };
@@ -167,20 +182,20 @@ export function diffAttributes(
 
     // An unknown value is by definition not comparable, so it always renders.
     if (unknown) {
-      emit(segments, b, a, true, bsSpec, asSpec);
+      emit(segments, b, a, true, uSpec, bsSpec, asSpec);
       return;
     }
 
     // Sensitive subtrees are compared but never rendered. We still have the raw
     // values here, so an unchanged secret can be silently skipped.
     if (bSensitive || aSensitive) {
-      if (!deepEqual(b, a)) emit(segments, b, a, false, bsSpec, asSpec);
+      if (!deepEqual(b, a)) emit(segments, b, a, false, uSpec, bsSpec, asSpec);
       return;
     }
 
     const bothScalar = !isContainer(b) && !isContainer(a);
     if (bothScalar || depth >= maxDepth) {
-      if (!deepEqual(b, a)) emit(segments, b, a, false, bsSpec, asSpec);
+      if (!deepEqual(b, a)) emit(segments, b, a, false, uSpec, bsSpec, asSpec);
       return;
     }
 
@@ -238,7 +253,7 @@ export function diffAttributes(
       return;
     }
 
-    if (!deepEqual(b, a)) emit(segments, b, a, false, bsSpec, asSpec);
+    if (!deepEqual(b, a)) emit(segments, b, a, false, uSpec, bsSpec, asSpec);
   };
 
   // Walk each top level attribute separately so we can count the untouched ones.

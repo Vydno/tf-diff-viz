@@ -103,6 +103,20 @@ describe("parseCliArgs", () => {
     expect(parsed.terraformArgs).toEqual(["-var-file=dev.tfvars", "-target=aws_s3_bucket.a"]);
   });
 
+  it("takes a repeat threshold: the default, 0 for off, or a whole number from 2", () => {
+    const threshold = (...args: string[]) => {
+      const parsed = parseCliArgs([...args, "tfplan"]);
+      if (parsed === "help" || parsed === "version") throw new Error("unreachable");
+      return parsed.repeatThreshold;
+    };
+    expect(threshold()).toBe(5);
+    expect(threshold("--repeat-threshold", "0")).toBe(0);
+    expect(threshold("--repeat-threshold=12")).toBe(12);
+    expect(() => threshold("--repeat-threshold", "1")).toThrow(UsageError);
+    expect(() => threshold("--repeat-threshold", "lots")).toThrow(/must be 0 \(off\) or a whole number from 2/);
+    expect(() => threshold("--repeat-threshold=")).toThrow(/needs a value/);
+  });
+
   it("rejects combinations that cannot work", () => {
     expect(() => parseCliArgs([])).toThrow(/No plan given/);
     expect(() => parseCliArgs(["--run", "tfplan"])).toThrow(/takes no plan arguments/);

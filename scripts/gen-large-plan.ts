@@ -371,8 +371,11 @@ const MODULES: ModuleSpec[] = [
       },
       {
         type: "aws_secretsmanager_secret_version",
-        count: 4,
+        // More than the default repeat threshold, all updates, so the same
+        // sensitive change on each shows that a secret never forms a pattern.
+        count: 6,
         name: (i) => `db_${i}`,
+        action: () => "update",
         base: (i) => ({ secret_id: `arn:aws:secretsmanager:${REGION}:${ACCOUNT}:secret:db-${i}`, secret_string: "placeholder-not-a-secret" }),
         change: (after) => {
           after["secret_string"] = "placeholder-rotated";

@@ -79,6 +79,7 @@ tf-diff-viz --run --bin tofu --open
 | `--no-drift` | off | Exclude changes made outside terraform |
 | `--max-resources <n>` | `2000` | Cap on changed resources, and separately on data source reads |
 | `--max-attributes <n>` | `500` | Cap on attribute rows per resource |
+| `--repeat-threshold <n>` | `5` | An attribute change made identically to at least this many updated or replaced resources is listed once under Repeated changes and folded out of the cards of updates; `0` turns it off |
 | `--title <text>` | `Terraform plan` | Report heading |
 | `--theme <name>` | `terraform` | Colour theme the report opens with: `terraform`, `github` or `aws` |
 | `-q, --quiet` | off | Print only the output path, for scripting |
@@ -104,6 +105,16 @@ and replaces are open on arrival when there are at most 10 of them; with more,
 their cards start closed. Search covers addresses and attribute values, and
 filters work per action. Embedded JSON documents such as IAM policies are pretty
 printed, and shell scripts keep their line breaks instead of showing `\n`.
+
+An attribute change made the same way to at least five updated or replaced
+resources (`--repeat-threshold`) is listed once in a *Repeated changes* card
+at the top of Changes, with how many resources and modules share it; *List*
+filters the view down to those resources. *Fold repeated changes* is on by
+default: the cards of updates leave those rows out and say what they left out,
+and an update with nothing else to show is marked *only repeated changes*.
+Turn the toggle off to unfold them. A search shows the rows again while the
+box has text in it, and a printed report shows every row. The rows of a
+replacement are never folded.
 
 **Outputs** and **Drift** list changed outputs and the changes terraform found
 outside terraform during refresh. **Data reads** lists the data sources the plan
