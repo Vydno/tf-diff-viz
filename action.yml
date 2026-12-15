@@ -96,6 +96,10 @@ inputs:
     description: "Maximum number of attribute rows kept per resource."
     required: false
     default: "500"
+  repeat-threshold:
+    description: "An attribute change made identically to at least this many updated or replaced resources is listed once under Repeated changes in the HTML report, and folded out of their cards. 0 turns this off."
+    required: false
+    default: "5"
 
   pr-number:
     description: >-

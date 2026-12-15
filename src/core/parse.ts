@@ -1,5 +1,6 @@
 import { diffAttributes, shadowContainsTrue } from "./attrdiff";
 import { extractProviders } from "./providers";
+import { DEFAULT_REPEAT_THRESHOLD, findRepeatedChanges, normalizeRepeatThreshold } from "./repeated";
 import {
   SCHEMA_VERSION,
   emptyCounts,
@@ -68,6 +69,12 @@ export interface ParseOptions {
   includeDataSources?: boolean;
   /** Include refresh-detected drift. */
   includeDrift?: boolean;
+  /**
+   * Resources an attribute change has to repeat on to be listed as a repeated
+   * change: a whole number from 2, or 0 to turn detection off. Anything else
+   * falls back to the default, 5.
+   */
+  repeatThreshold?: number;
   now?: () => Date;
 }
 
@@ -214,6 +221,7 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
   const maxAttrs = options.maxAttrsPerResource ?? 500;
   const maxResources = options.maxResources ?? 2000;
   const includeDataSources = options.includeDataSources ?? false;
+  const repeatThreshold = normalizeRepeatThreshold(options.repeatThreshold ?? DEFAULT_REPEAT_THRESHOLD);
 
   const counts: Counts = emptyCounts();
   const all: ResourceChange[] = [];
@@ -267,6 +275,11 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
     counts,
     resources,
     dataReads,
+    // Over the resources kept, as validate.ts recomputes them from a model,
+    // so a report and its model read back render the same patterns. A value
+    // deep enough for validate.ts to cut joins none on either side (`stableJson`).
+    repeated: findRepeatedChanges(resources, repeatThreshold),
+    repeatThreshold,
     drift,
     outputs,
     providers: extractProviders(plan.configuration, plan.resource_changes),

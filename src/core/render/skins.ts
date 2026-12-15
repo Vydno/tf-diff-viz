@@ -315,7 +315,8 @@ const GITHUB_LAYOUT = String.raw`
 [data-skin="github"] .ws-link.active { background: rgba(129, 139, 152, 0.1); border-color: transparent; box-shadow: none; }
 [data-skin="github"] .ws-link.active::before { content: ""; position: absolute; left: -1px; top: 8px; bottom: 8px; width: 4px; border-radius: 6px; background: var(--accent); }
 [data-skin="github"] .module > h3 { font-family: var(--font-ui); font-size: 14px; color: var(--text); border-bottom: 1px solid var(--border); }
-[data-skin="github"] .grp > summary, [data-skin="github"] .grp > summary:hover { background: var(--surface-alt); }
+[data-skin="github"] .grp > summary, [data-skin="github"] .grp > summary:hover,
+[data-skin="github"] .rep-card > summary, [data-skin="github"] .rep-card > summary:hover { background: var(--surface-alt); }
 [data-skin="github"] .badge { border: none; background: rgba(129, 139, 152, 0.12); color: var(--text); font-weight: 500; border-radius: 2em; }
 [data-skin="github"] .seg { border-radius: 6px; background: var(--surface-alt); }
 [data-skin="github"] .seg button { color: var(--text); font-weight: 500; }
@@ -336,7 +337,8 @@ const AWS_LAYOUT = String.raw`
 [data-skin="aws"] .pill, [data-skin="aws"] .icon-btn { border: 2px solid var(--accent); background: var(--surface); color: var(--accent); font-weight: 700; border-radius: 20px; }
 [data-skin="aws"] .pill { padding: 3px 14px; font-size: 13px; }
 [data-skin="aws"] .pill:hover, [data-skin="aws"] .icon-btn:hover { background: var(--read-bg); }
-[data-skin="aws"] .pill[aria-pressed="true"] { background: var(--accent); color: var(--accent-contrast); }
+[data-skin="aws"] .pill[aria-pressed="true"],
+[data-skin="aws"] .icon-btn.rep-list[aria-pressed="true"] { background: var(--accent); color: var(--accent-contrast); }
 [data-skin="aws"] .topbar .icon-btn { border: 1px solid var(--topbar-border); background: transparent; color: var(--topbar-text); border-radius: 8px; }
 [data-skin="aws"] .topbar .icon-btn:hover { background: transparent; border-color: var(--topbar-muted); }
 [data-skin="aws"] .search { border-color: var(--border-strong); }
@@ -348,6 +350,7 @@ const AWS_LAYOUT = String.raw`
 [data-skin="aws"] .ws-link.active .name { color: var(--accent); font-weight: 700; }
 [data-skin="aws"] .module > h3 { font-family: var(--font-ui); font-size: 18px; font-weight: 700; color: var(--text); border-bottom: none; }
 [data-skin="aws"] .tree > .grp > summary .grp-name { font-family: var(--font-ui); font-size: 16px; font-weight: 700; }
+[data-skin="aws"] .rep-title { font-size: 16px; font-weight: 700; }
 [data-skin="aws"] .badge { border: none; background: none; padding: 0; color: var(--text-faint); font-size: 14px; font-weight: 400; }
 [data-skin="aws"] .seg { border: 2px solid var(--border-strong); border-radius: 20px; }
 [data-skin="aws"] .seg button { font-size: 13px; font-weight: 700; padding: 3px 14px; color: var(--text); }

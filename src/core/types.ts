@@ -59,6 +59,11 @@ export interface AttrChange {
   afterSensitive: boolean;
   /** After value is `(known after apply)`. */
   unknown: boolean;
+  /**
+   * The row shows a container of which some part is `(known after apply)`.
+   * Absent means false. Such a row never joins a repeated change.
+   */
+  partlyUnknown?: boolean;
   /** This attribute is listed in `change.replace_paths`. */
   forcesReplacement: boolean;
 }
@@ -131,6 +136,27 @@ export interface ProviderInstance {
   inferred: boolean;
 }
 
+/**
+ * One attribute changed the same way on many resources: same path, same kind,
+ * same value before and after. Built by `findRepeatedChanges` from the
+ * resources a report lists, never read from a model.
+ */
+export interface RepeatedChange {
+  path: string;
+  kind: AttrKind;
+  /** `undefined` means "absent", as on `AttrChange`. Never a sensitive or unknown value. */
+  before: JsonValue | undefined;
+  after: JsonValue | undefined;
+  /** Resources sharing the change, in plan order; at most `MAX_PATTERN_ADDRESSES`. */
+  addresses: string[];
+  /** Their modules, sorted, `""` for the root; at most `MAX_PATTERN_MODULES`. */
+  modules: string[];
+  /** How many resources share the change; `addresses` may list fewer. */
+  resourceCount: number;
+  /** How many modules they sit in; `modules` may list fewer. */
+  moduleCount: number;
+}
+
 export interface OutputChange {
   name: string;
   action: ChangeAction;
@@ -182,6 +208,14 @@ export interface WorkspaceReport {
    * comment, job summary, check run) lists `dataReads` after the changes.
    */
   dataReadsInMarkdown?: boolean;
+  /**
+   * Attribute changes shared by at least `repeatThreshold` of `resources`,
+   * most shared first. Empty in models written before repeated changes were
+   * detected.
+   */
+  repeated: RepeatedChange[];
+  /** Resources a change has to repeat on to be listed in `repeated`; 0 turns detection off. */
+  repeatThreshold: number;
   /** Out-of-band changes terraform detected during refresh. */
   drift: ResourceChange[];
   outputs: OutputChange[];

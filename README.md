@@ -117,8 +117,13 @@ destroys and replaces by address, and *Show only these* narrows the view to them
 Destroys and replaces are open on arrival when there are at most 10 of them.
 Live search covers addresses and attribute values, alongside filters per
 action, deep links and a light/dark theme. Embedded IAM policies are pretty
-printed and shell scripts keep their line breaks. Outputs, drift and data
-source reads each get a tab of their own.
+printed and shell scripts keep their line breaks. An attribute change made the
+same way to many resources, a tag added everywhere say, is listed once in a
+*Repeated changes* card with a *List* button that filters to those resources,
+and folded out of the cards of updates by default; an update with nothing else
+to show is marked *only repeated changes*. The toggle unfolds them, and search
+and print always show them. Outputs, drift and data source reads each get a
+tab of their own.
 
 *Providers* answers a question the directory name cannot: what does this root
 actually talk to? A terraform root is not bound to a cloud or a region — it can

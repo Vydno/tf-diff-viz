@@ -450,6 +450,131 @@ try {
     return out;
   }, BIG);
 
+  await open();
+  await check("repeated changes: fold toggle, List, pills and Clear", (h, slug) => {
+    const out = [];
+    const section = h.section(slug);
+    const panel = h.panel(slug);
+    const fold = panel.querySelector(".js-fold");
+    const rows = h.$$(".rep-row", panel);
+    if (!fold || rows.length === 0) return ["no Repeated changes card or fold toggle"];
+    const cards = h.$$(".res", panel);
+    const visible = () => cards.filter((c) => !c.hidden);
+    const display = (el) => getComputedStyle(el).display;
+    const folded = () => h.$$(".dl-rep", panel).every((r) => display(r) === "none") && h.$$(".rep-note", panel).every((n) => display(n) !== "none");
+    const unfolded = () => h.$$(".dl-rep", panel).every((r) => display(r) !== "none") && h.$$(".rep-note", panel).every((n) => display(n) === "none");
+
+    // Folded on arrival, and the toggle switches every card at once.
+    if (fold.getAttribute("aria-pressed") !== "true" || !folded()) out.push("not folded on arrival");
+    if (h.$$(".dl-rep", panel).length === 0) out.push("no folded rows in the fixture");
+    fold.click();
+    if (fold.getAttribute("aria-pressed") !== "false" || !unfolded()) out.push("toggle off did not show the rows");
+    fold.click();
+    if (fold.getAttribute("aria-pressed") !== "true" || !folded()) out.push("toggle on did not fold the rows");
+
+    const active = panel.querySelector(".rep-active");
+    const search = panel.querySelector(".search");
+    // The first row and one folded under "+N more", in module and flat view.
+    const picks = [0, rows.length - 1];
+    for (const mode of ["module", "flat"]) {
+      panel.querySelector(`[data-group="${mode}"]`).click();
+      for (const i of picks) {
+        const row = rows[i];
+        const list = row.querySelector(".js-rep-list");
+        const rep = list.getAttribute("data-rep-list");
+        const n = Number(row.querySelector(".rep-n b").textContent);
+        const has = (c) => (" " + (c.getAttribute("data-rep") ?? "") + " ").includes(` ${rep} `);
+        h.input(search, "zzz");
+        list.click();
+        const where = `${mode}/row ${i}`;
+        if (section.getAttribute("data-filter") !== `rep:${rep}`) out.push(`${where}: filter ${section.getAttribute("data-filter")}`);
+        if (search.value !== "") out.push(`${where}: search not cleared`);
+        if (visible().length !== n || visible().some((c) => !has(c))) out.push(`${where}: ${visible().length} shown, row says ${n}`);
+        if (!h.emptyGroupsHidden(panel)) out.push(`${where}: group visibility`);
+        if (list.getAttribute("aria-pressed") !== "true" || h.$$(".js-rep-list", panel).filter((b) => b.getAttribute("aria-pressed") === "true").length !== 1) out.push(`${where}: List not the one pressed`);
+        // The label spaces the parts out; the line draws them apart with CSS.
+        const bare = (el) => el.textContent.replace(/\s+/g, "");
+        const label = active.querySelector(".rep-active-what");
+        if (active.hidden || bare(label) !== bare(row.querySelector(".rep-line .dl-body"))) out.push(`${where}: active label "${label.textContent}"`);
+
+        // A pill narrows the listed resources by action and keeps the list.
+        const action = visible()[0].getAttribute("data-action");
+        const pill = panel.querySelector(`.pill[data-filter="${action}"]`);
+        pill.click();
+        const both = cards.filter((c) => has(c) && c.getAttribute("data-action") === action).length;
+        if (visible().length !== both || active.hidden) out.push(`${where}: pill ${action} shows ${visible().length}, want ${both}`);
+        // List again takes the change out and keeps the pill.
+        list.click();
+        if (section.getAttribute("data-filter") !== action || !active.hidden || list.getAttribute("aria-pressed") !== "false") out.push(`${where}: second List click left ${section.getAttribute("data-filter")}`);
+        pill.click();
+        // Clear, from the toolbar, drops the list alone.
+        list.click();
+        panel.querySelector(".js-rep-clear").click();
+        if (section.getAttribute("data-filter") !== "all" || !active.hidden || visible().length !== cards.length) out.push(`${where}: Clear left ${section.getAttribute("data-filter")}, ${visible().length} shown`);
+      }
+    }
+    panel.querySelector('[data-group="module"]').click();
+    if (!folded()) out.push("regrouping lost the fold");
+    return out;
+  }, BIG);
+
+  await check("repeated changes: a search pauses folding and leaves the toggle", (h, slug) => {
+    const out = [];
+    const panel = h.panel(slug);
+    const fold = panel.querySelector(".js-fold");
+    const search = panel.querySelector(".search");
+    const cards = h.$$(".res", panel);
+    const display = (el) => getComputedStyle(el).display;
+    // A closed card with a folded row, whose address finds few enough cards to open.
+    const address = (c) => c.querySelector(".addr").textContent.toLowerCase();
+    const hits = (q) => cards.filter((c) => (c.getAttribute("data-search") || "").includes(q)).length;
+    const card = cards.find((c) => c.querySelector(".dl-rep") && !c.open && hits(address(c)) <= 12);
+    if (!card) return ["no closed card with a folded row to search for"];
+    const rows = h.$$(".dl-rep", card);
+    const note = card.querySelector(".rep-note");
+    if (rows.some((r) => display(r) !== "none") || display(note) === "none") out.push("not folded before the search");
+    h.input(search, address(card));
+    if (!card.open || !h.ancestorsOpen(card, panel)) out.push("the search did not open the card");
+    if (!rows.every((r) => r.checkVisibility())) out.push("folded rows stay hidden while searching");
+    if (display(note) !== "none") out.push("fold note shown while searching");
+    if (fold.getAttribute("aria-pressed") !== "true" || !panel.classList.contains("fold-rep")) out.push("the search changed the toggle");
+    h.escape(search);
+    if (search.value !== "") out.push("Escape did not clear the search");
+    if (rows.some((r) => display(r) !== "none") || display(note) === "none") out.push("folding did not resume after the search");
+    if (fold.getAttribute("aria-pressed") !== "true") out.push("clearing the search changed the toggle");
+    card.open = false;
+    return out;
+  }, BIG);
+
+  // Paper: the print stylesheet alone, then with the client's beforeprint.
+  await cdp("Emulation.setEmulatedMedia", { media: "print" });
+  await check("print shows every repeated row, pattern and whole value", (h, slug) => {
+    const out = [];
+    const panel = h.panel(slug);
+    const seen = (el) => el.checkVisibility();
+    const missing = (what, list) => {
+      const n = list.filter((el) => !seen(el)).length;
+      if (list.length === 0 || n > 0) out.push(`${what}: ${n} of ${list.length} not printed`);
+    };
+    const reps = h.$$(".dl-rep", panel);
+    const patterns = h.$$(".rep-row", panel);
+    const notes = () => h.$$(".rep-note", panel).filter(seen).length;
+    missing("repeated rows, stylesheet only", reps);
+    if (notes() > 0) out.push(`${notes()} fold notes printed`);
+    const closed = h.$$("details:not([open])");
+    window.dispatchEvent(new Event("beforeprint"));
+    if (h.$$("details:not([open])").length > 0) out.push("beforeprint left folds closed");
+    missing("repeated rows", reps);
+    missing("repeated changes in the card", patterns);
+    if (h.$$(".rep-full > .dl", panel).some((el) => !seen(el))) out.push("a whole value is not printed");
+    if (notes() > 0) out.push(`${notes()} fold notes printed`);
+    window.dispatchEvent(new Event("afterprint"));
+    const now = h.$$("details:not([open])");
+    if (now.length !== closed.length || now.some((d, i) => d !== closed[i])) out.push("afterprint did not close the folds it opened");
+    return out;
+  }, BIG);
+  await cdp("Emulation.setEmulatedMedia", { media: "" });
+
   for (const hash of ["", "#prod/outputs"]) {
     await open(hash);
     await key("Tab", "Tab", 9);

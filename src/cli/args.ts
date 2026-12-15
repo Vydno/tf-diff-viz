@@ -1,3 +1,4 @@
+import { parseRepeatThreshold } from "../core/repeated";
 import { parseSkin, type Skin } from "../core/render/skins";
 import { parseArgs } from "node:util";
 import { basename, dirname, resolve } from "node:path";
@@ -22,6 +23,8 @@ export interface CliOptions {
   includeDrift: boolean;
   maxResources: number;
   maxAttributes: number;
+  /** Resources a change has to repeat on to be listed once; 0 is off. */
+  repeatThreshold: number;
   title: string;
   theme: Skin;
   quiet: boolean;
@@ -56,6 +59,10 @@ Options
       --no-drift         Exclude changes made outside terraform.
       --max-resources <n>   Default: 2000
       --max-attributes <n>  Default: 500
+      --repeat-threshold <n>
+                         List an attribute change made identically to at least
+                         this many resources once, and fold it out of their
+                         cards. 0 turns it off. Default: 5
       --title <text>     Report heading. Default: Terraform plan
       --theme <name>     terraform, github or aws. Default: terraform
   -q, --quiet            Only print the output path.
@@ -99,6 +106,15 @@ function positiveInt(raw: string | undefined, fallback: number, name: string): n
   return value;
 }
 
+function repeatThreshold(raw: string | undefined): number {
+  if (raw !== undefined && raw.trim() === "") throw new UsageError("--repeat-threshold needs a value.");
+  try {
+    return parseRepeatThreshold(raw, "--repeat-threshold");
+  } catch (error) {
+    throw new UsageError((error as Error).message);
+  }
+}
+
 export function parseCliArgs(argv: readonly string[]): CliOptions | "help" | "version" {
   // Everything after a bare `--` belongs to terraform, not to us.
   const separator = argv.indexOf("--");
@@ -121,6 +137,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions | "help" | "ve
         "no-drift": { type: "boolean", default: false },
         "max-resources": { type: "string" },
         "max-attributes": { type: "string" },
+        "repeat-threshold": { type: "string" },
         title: { type: "string" },
         theme: { type: "string" },
         quiet: { type: "boolean", short: "q", default: false },
@@ -179,6 +196,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions | "help" | "ve
     includeDrift: values["no-drift"] !== true,
     maxResources: positiveInt(values["max-resources"] as string | undefined, 2000, "max-resources"),
     maxAttributes: positiveInt(values["max-attributes"] as string | undefined, 500, "max-attributes"),
+    repeatThreshold: repeatThreshold(values["repeat-threshold"] as string | undefined),
     title: (values.title as string | undefined) ?? "Terraform plan",
     theme: parseSkin(values.theme as string | undefined),
     quiet: values.quiet === true,
