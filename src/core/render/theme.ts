@@ -1339,3 +1339,104 @@ ${SKIN_LAYOUTS}
 `,
   false,
 );
+
+/**
+ * The Modules tab's rules, for a report that has the tab: appended to the
+ * stylesheet, so a report without a Modules tab carries none of them.
+ */
+export const MODULES_STYLESHEET = stripComments(
+  String.raw`
+/* ---------- Modules tab ---------- */
+
+.mt-sum { margin: 0 0 12px; font-size: 13px; color: var(--text-muted); }
+.mt-sum b { color: var(--text); font-weight: 600; }
+.mt-major-l { margin: 6px 0 0; padding: 0; list-style: none; }
+.mt-major-l > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; min-width: 0; }
+.mt-major code, .mt-table code { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+.mt-addr { font-weight: 600; }
+.mt-ver { overflow-wrap: anywhere; min-width: 0; }
+.mt-more { margin: 6px 0 0; }
+.mt-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; }
+.mt-tools > .mt-bar { flex: 0 1 auto; min-width: 0; }
+.mt-tools > .seg { margin-left: auto; flex: none; }
+/* A narrow screen scrolls the table inside its frame, never the page. The
+   frame holds the table's screen-reader text too, which is positioned. */
+.mt-scroll { position: relative; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.mt-table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 13px; }
+.mt-table th, .mt-table td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+.mt-table tbody tr:last-child > * { border-bottom: none; }
+.mt-table thead th { font-size: 12px; font-weight: 600; color: var(--text-muted); background: var(--surface-alt); white-space: nowrap; }
+.mr-mod { font-weight: 400; font-family: var(--font-mono); font-size: 12.5px; min-width: calc(18ch + 20px); }
+.mr-addr { font-weight: 600; overflow-wrap: anywhere; }
+a.mr-addr { color: var(--link); }
+span.mr-addr { color: var(--text); }
+.mr-tree { margin-right: 6px; color: var(--text-muted); }
+.mr-note { display: block; margin-top: 3px; font-family: var(--font-ui); font-size: 11.5px; font-weight: 400; color: var(--text-muted); }
+.mr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: 11.5px; color: var(--text-muted); }
+.mr-form { padding: 0 7px; border: 1px solid var(--border-strong); border-radius: 2em; line-height: 16px; }
+.mr-meta code { font-size: 11.5px; color: var(--text); }
+.mr-none { color: var(--text-muted); }
+.mr-code { color: var(--text); }
+.mr-ver { font-weight: 600; }
+.mr-bsrc { display: block; margin-bottom: 4px; font-size: 11.5px; color: var(--text-muted); }
+.mr-base .mr-ref { font-size: 11.5px; color: var(--text-muted); }
+.mr-res { white-space: nowrap; }
+.mr-tally { display: inline-flex; flex-wrap: wrap; gap: 0 8px; font-family: var(--font-mono); font-size: 12px; }
+/* A status in words; the colour only repeats it. */
+.mb {
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid currentColor;
+  border-radius: 2em;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.mb-major, .mb-major-down, .mb-removed { color: var(--delete); }
+.mb-minor, .mb-minor-down { color: var(--update); }
+.mb-patch, .mb-patch-down { color: var(--read); }
+.mb-added { color: var(--create); }
+.mb-version-changed, .mb-ref-changed, .mb-source-changed { color: var(--replace); }
+.mt-none { padding: 20px; text-align: center; color: var(--text-muted); }
+.mt-foot { margin: 14px 0 0; padding: 12px 14px; list-style: none; font-size: 12px; color: var(--text-muted); background: var(--surface-alt); border-radius: var(--radius); overflow-wrap: anywhere; }
+.mt-foot > li + li { margin-top: 4px; }
+.mt-foot b { color: var(--text); font-weight: 600; }
+.mt-foot code { font-family: var(--font-mono); font-size: 11.5px; color: var(--text); overflow-wrap: anywhere; }
+.mr-con { min-width: calc(17ch + 20px); }
+.mr-v .mr-none { white-space: nowrap; }
+/* The tree: a level of indent per level of nesting, and the address of the
+   module a row is nested in read out but not drawn, as the row above it
+   says it. Flat, or a row whose ancestor a filter hides, draws it whole. */
+.mt-table:not(.mt-flat) .mr:not(.mr-up) .mr-anc {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.mt-table.mt-flat .mr-tree, .mt-table .mr-up .mr-tree { display: none; }
+.mt-table:not(.mt-flat) .mr-d1:not(.mr-up) > .mr-mod { padding-left: 26px; }
+.mt-table:not(.mt-flat) .mr-d2:not(.mr-up) > .mr-mod { padding-left: 42px; }
+.mt-table:not(.mt-flat) .mr-d3:not(.mr-up) > .mr-mod { padding-left: 58px; }
+.mt-table:not(.mt-flat) .mr-d4:not(.mr-up) > .mr-mod { padding-left: 74px; }
+.mt-table:not(.mt-flat) .mr-d5:not(.mr-up) > .mr-mod { padding-left: 90px; }
+.mt-table:not(.mt-flat) .mr-d6:not(.mr-up) > .mr-mod { padding-left: 106px; }
+.mt-table:not(.mt-flat) .mr-d7:not(.mr-up) > .mr-mod { padding-left: 122px; }
+.mt-table:not(.mt-flat) .mr-d8:not(.mr-up) > .mr-mod { padding-left: 138px; }
+
+@media print {
+  /* Modules: every row the page holds, whatever the filter; no controls. */
+  .mt-tools, .mt-none { display: none !important; }
+  .mt-table tr[hidden] { display: table-row !important; }
+  .mt-scroll { overflow: visible; }
+  .mt-table { min-width: 0; }
+}
+`,
+  false,
+);

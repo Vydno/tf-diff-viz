@@ -211,6 +211,29 @@ can read back the same: an address that long is never matched to a planned
 change, in a fresh plan either, and its drift shows *Drift detected* with no
 link.
 
+The Modules tab's `modules.json` files come from the pull request's
+workspace, so they are read as untrusted data too: only when given, at most
+4 MiB and 100,000 entries, each entry checked (a string `Key` of at most 1,024
+characters, a `Source` and `Version` of bounded length), duplicate keys
+refused. An entry whose key is not module call names joined by dots, or starts
+with `test.` with no configuration call at its path, is left out and only
+counted: its key and source are never shown or kept. Terraform's `Dir`, a path
+on the runner, is never kept. In a model, the tab's rows are rebuilt like
+everything else: at most 2,000, keys that are not module call names dropped,
+and so are `test.` keys without a configuration call; the source form, base
+status, semver class, resource counts and the count of rows only in base worked
+out again from the row's own sources and versions and the model's resources,
+never taken as stated (only a list cut at 2,000 rows has its total, and how
+many rows past the cut are only in base, read from the model, at most the rows
+it only counts); the counts of entries left out read only as whole numbers up
+to 100,000. A registry page link is built only from `modules.json`'s
+own `Source` and `Version`, only when that `Source` is on
+`registry.terraform.io`: exactly
+`registry.terraform.io/<namespace>/<name>/<provider>` checked against the
+registry's syntax, and a strict semver `Version`, each part percent-encoded, on
+`https://registry.terraform.io`. No other host, OpenTofu's included, gets a
+link.
+
 Report links are never taken from a model. The aggregate action builds every
 "open the report" link from its own `base-url` input, and omits the links when
 `base-url` is not set, so a pull request cannot make the comment or the check

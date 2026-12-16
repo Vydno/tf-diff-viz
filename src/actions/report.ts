@@ -3,6 +3,8 @@ import { createClient } from "../gh/api";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 
+import type { ModulesInput } from "../core/modules";
+import { readManifest } from "../core/modules-file";
 import { parsePlan } from "../core/parse";
 import { parseRepeatThreshold } from "../core/repeated";
 import { decide, parseFailOn } from "../core/policy";
@@ -59,6 +61,25 @@ function exportOutputs(report: WorkspaceReport, outDir: string): void {
   core.setOutput("summary", changeSentence(counts));
 }
 
+/**
+ * `modules-json`, and `base-modules-json` to compare it with: read only when
+ * given, relative to the working directory of the step like `plan`. A file
+ * given that cannot be read or is not a modules.json fails the step.
+ */
+async function modulesInput(): Promise<ModulesInput | undefined> {
+  const path = stringInput("modules-json");
+  const basePath = stringInput("base-modules-json");
+  if (path === "") {
+    if (basePath !== "") {
+      throw new Error('Input "base-modules-json" is compared with "modules-json", so it needs "modules-json" too.');
+    }
+    return undefined;
+  }
+  const manifest = await readManifest(path, 'Input "modules-json"');
+  if (basePath === "") return { manifest };
+  return { manifest, base: await readManifest(basePath, 'Input "base-modules-json"') };
+}
+
 async function run(): Promise<void> {
   const planPath = core.getInput("plan", { required: true });
   const workingDirectory = stringInput("working-directory");
@@ -76,6 +97,9 @@ async function run(): Promise<void> {
     workingDirectory ||
     basename(process.cwd());
 
+  // Read before the plan, so a wrong path fails before terraform runs.
+  const modules = await modulesInput();
+
   core.info(`Reading plan ${planPath} for "${label}".`);
   const plan = await loadPlan(planPath, {
     workingDirectory: workingDirectory || undefined,
@@ -92,6 +116,7 @@ async function run(): Promise<void> {
     maxAttrsPerResource: numberInput("max-attributes", 500),
     maxResources: numberInput("max-resources", 2000),
     repeatThreshold: repeatThresholdInput(),
+    ...(modules ? { modules } : {}),
     meta: {
       repo: runContext.slug,
       sha: runContext.headSha,

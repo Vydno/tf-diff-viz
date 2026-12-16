@@ -1,0 +1,21 @@
+{
+  "Modules": [
+    { "Key": "", "Source": "", "Dir": "." },
+    { "Key": "cdn", "Source": "git::https://git.example.com/acme-fixtures/tf-cdn.git?ref=v1.2.0", "Dir": ".terraform/modules/cdn" },
+    {
+      "Key": "dns",
+      "Source": "registry.terraform.io/acme-fixtures/route53/aws",
+      "Version": "3.1.2",
+      "Dir": ".terraform/modules/dns"
+    },
+    { "Key": "dns.records", "Source": "./records", "Dir": ".terraform/modules/dns/records" },
+    { "Key": "edge_cache", "Source": "./modules/edge-cache", "Dir": "modules/edge-cache" },
+    {
+      "Key": "queue",
+      "Source": "registry.terraform.io/acme-fixtures/sqs/aws",
+      "Version": "4.3.0",
+      "Dir": ".terraform/modules/queue"
+    },
+    { "Key": "tags", "Source": "../shared/tags", "Dir": "../shared/tags" }
+  ]
+}

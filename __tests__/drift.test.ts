@@ -32,6 +32,7 @@ import {
 import { pathToString } from "../src/core/util";
 import { sanitizeWorkspaceReport } from "../src/core/validate";
 import { generateLargePlan } from "../scripts/gen-large-plan";
+import { growth } from "./scaling";
 
 /* ------------------------------------------------------------------ *
  * building blocks
@@ -278,21 +279,31 @@ describe("driftOutcome", () => {
     }
   });
 
-  it("is linear: 20,000 drift entries of 50 attributes", () => {
-    const planned: ResourceChange[] = [];
-    const drift: ResourceChange[] = [];
-    for (let i = 0; i < 20_000; i++) {
-      const rows = (side: string) => Array.from({ length: 50 }, (_, j) => attr(["tags", `${side}${j}`, j]));
-      planned.push(res(`aws_thing.r${i}`, "update", rows("p")));
-      drift.push(res(`aws_thing.r${i}`, "update", rows("d")));
-    }
-    const started = performance.now();
-    const index = plannedChanges(planned);
-    const cache = new Map();
-    const out = drift.map((d) => driftOutcome(d, index, NONE, cache));
-    expect(performance.now() - started).toBeLessThan(3_000);
+  it("is linear: 1,250 and 10,000 drift entries of 50 attributes", () => {
+    let out: DriftOutcome[] = [];
+    const prepare = (n: number) => {
+      const planned: ResourceChange[] = [];
+      const drift: ResourceChange[] = [];
+      for (let i = 0; i < n; i++) {
+        const rows = (side: string) => Array.from({ length: 50 }, (_, j) => attr(["tags", `${side}${j}`, j]));
+        planned.push(res(`aws_thing.r${i}`, "update", rows("p")));
+        drift.push(res(`aws_thing.r${i}`, "update", rows("d")));
+      }
+      return () => {
+        const index = plannedChanges(planned);
+        const cache = new Map();
+        out = drift.map((d) => driftOutcome(d, index, NONE, cache));
+      };
+    };
+    // 10,000 entries once take about as long as 1,250 entries eight times
+    // (a ratio near 1), however busy the machine. Looking each address up by
+    // going through the planned changes in turn gives over 2 here, and
+    // more the longer the lists.
+    const { ratio } = growth(prepare, 1_250, 8);
+    expect(ratio).toBeLessThan(1.6);
+    expect(out).toHaveLength(10_000);
     expect(new Set(out)).toEqual(new Set(["untouched"]));
-  });
+  }, 60_000);
 });
 
 describe("back to the value before the drift", () => {

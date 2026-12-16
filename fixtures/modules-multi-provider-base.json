@@ -1,0 +1,26 @@
+{
+  "Modules": [
+    { "Key": "", "Source": "", "Dir": "." },
+    { "Key": "cdn", "Source": "git::https://git.example.com/acme-fixtures/tf-cdn.git?ref=v1.1.0", "Dir": ".terraform/modules/cdn" },
+    {
+      "Key": "dns",
+      "Source": "registry.terraform.io/acme-fixtures/route53/aws",
+      "Version": "2.4.0",
+      "Dir": ".terraform/modules/dns"
+    },
+    { "Key": "dns.records", "Source": "./records", "Dir": ".terraform/modules/dns/records" },
+    {
+      "Key": "legacy_vpn",
+      "Source": "registry.terraform.io/acme-fixtures/vpn-gateway/aws",
+      "Version": "3.7.0",
+      "Dir": ".terraform/modules/legacy_vpn"
+    },
+    {
+      "Key": "queue",
+      "Source": "registry.terraform.io/acme-fixtures/sqs/aws",
+      "Version": "4.1.5",
+      "Dir": ".terraform/modules/queue"
+    },
+    { "Key": "tags", "Source": "../shared/tags", "Dir": "../shared/tags" }
+  ]
+}

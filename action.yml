@@ -100,6 +100,21 @@ inputs:
     description: "An attribute change made identically to at least this many updated or replaced resources is listed once under Repeated changes in the HTML report, and folded out of their cards. 0 turns this off."
     required: false
     default: "5"
+  modules-json:
+    description: >-
+      Path to the `.terraform/modules/modules.json` that `terraform init` wrote
+      for this plan's root module, e.g. `infra/.terraform/modules/modules.json`.
+      Adds a Modules tab listing every module call with its source, constraint
+      and installed version. Empty for none: there is then no Modules tab.
+    required: false
+    default: ""
+  base-modules-json:
+    description: >-
+      Path to the same file from a `terraform init` of the base branch. The
+      Modules tab then compares each module's version with it and flags major
+      upgrades. Needs `modules-json`.
+    required: false
+    default: ""
 
   pr-number:
     description: >-

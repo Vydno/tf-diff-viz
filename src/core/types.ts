@@ -260,6 +260,106 @@ export interface UnchangedOutput {
   size?: number;
 }
 
+/**
+ * Source address forms the Modules tab tells apart, by syntax only
+ * (modules.ts `sourceForm` holds the exact rules).
+ */
+export const SOURCE_FORMS = ["registry", "git", "local", "other"] as const;
+export type SourceForm = (typeof SOURCE_FORMS)[number];
+
+/**
+ * How a module compares with the same key in the base `modules.json`
+ * (modules.ts `moduleStatus` holds the exact rules). Only with a base file.
+ */
+export const MODULE_STATUSES = ["same", "version-changed", "ref-changed", "source-changed", "added", "removed"] as const;
+export type ModuleStatus = (typeof MODULE_STATUSES)[number];
+
+/**
+ * The first of MAJOR, MINOR and PATCH that differs between two strict semver
+ * versions, and whether the new one is lower (modules.ts `versionBump`).
+ */
+export const VERSION_BUMPS = ["major", "minor", "patch", "major-down", "minor-down", "patch-down"] as const;
+export type VersionBump = (typeof VERSION_BUMPS)[number];
+
+/** Actions a module's changing resources are counted by, in display order. */
+export const MODULE_TALLY_ACTIONS = ["create", "update", "replace", "delete", "forget"] as const;
+export type ModuleTally = Record<(typeof MODULE_TALLY_ACTIONS)[number], number>;
+
+/** One `Modules[]` entry of a `modules.json`, as written; its `Dir` is never kept. */
+export interface ModuleEntry {
+  source: string;
+  /** Absent when the entry has none (terraform writes one for registry modules). */
+  version?: string;
+}
+
+/** A `module` block of the plan's configuration (`module_calls`). */
+export interface ModuleCall {
+  /** `source` as written; absent when the call has none, or `long` dropped it. */
+  source?: string;
+  /** `version_constraint` as written; absent when the call has none. */
+  constraint?: string;
+  /** A source or constraint longer than `MAX_STRING` was dropped, never cut. */
+  long?: true;
+}
+
+/**
+ * One row of the Modules tab: a module path, by the `Key` terraform writes in
+ * `modules.json` (`eks.kms` for `module.eks.module.kms`), with what each file
+ * says about it. At least one of `installed`, `call` and `base` is set.
+ */
+export interface ModuleRow {
+  key: string;
+  /** The entry of `modules.json`; absent when it has none for this key. */
+  installed?: ModuleEntry;
+  /** The call in the plan's configuration; absent when it is not there. */
+  call?: ModuleCall;
+  /** The entry of the base `modules.json`; absent without one, or when it has none. */
+  base?: ModuleEntry;
+  /*
+   * Derived from the fields above and the report's resources by modules.ts,
+   * and derived again by validate.ts from a model: never taken as stated.
+   */
+  /** Of the source shown (`shownSource`); absent when there is none. */
+  form?: SourceForm;
+  /** The `ref=` of the source shown, when it is a git source with exactly one. */
+  ref?: string;
+  /** The same of the base entry's source. */
+  baseRef?: string;
+  status?: ModuleStatus;
+  bump?: VersionBump;
+  /** Resources in `resources` at this module, its instances, or a module nested in either. */
+  changing: ModuleTally;
+}
+
+export interface ModulesReport {
+  /** In module path order, parents before what is nested in them; at most `MAX_MODULE_ROWS`. */
+  rows: ModuleRow[];
+  /** Rows before `MAX_MODULE_ROWS` cut the list; more than `rows` only when it did. */
+  total: number;
+  /**
+   * Of `total`, the rows only the base `modules.json` has (status removed):
+   * not modules of this plan, so counted apart from the rest. Absent at 0.
+   */
+  baseOnly?: number;
+  /** A base `modules.json` was given: rows carry statuses against it. */
+  base: boolean;
+  /** The plan has `configuration.root_module`, so a row without `call` is not in it. */
+  configuration: boolean;
+  /** The configuration was read only to `MAX_CALL_DEPTH` levels and `MAX_CALLS` calls. */
+  configCut?: boolean;
+  /** Module calls in the configuration whose name is not a terraform name: not listed. */
+  oddCalls?: number;
+  /**
+   * Entries of the `modules.json` left out, only counted (modules.ts
+   * `keyKind`): keys starting with `test.`, which `terraform init` writes for
+   * `terraform test` runs, that no configuration call matches; and keys that
+   * are not module call names joined by dots. Absent at 0. The base file's
+   * are left out without a count.
+   */
+  testEntries?: number;
+  oddEntries?: number;
+}
+
 /** Provenance of the run, used for report headers and comment links. */
 export interface ReportMeta {
   repo?: string;
@@ -328,6 +428,12 @@ export interface WorkspaceReport {
   meta: ReportMeta;
   /** Set when the resource list itself was capped. */
   resourcesTruncated?: { shown: number; total: number };
+  /**
+   * Module calls, from a `modules.json` given at generation time (`--modules`,
+   * `modules-json`), the plan's configuration and an optional base file.
+   * Absent without one, and in models written before modules were read.
+   */
+  modules?: ModulesReport;
 }
 
 export interface AggregateReport {

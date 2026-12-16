@@ -19,11 +19,12 @@ import { matchRepeated, type RepeatMatch } from "../repeated";
 import { ACTION_GLYPH, ACTION_TITLE, ACTION_VERB, formatValue } from "./format";
 import { renderCardBody } from "./card";
 import { driftPageBudget, renderDriftPanels } from "./drift";
+import { moduleCount, modulesPageBudget, renderModulesPanels } from "./modules";
 import { type Budget, pageBudget } from "./longvalue";
 import { type OutputEntry, type OutputsBudget, layoutOutputs, outputsPageBudget, renderOutputsPanel } from "./outputs";
 import { INLINE_VALUE_BUDGET, attrLine, renderAddress, renderAttrRow, renderChips, sr } from "./rows";
 import { changeSentence } from "./markdown";
-import { CLIENT_SCRIPT } from "./client";
+import { CLIENT_SCRIPT, CLIENT_SCRIPT_MODULES } from "./client";
 import {
   TALLY_ACTIONS,
   attrCounts,
@@ -37,7 +38,7 @@ import {
   type Tally,
   type TypeGroup,
 } from "./groups";
-import { STYLESHEET } from "./theme";
+import { MODULES_STYLESHEET, STYLESHEET } from "./theme";
 
 export interface HtmlOptions {
   /** Document title; defaults to "Terraform plan". */
@@ -884,6 +885,7 @@ function renderWorkspace(
   page: Budget,
   outputsBudget: OutputsBudget,
   driftPanel: string,
+  modulesPanel: string,
 ): string {
   const sub: string[] = [];
   if (ws.directory) sub.push(`<span>dir <code>${e(ws.directory)}</code></span>`);
@@ -910,9 +912,10 @@ function renderWorkspace(
     // tab shows unchanged ones too, but only beside a change.
     outputs: { count: ws.outputs.length, render: () => renderOutputsPanel(ws, outputs, outputsBudget) },
     drift: { count: ws.drift.length, render: () => driftPanel },
-    // Module calls are not in the model yet, so this tab stays hidden until
-    // they are: give it a count and a renderer then.
-    modules: { count: 0, render: () => "" },
+    // Only with a modules.json given at generation time: the plan's
+    // configuration alone never adds the tab. Counts the plan's modules,
+    // listed or not; rows only in the base file are counted apart, in the tab.
+    modules: { count: modulesPanel === "" ? 0 : moduleCount(ws.modules!), render: () => modulesPanel },
     // Like Changes, the tab counts every read in the plan, so it matches the
     // "to read" stat even when the list was capped; an empty list hides it.
     "data-reads": { count: dataReadsTotal(ws), render: () => renderDataReads(ws, layout.reads, page) },
@@ -922,8 +925,10 @@ function renderWorkspace(
   const foldRepeated = FOLD_REPEATED_BY_DEFAULT && layout.repeat.patterns.length > 0;
 
   // An empty section gets neither a tab nor a panel. Changes always exists, so
-  // a link to a tab this plan does not have still lands somewhere.
-  const shown = SECTION_TABS.filter((tab) => tab === "changes" || sections[tab].count > 0);
+  // a link to a tab this plan does not have still lands somewhere. Modules
+  // exists whenever it has a row: one only in the base file is a row, but no
+  // module of this plan, so the tab may count 0.
+  const shown = SECTION_TABS.filter((tab) => tab === "changes" || (tab === "modules" ? modulesPanel !== "" : sections[tab].count > 0));
 
   const tabs = shown
     .map((tab) => {
@@ -1141,14 +1146,25 @@ function cspHash(content: string): string {
  * inline code, no forms, no framing of other documents. Even if some plan value
  * slipped past escaping, the browser would refuse to run it.
  */
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'none'",
-  `script-src ${cspHash(CLIENT_SCRIPT)}`,
-  `style-src ${cspHash(STYLESHEET)}`,
-  "img-src data:",
-  "base-uri 'none'",
-  "form-action 'none'",
-].join("; ");
+function contentSecurityPolicy(script: string, style: string): string {
+  return [
+    "default-src 'none'",
+    `script-src ${cspHash(script)}`,
+    `style-src ${cspHash(style)}`,
+    "img-src data:",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+}
+
+const CONTENT_SECURITY_POLICY = contentSecurityPolicy(CLIENT_SCRIPT, STYLESHEET);
+
+/**
+ * A report with a Modules tab carries that tab's rules and script as well;
+ * one without carries neither. Still one stylesheet and one script.
+ */
+const MODULES_STYLE = STYLESHEET + MODULES_STYLESHEET;
+const MODULES_CSP = contentSecurityPolicy(CLIENT_SCRIPT_MODULES, MODULES_STYLE);
 
 export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): string {
   const title = options.title ?? "Terraform plan";
@@ -1175,6 +1191,12 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
   const driftHtml = renderDriftPanels(driftOf, driftPageBudget(driftOf.length));
   const driftPanels = report.workspaces.map(() => "");
   driftOf.forEach((d, k) => (driftPanels[d.i] = driftHtml[k]!));
+  // Modules too, from a budget of their own; only a workspace with modules data has the tab.
+  const modulesOf = report.workspaces.flatMap((ws, i) => ((ws.modules?.total ?? 0) > 0 ? [{ i, ws, groups: layouts[i]!.groups }] : []));
+  const modulesHtml = renderModulesPanels(modulesOf, modulesPageBudget(modulesOf.length));
+  const modulesPanels = report.workspaces.map(() => "");
+  modulesOf.forEach((m, k) => (modulesPanels[m.i] = modulesHtml[k]!));
+  const anyModules = modulesPanels.some((panel) => panel !== "");
   const anyChanges = layouts.some((layout) => layout.changes.length > 0);
   const anyOutputs = outputPanels > 0;
   const anyDrift = layouts.some((layout) => layout.drift.length > 0);
@@ -1184,7 +1206,7 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     `<html lang="en" data-theme="light" data-skin="${e(skin)}">`,
     `<head>`,
     `<meta charset="utf-8">`,
-    `<meta http-equiv="Content-Security-Policy" content="${e(CONTENT_SECURITY_POLICY)}">`,
+    `<meta http-equiv="Content-Security-Policy" content="${e(anyModules ? MODULES_CSP : CONTENT_SECURITY_POLICY)}">`,
     `<meta name="referrer" content="no-referrer">`,
     `<meta name="viewport" content="width=device-width, initial-scale=1">`,
     `<meta name="robots" content="noindex, nofollow">`,
@@ -1192,7 +1214,7 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     // Inline favicon: reports are often opened from disk or a bare bucket,
     // where a /favicon.ico request would just 404 in the console.
     `<link rel="icon" href="data:image/svg+xml,${FAVICON}">`,
-    `<style>${STYLESHEET}</style>`,
+    `<style>${anyModules ? MODULES_STYLE : STYLESHEET}</style>`,
     `</head>`,
     `<body>`,
     // Before the sidebar, which can hold thousands of tab stops.
@@ -1209,11 +1231,11 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     `<div class="app">`,
     renderSidebar(report.workspaces, layouts),
     `<main id="${MAIN_ID}" tabindex="-1">${multi ? renderWorkspacePicker(report.workspaces) : ""}` +
-      `${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!, outputs[i]!, report.meta ?? {}, page, outputsBudget, driftPanels[i]!)).join("")}` +
+      `${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!, outputs[i]!, report.meta ?? {}, page, outputsBudget, driftPanels[i]!, modulesPanels[i]!)).join("")}` +
       `${anyChanges || anyOutputs || anyDrift ? renderKeys(anyChanges, anyOutputs, anyDrift) : ""}</main>`,
     `</div>`,
     `<footer>Generated by <strong>tf-diff-viz</strong>${options.version ? ` ${e(options.version)}` : ""} · ${e(report.generatedAt)} · sensitive values are redacted before this file is written.</footer>`,
-    `<script>${CLIENT_SCRIPT}</script>`,
+    `<script>${anyModules ? CLIENT_SCRIPT_MODULES : CLIENT_SCRIPT}</script>`,
     `</body>`,
     `</html>`,
   ].join("\n");

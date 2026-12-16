@@ -10,9 +10,10 @@
 import { createHash } from "node:crypto";
 import { parsePlan } from "../src/core/parse";
 import { renderHtml } from "../src/core/render/html";
-import { CLIENT_SCRIPT } from "../src/core/render/client";
-import { STYLESHEET } from "../src/core/render/theme";
+import { CLIENT_SCRIPT, CLIENT_SCRIPT_MODULES } from "../src/core/render/client";
+import { MODULES_STYLESHEET, STYLESHEET } from "../src/core/render/theme";
 import { sanitizeWorkspaceReport } from "../src/core/validate";
+import { parseManifest } from "../src/core/modules";
 import { addCounts, emptyCounts, type AggregateReport, type ReportMeta } from "../src/core/types";
 
 /** Each one breaks out of a different context: text, attribute, raw text element, URL, template. */
@@ -74,6 +75,14 @@ const NOT_RENDERED_VERBATIM = new Set([
   "meta.runUrl",
   "model.reportUrl",
 ]);
+
+/**
+ * What must never leave the Modules reader: terraform's directory on the
+ * runner (`Dir`), and what a model claims about a row that the rebuild works
+ * out again (status, bump, source form) or refuses (a key that is not a
+ * module call name). Checked below never to reach a page or a written model.
+ */
+const NEVER_SHOWN = `XSS-NEVER${BREAKERS.join("")}`;
 
 const unchanged = { after_unknown: {}, before_sensitive: {}, after_sensitive: {}, replace_paths: [] };
 
@@ -286,6 +295,16 @@ function plan(): unknown {
       },
     },
     configuration: {
+      root_module: {
+        module_calls: {
+          hostile: {
+            source: hostile("module.call-source"),
+            version_constraint: hostile("module.call-constraint"),
+            module: {},
+          },
+          consul: { source: "hashicorp/consul/aws", version_constraint: short("module.call-registry-constraint"), module: {} },
+        },
+      },
       provider_config: {
         [hostile("provider.key")]: {
           name: hostile("provider.name"),
@@ -300,6 +319,39 @@ function plan(): unknown {
         },
       },
     },
+  };
+}
+
+/**
+ * A `modules.json` and a base one whose free text is hostile. A key that is
+ * not module call names, or a `test.` key no configuration call matches, is
+ * left out and only counted, so its payload must never be shown; a version is
+ * at most 256 characters, so it gets the short one. The registry module has a
+ * major version change, so the banner and its registry link are drawn too.
+ */
+function modulesFiles(): { manifest: ReturnType<typeof parseManifest>; base: ReturnType<typeof parseManifest> } {
+  const file = (entries: object[]) => parseManifest(JSON.stringify({ Modules: entries }), "modules.json");
+  return {
+    manifest: file([
+      { Key: "", Source: "", Dir: "." },
+      // The call's source is the one shown, so this Source is only compared with the base's.
+      { Key: "hostile", Source: "./hostile", Version: short("module.version"), Dir: NEVER_SHOWN },
+      { Key: "consul", Source: "registry.terraform.io/hashicorp/consul/aws", Version: "2.0.0", Dir: NEVER_SHOWN },
+      { Key: "git", Source: `git::https://example.com/x.git?ref=${short("module.ref")}`, Dir: ".terraform/modules/git" },
+      { Key: "unlisted", Source: hostile("module.unlisted-source"), Dir: ".terraform/modules/unlisted" },
+      // Left out, only counted: a `terraform test` run's entry, and a key that is no call names.
+      { Key: `test.${NEVER_SHOWN}`, Source: NEVER_SHOWN, Version: "1.0.0", Dir: NEVER_SHOWN },
+      { Key: NEVER_SHOWN, Source: NEVER_SHOWN, Dir: NEVER_SHOWN },
+    ]),
+    base: file([
+      { Key: "hostile", Source: hostile("module.base-source"), Version: short("module.base-version") },
+      { Key: "consul", Source: "registry.terraform.io/hashicorp/consul/aws", Version: "1.0.0" },
+      { Key: "git", Source: `git::https://example.com/x.git?ref=${short("module.base-ref")}` },
+      { Key: "gone", Source: hostile("module.removed-source"), Version: short("module.removed-version") },
+      // Left out without a count.
+      { Key: `test.${NEVER_SHOWN}`, Source: NEVER_SHOWN },
+      { Key: `${NEVER_SHOWN}.x`, Source: NEVER_SHOWN },
+    ]),
   };
 }
 
@@ -324,6 +376,7 @@ function buildReport(): { report: AggregateReport; title: string; version: strin
     workspace: hostile("workspace"),
     meta: meta("meta"),
     includeDataSources: true,
+    modules: modulesFiles(),
   });
 
   // The aggregate action: a model read back from an artifact the pull request
@@ -341,6 +394,26 @@ function buildReport(): { report: AggregateReport; title: string; version: strin
     outputs: [{ name: hostile("model.unchanged-name"), sensitive: false, kind: "string", size: 3, type: short("model.unchanged-type") }],
   };
   (model["drift"] as Record<string, unknown>[])[0]!["outcome"] = CLAIMED_OUTCOME;
+  // A model's Modules rows: every string is free text, and derived values
+  // (status, bump, form, counts) are worked out again, never taken as given.
+  const modules = model["modules"] as { rows: Record<string, unknown>[]; oddEntries?: unknown };
+  // A count of entries left out that is not a count: read as none.
+  modules.oddEntries = NEVER_SHOWN;
+  modules.rows.push(
+    { key: NEVER_SHOWN, installed: { source: NEVER_SHOWN } },
+    {
+      key: "fromModel",
+      installed: { source: "./from-model", version: short("model.module-version") },
+      call: { source: hostile("model.module-call-source"), constraint: hostile("model.module-constraint") },
+      base: { source: hostile("model.module-base-source"), version: short("model.module-base-version") },
+      status: NEVER_SHOWN,
+      bump: NEVER_SHOWN,
+      form: NEVER_SHOWN,
+      changing: { create: NEVER_SHOWN, update: 1e9 },
+      Dir: NEVER_SHOWN,
+    },
+    { key: "fromModelOnly", installed: { source: hostile("model.module-source"), version: short("model.module-only-version") } },
+  );
   const aggregated = sanitizeWorkspaceReport(model);
 
   const workspaces = [direct, aggregated];
@@ -399,8 +472,12 @@ function check(html: string): { failures: string[]; tags: number; attributes: nu
   const style = between(html, "<style>", "</style>");
   const script = between(html, "<script>", "</script>");
   if (!csp) failures.push("no Content-Security-Policy meta tag");
-  if (!style || style.body !== STYLESHEET) failures.push("the <style> element does not hold exactly STYLESHEET");
-  if (!script || script.body !== CLIENT_SCRIPT) failures.push("the <script> element does not hold exactly CLIENT_SCRIPT");
+  // A report with a Modules tab adds that tab's rules and script, and only then.
+  const modules = html.includes('data-tab="modules"');
+  const stylesheet = modules ? STYLESHEET + MODULES_STYLESHEET : STYLESHEET;
+  const clientScript = modules ? CLIENT_SCRIPT_MODULES : CLIENT_SCRIPT;
+  if (!style || style.body !== stylesheet) failures.push(`the <style> element does not hold exactly ${modules ? "STYLESHEET + MODULES_STYLESHEET" : "STYLESHEET"}`);
+  if (!script || script.body !== clientScript) failures.push(`the <script> element does not hold exactly ${modules ? "CLIENT_SCRIPT_MODULES" : "CLIENT_SCRIPT"}`);
   if (csp && style && !csp.includes(`style-src ${sha256(style.body)}`)) failures.push("style-src hash does not match the <style> element");
   if (csp && script && !csp.includes(`script-src ${sha256(script.body)}`)) failures.push("script-src hash does not match the <script> element");
   if (csp && /unsafe-|\*/.test(csp)) failures.push(`the policy allows too much: ${csp}`);
@@ -562,6 +639,29 @@ inDrift("drift.address", `data-dr="touched"><summary><span class="chev">`);
 const outcomes = report.workspaces.map((ws) => ws.drift[0]?.outcome);
 if (outcomes.some((o) => o !== "touched")) failures.push(`drift outcomes ${JSON.stringify(outcomes)}, expected the plan's "touched" in each workspace`);
 if (pages.some((page) => page.includes("XSS-OUTCOME"))) failures.push("an outcome a model claimed reached the page");
+if (pages.some((page) => page.includes("XSS-NEVER"))) failures.push("a Modules Dir, or a row's claimed status, bump or form, reached the page");
+for (const ws of report.workspaces) {
+  if (JSON.stringify(ws).includes("XSS-NEVER")) failures.push(`workspace ${ws.slug}: the model kept a Dir or a claimed Modules value`);
+  if (!ws.modules) failures.push(`workspace ${ws.slug}: no Modules block, so the Modules tab was not tested`);
+}
+// The Modules tab: the banner names the major change and links its registry
+// page, and every planted Modules surface was drawn inside the panel itself.
+{
+  const panels = [...html.matchAll(/<div class="tabpanel" role="tabpanel" id="[^"]*--panel-modules"[\s\S]*?(?=<div class="tabpanel"|<\/section>)/g)].map((m) => m[0]);
+  if (panels.length !== report.workspaces.length) failures.push(`expected a Modules panel per workspace, found ${panels.length}`);
+  for (const panel of panels) {
+    if (!panel.includes('href="https://registry.terraform.io/modules/hashicorp/consul/aws/2.0.0"')) failures.push("a Modules panel has no registry link for the major change");
+    if (!panel.includes("banner danger mt-major")) failures.push("a Modules panel has no major-version banner");
+    const test = '<div class="banner">1 <code>modules.json</code> entry with a <code>test.…</code> key left out (written for <code>terraform test</code> runs).</div>';
+    if (!panel.includes(test)) failures.push("a Modules panel does not count the test entry it left out");
+  }
+  const odd = '<div class="banner">1 <code>modules.json</code> entry left out: its key is not module call names joined by dots.</div>';
+  if (!panels[0]?.includes(odd)) failures.push("the fresh Modules panel does not count the entry whose key is no call names");
+  if (panels[1]?.includes(odd)) failures.push("a model's count that is not a count reached the page");
+  for (const s of [...surfaces].filter((x) => x.startsWith("module.") || x.startsWith("model.module-"))) {
+    if (!panels.some((panel) => panel.includes(`XSS[${s}]`))) failures.push(`surface "${s}" never reached a Modules panel`);
+  }
+}
 
 // The Outputs tab: each surface in the place it is drawn.
 const inOutputs = (s: string, needle: RegExp, page = html) => {

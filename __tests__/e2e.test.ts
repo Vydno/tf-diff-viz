@@ -193,6 +193,46 @@ describe("bundled actions", () => {
       expect(missing.stdout).toContain("Plan file not found");
     });
 
+    it("adds a Modules tab from modules-json, compared with base-modules-json", () => {
+      const run = runAction(REPORT_BUNDLE, {
+        plan: join(ROOT, "fixtures", "plan-multi-provider.json"),
+        label: "platform",
+        "modules-json": join(ROOT, "fixtures", "modules-multi-provider.json"),
+        "base-modules-json": join(ROOT, "fixtures", "modules-multi-provider-base.json"),
+        check: "false",
+        "out-dir": "out",
+      });
+      expect(run.status).toBe(0);
+      const html = readFileSync(join(run.workdir, "out", "index.html"), "utf8");
+      expect(html).toContain('data-tab="modules"');
+      expect(html).toContain("Major version change");
+      const model = readFileSync(join(run.workdir, "out", "tf-diff-viz.json"), "utf8");
+      expect(JSON.parse(model).modules.rows).toHaveLength(7);
+      expect(model).not.toMatch(/"Dir"|\.terraform\/modules\//);
+    });
+
+    it("has no Modules tab without modules-json, and reads paths from the step's directory", () => {
+      expect(readFileSync(join(result.workdir, "out", "index.html"), "utf8")).not.toContain('data-tab="modules"');
+      const workdir = mkdtempSync(join(tmpdir(), "tfdv-mod-"));
+      copyFileSync(join(ROOT, "fixtures", "modules-multi-provider.json"), join(workdir, "modules.json"));
+      const run = runAction(REPORT_BUNDLE, { plan: join(ROOT, "fixtures", "plan-multi-provider.json"), "modules-json": "modules.json", check: "false", "out-dir": "out" }, workdir);
+      expect(run.status).toBe(0);
+      expect(readFileSync(join(workdir, "out", "index.html"), "utf8")).toContain('data-tab="modules"');
+    });
+
+    it("fails the step on a modules file it was given but cannot use", () => {
+      const plan = join(ROOT, "fixtures", "plan-multi-provider.json");
+      const missing = runAction(REPORT_BUNDLE, { plan, "modules-json": "nope.json", check: "false" });
+      expect(missing.status).toBe(1);
+      expect(missing.stdout).toContain('Input "modules-json": file not found: nope.json');
+      const invalid = runAction(REPORT_BUNDLE, { plan, "modules-json": plan, check: "false" });
+      expect(invalid.status).toBe(1);
+      expect(invalid.stdout).toMatch(/Input "modules-json" \(.*plan-multi-provider\.json\) has no `Modules` array/);
+      const alone = runAction(REPORT_BUNDLE, { plan, "base-modules-json": join(ROOT, "fixtures", "modules-multi-provider-base.json"), check: "false" });
+      expect(alone.status).toBe(1);
+      expect(alone.stdout).toContain('needs "modules-json" too');
+    });
+
     it("explains a state file mistaken for a plan", () => {
       const wrong = runAction(REPORT_BUNDLE, {
         plan: join(ROOT, "fixtures", "state-not-plan.json"),
@@ -201,6 +241,25 @@ describe("bundled actions", () => {
       expect(wrong.status).toBe(1);
       expect(wrong.stdout).toContain("looks like terraform state");
     });
+  });
+
+  it("aggregates a leg's Modules tab from its model, with no input of its own", () => {
+    const workdir = mkdtempSync(join(tmpdir(), "tfdv-agg-mod-"));
+    const legDir = join(workdir, "reports", "platform");
+    mkdirSync(legDir, { recursive: true });
+    const leg = runAction(REPORT_BUNDLE, {
+      plan: join(ROOT, "fixtures", "plan-multi-provider.json"),
+      label: "platform",
+      "modules-json": join(ROOT, "fixtures", "modules-multi-provider.json"),
+      check: "false",
+      "out-dir": "out",
+    });
+    copyFileSync(join(leg.workdir, "out", "tf-diff-viz.json"), join(legDir, "tf-diff-viz.json"));
+    const run = runAction(AGGREGATE_BUNDLE, { "reports-dir": "reports", "out-dir": "site", comment: "none", check: "false" }, workdir);
+    expect(run.status).toBe(0);
+    const html = readFileSync(join(workdir, "site", "index.html"), "utf8");
+    expect(html).toContain('data-tab="modules"');
+    expect(html).toContain("module.queue");
   });
 
   describe("aggregate", () => {

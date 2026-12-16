@@ -24,6 +24,9 @@ import {
   type DriftOutcome,
   type JsonKind,
   type JsonValue,
+  type ModuleCall,
+  type ModuleEntry,
+  type ModulesReport,
   type OutputChange,
   type ProviderInstance,
   type ProviderSetting,
@@ -33,6 +36,7 @@ import {
   type WorkspaceReport,
 } from "./types";
 import { driftOutcomes } from "./drift";
+import { MAX_MANIFEST_ENTRIES, MAX_MODULE_ROWS, MAX_VERSION_CHARS, finishModules, isModuleKey, type RawModuleRow } from "./modules";
 import { outputName, pruneUnknown } from "./outputs";
 import { findRepeatedChanges, normalizeRepeatThreshold } from "./repeated";
 import { safeHttpUrl, slugify, truncate } from "./util";
@@ -386,6 +390,7 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
   const dataReads = resources(input["dataReads"]);
   const repeatThreshold = normalizeRepeatThreshold(input["repeatThreshold"]);
   const unchanged = unchangedOutputs(input["unchangedOutputs"]);
+  const modules = modulesBlock(input["modules"], changes);
 
   return {
     schema: input["schema"],
@@ -417,7 +422,88 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
     ...(reportUrl ? { reportUrl } : {}),
     meta: meta(input["meta"]),
     ...(truncated ? { resourcesTruncated: truncated } : {}),
+    ...(modules ? { modules } : {}),
   };
+}
+
+/** A `modules.json` entry as a model states it; `null` for one the report action could not have written. */
+function moduleEntry(value: unknown): ModuleEntry | undefined | null {
+  if (value === undefined) return undefined;
+  if (!isBag(value) || typeof value["source"] !== "string" || value["source"].length > MAX_STRING) return null;
+  const version = value["version"];
+  if (version === undefined || version === "") return { source: value["source"] };
+  if (typeof version !== "string" || version.length > MAX_VERSION_CHARS) return null;
+  return { source: value["source"], version };
+}
+
+/** A configuration call as a model states it; a text over `MAX_STRING` is dropped, as a fresh plan drops it. */
+function moduleCall(value: unknown): ModuleCall | undefined | null {
+  if (value === undefined) return undefined;
+  if (!isBag(value)) return null;
+  const out: ModuleCall = {};
+  for (const field of ["source", "constraint"] as const) {
+    const text = value[field];
+    if (text === undefined || text === "") continue;
+    if (typeof text !== "string") return null;
+    if (text.length > MAX_STRING) out.long = true;
+    else out[field] = text;
+  }
+  if (value["long"] === true) out.long = true;
+  return out;
+}
+
+/** A count of `modules.json` entries: a whole number no larger than a file may hold, else 0. */
+function entries(value: unknown): number {
+  const n = count(value);
+  return n <= MAX_MANIFEST_ENTRIES ? n : 0;
+}
+
+/**
+ * The Modules tab's rows as a model states them, rebuilt: each row's own
+ * facts read field by field, and everything derived from them (source form,
+ * refs, status, version class, resources changing) worked out again by
+ * modules.ts from those facts and the rebuilt resources, never taken as
+ * stated. A row the report action could not have written is dropped: a key
+ * that is not call names joined by dots, a `test.` key without a
+ * configuration call (modules.ts `keyKind` leaves those out), a second row
+ * for a key, a side of the wrong shape or over its length cap (a cut value
+ * could make two different sources look the same), or no side at all. The
+ * counts of entries left out are read as whole numbers up to the most a
+ * `modules.json` holds, anything else as 0. Fields the model adds are not
+ * read, `Dir` and links among them.
+ */
+function modulesBlock(value: unknown, changes: readonly ResourceChange[]): ModulesReport | undefined {
+  if (!isBag(value) || !Array.isArray(value["rows"])) return undefined;
+  const base = value["base"] === true;
+  const seen = new Set<string>();
+  const rows: RawModuleRow[] = [];
+  for (const item of value["rows"].slice(0, MAX_MODULE_ROWS)) {
+    if (!isBag(item)) continue;
+    const key = item["key"];
+    if (typeof key !== "string" || !isModuleKey(key) || seen.has(key)) continue;
+    const installed = moduleEntry(item["installed"]);
+    const call = moduleCall(item["call"]);
+    const baseSide = base ? moduleEntry(item["base"]) : undefined;
+    if (installed === null || call === null || baseSide === null || (!installed && !call && !baseSide)) continue;
+    if (key.startsWith("test.") && !call) continue;
+    seen.add(key);
+    rows.push({ key, ...(installed ? { installed } : {}), ...(call ? { call } : {}), ...(baseSide ? { base: baseSide } : {}) });
+  }
+  const flags = {
+    base,
+    configuration: value["configuration"] === true,
+    configCut: value["configCut"] === true,
+    oddCalls: count(value["oddCalls"]),
+    testEntries: entries(value["testEntries"]),
+    oddEntries: entries(value["oddEntries"]),
+  };
+  // The model's own counts are believed only for a list as long as a fresh one cut at the cap.
+  const cut = value["rows"].length >= MAX_MODULE_ROWS;
+  const stated = {
+    total: cut ? Math.max(count(value["total"]), value["rows"].length) : 0,
+    baseOnly: cut ? count(value["baseOnly"]) : 0,
+  };
+  return finishModules(rows, flags, changes, stated);
 }
 
 /**

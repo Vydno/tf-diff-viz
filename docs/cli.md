@@ -79,6 +79,8 @@ tf-diff-viz --run --bin tofu --open
 | `--no-drift` | off | Exclude changes made outside terraform |
 | `--max-resources <n>` | `2000` | Cap on changed resources, and separately on data source reads |
 | `--max-attributes <n>` | `500` | Cap on attribute rows per resource |
+| `--modules <path>` | | The `.terraform/modules/modules.json` that `terraform init` wrote for the plan's root, relative to the current directory: adds the Modules tab. One plan only |
+| `--base-modules <path>` | | The same file from a run on the base branch, to compare versions with. Needs `--modules` |
 | `--repeat-threshold <n>` | `5` | An attribute change made identically to at least this many updated or replaced resources is listed once under Repeated changes and folded out of the cards of updates; `0` turns it off |
 | `--title <text>` | `Terraform plan` | Report heading |
 | `--theme <name>` | `terraform` | Colour theme the report opens with: `terraform`, `github` or `aws` |
@@ -88,10 +90,103 @@ tf-diff-viz --run --bin tofu --open
 open "$(tf-diff-viz tfplan --quiet)"
 ```
 
+## The Modules tab
+
+`--modules .terraform/modules/modules.json` adds a Modules tab for the one plan
+it is given with; without it there is no tab, and the report and `--json` model
+are exactly what they would be. `--base-modules` takes the same file from the
+base branch: run `terraform init` there (or `terraform get`, which installs
+only modules) and keep its `.terraform/modules/modules.json`.
+
+```bash
+tf-diff-viz tfplan --modules .terraform/modules/modules.json --base-modules base-modules.json
+```
+
+Both paths are relative to the current directory, also with `-C`. A file given
+that cannot be used stops the run with a message naming it, before any plan is
+read or made. A key alone never does: see *Left out* below.
+
+One row per module, in module path order, as a tree (`eks` › `eks.kms`) or a
+flat list:
+
+- **Module** — a key of `modules.json`, shown as a module address
+  (`module.eks.module.kms`). A call in the plan's configuration
+  (`configuration.root_module.module_calls`, and the calls nested in each
+  module) that `modules.json` has no key for is listed too, marked *not in
+  modules.json*; with a base file, so is a key only the base has, as
+  *removed*.
+- **Left out** — `terraform init` also writes an entry for the module of each
+  `run { module { … } }` block in a `terraform test` file, keyed
+  `test.<test directory, with dots for slashes>.<file name>.<run name>`
+  (`test.tests.01_basic.setup`): no module call, and not always call names.
+  An entry whose key starts with `test.` is left out, unless the plan's
+  configuration has a module call at that path (a root module call may be
+  named `test`, and is then listed as any other). Without a configuration
+  block in the plan, entries whose key starts with `test.` are left out:
+  `terraform init` writes those for `terraform test` runs, and a call named
+  `test` cannot be told from them. An entry whose key is not module call names
+  joined by dots is left out too. A note above the table counts each kind:
+  *N `modules.json` entries with `test.…` keys left out (written for
+  `terraform test` runs).* and *M `modules.json` entries left out: their keys
+  are not module call names joined by dots.* In the base file such entries
+  are left out the same way, without a count, so none is ever *removed*.
+- **Source** — as written in the configuration; for a module not in it,
+  `modules.json`'s `Source`, which terraform may have written in another form.
+  Its form is read from the syntax alone: *local* starts with `./` or `../`;
+  *git* starts with `git::`, `git@`, `github.com/` or `bitbucket.org/`;
+  *registry* is `<namespace>/<name>/<provider>`, optionally after a hostname and
+  before `//<subdirectory>`; anything else is *other*. A git source's single
+  `ref=` argument is shown as written, as a git reference: never read as a
+  version.
+- **Constraint** — the call's `version_constraint`, as written.
+- **Version** — `modules.json`'s `Version`, as written, or *no version in
+  modules.json* when its entry has none. Terraform writes one for a module
+  installed from a registry; a local or git module has none, a git source's
+  `ref=` included.
+- **On base** (with a base file) — the base file's `Source` and `Version` for
+  the same key, compared as text: *same*, *version changed*, *source changed*,
+  *ref changed* (the sources differ only in their `ref=`), *added* (the base
+  has no such key) or *removed* (only the base has it, and the configuration
+  has no such call). A version change between two strict semver versions
+  (`MAJOR.MINOR.PATCH`, optional leading `v`, pre-release and build) is classed
+  *major*, *minor* or *patch* by the first number that differs, or *… down*
+  when the new number is lower; any other version change has no class.
+- **Resources changing** — the resources in the Changes tab whose module
+  address is this module, one of its instances (`module.a[0]`,
+  `module.a["k"]`) or a module nested in either, counted by action, with a link
+  to the module's group in Changes.
+
+With a base file, a banner names each module whose version changed by a major
+number, with its resources changing, a link to it in Changes and its page on
+`registry.terraform.io`, only when `modules.json`'s `Source` is on
+`registry.terraform.io`: built from that entry's own `Source` and `Version`
+alone, never from the configuration's source, for a `Source` of exactly
+`registry.terraform.io/<namespace>/<name>/<provider>` (no subdirectory) and a
+strict semver `Version`, as
+`https://registry.terraform.io/modules/<namespace>/<name>/<provider>/<version>`
+without a leading `v`. Any other host gets no link, OpenTofu's
+`registry.opentofu.org` included. The word is *major version change*: nothing
+is said about what changed in the module.
+
+The tab's count, the heading and the summary count the plan's modules: the
+rows with a `modules.json` entry or a configuration call. The rows only in the
+base file are counted apart (*6 modules: 2 registry · 1 git · 3 local, and 1
+only in base*); the *All* filter lists both, so it counts 7. A workspace whose
+only rows are only in base still has the tab, counting 0; one with no row at
+all (every entry left out, no call) has none.
+
+Filters, as buttons with counts: *All*; with a base file, *Changed vs base*
+(every status but *same*, *removed* included) and *Major* (a major version
+change, up or down); and *No version* (the modules whose `modules.json` entry
+has no `Version`, a git module pinned by `ref=` among them), when there is
+one. *Tree* and *Flat* only change how the rows are drawn. The tab's footnote
+states these definitions in the report itself.
+
 ## What you are looking at
 
-Each workspace has a row of tabs: Changes, Outputs, Drift, Data reads and
-Providers, each with a count. A tab whose section is empty is left out; Changes
+Each workspace has a row of tabs: Changes, Outputs, Drift, Modules (only with
+`--modules`, see [above](#the-modules-tab)), Data reads and Providers, each
+with a count. A tab whose section is empty is left out; Changes
 is always there. A link of the form `#<workspace>/<tab>` opens that tab.
 
 **Changes** is the plan itself, folded by module, then resource type, then
