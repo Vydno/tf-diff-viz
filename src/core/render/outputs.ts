@@ -489,10 +489,10 @@ function renderRow(attr: AttrChange, pathHtml: string, spend: Spend, describedBy
   const long = longValueOf(attr);
   if (long) {
     const note = longNote(spend);
-    if (note) return renderAttrRow(attr, false, undefined, pathHtml, { exact: true, note });
+    if (note) return renderAttrRow(attr, false, undefined, pathHtml, { note });
     return `<div class="dl ${kindClassOf(attr)} dl-lv">${renderLongValue(attr, long, [spend.long, spend.page.long], attrGlyph(attr), pathHtml, describedBy)}</div>`;
   }
-  return renderAttrRow(attr, false, undefined, pathHtml, { exact: true });
+  return renderAttrRow(attr, false, undefined, pathHtml);
 }
 
 /** Characters kept free for the fold around a key's rows: its name, cut at `PATH_CHARS`, and its note. */

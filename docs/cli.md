@@ -167,7 +167,7 @@ repeated one. Groups, outline nodes and the sidebar's progress box count what
 is reviewed, the box adds *Next unreviewed* and *Destructive first*, and *Hide
 reviewed* in the toolbar takes reviewed cards, and groups with nothing else to
 show, out of view. Keyboard: `j`/`k` next and previous card (in Outputs, next
-and previous output), `[`/`]` next and
+and previous output; in Drift, next and previous row), `[`/`]` next and
 previous group, `o` open or close, `v` mark the card, `Shift+V` mark the
 module, `n` next unreviewed, `/` search; a switch in the shortcut legend at
 the end of the page turns these off and is remembered. Marks are kept in the browser per repository,
@@ -224,7 +224,62 @@ detail keeps its row with *No detail* and the reason, and a banner counts the
 outputs not drawn at all. A report keeps at most 2,000 outputs left alone, and
 a banner says when there were more.
 
-**Drift** lists the changes terraform found outside terraform during refresh.
+**Drift** lists the changes terraform found outside terraform during refresh
+(`resource_drift`), one row per resource: its action, address, the drifted
+top-level attributes, provider and type, and a badge that says what this
+plan's own changes (`resource_changes`) do at the same address. The badge is
+read off the plan's two lists and nothing else; it never says why a change is
+or is not planned, because the plan does not say whether `ignore_changes`, a
+provider default or anything else is behind it. The outcomes, in the words the
+tab uses:
+
+| Badge | When |
+|---|---|
+| *Planned change touches this* | The drift is an update, the plan has an update or replace for the address, and at least one drifted attribute path equals, contains or lies inside a path that planned change changes (paths compared segment by segment). The planned value may be a third one. |
+| *Planned change does not touch these attributes* | The plan has an update or replace for the address, and no drifted path overlaps a path it changes. |
+| *No change planned for this resource* | The drift is an update and the address is not in the plan's resource changes, or is a no-op there. |
+| *Deleted outside terraform; create planned* | Refresh found the resource deleted, and the plan creates the same address. |
+| *Deleted outside terraform; no change planned* | Refresh found the resource deleted, and the plan has no change for the address. |
+| *Planned change: destroy* (or *create*, *replace*, …) | The plan has a change of another kind for the address. |
+| *Drifted attributes not all in this report* | As *does not touch*, but the list of drifted attributes was cut, so the rest cannot be ruled out. |
+| *Planned change not fully in this report (attributes cut)* | As *does not touch*, but the planned change's attribute list was cut. |
+| *Drifted and planned attributes not all in this report* | As *does not touch*, but both attribute lists were cut. |
+| *Overlap not known* | As *does not touch*, but an attribute row's path text does not match its path segments, so that row is not compared. |
+| *Planned change not in this report (list cut at N)* | The resource list in this report was cut at N (`--max-resources`, or a report file holding more than the 20,000 resources the aggregate step keeps) and the address is not in what is left. |
+| *Drift detected* | Anything else: a data source, drift of a deposed object, a planned change at the address that is for a deposed object, an address two planned changes claim, an address of 4,096 characters or more (a report file keeps no longer string, so such an address is never matched), an update with no attribute rows, or a report written before outcomes were kept. |
+
+A row that the plan touches links to the planned change's card (*See planned
+change in Changes*) and says how it touches the drift, in one of two ways.
+Where a planned path is the drifted attribute or lies inside it, the row says
+the planned change *also changes* that attribute. Where the plan lists a
+whole value above the drifted attribute as one change (a sensitive value, or
+one known only after apply, for example), the row names that planned path and
+the drifted attributes it holds: *The planned update changes `rule`, which
+holds the drifted `rule[0].x`*. It never says which part of that value
+changes. Where the planned value of a drifted attribute is the value from
+before the drift, the row says so, and *back to the value before the drift*
+shows on the row when that holds for every drifted attribute; only values both
+shown in full are compared, never a sensitive or unknown one. Because a cut
+resource list or a cut attribute list can hide a planned change, those rows
+say which list was cut rather than *No change planned*; the row's sentence
+names every reason that holds.
+
+Above the rows, *How each outcome is decided* gives the definition of each
+outcome the tab has, and the filters (*All*, *Planned change touches this*, *No planned change
+to the drifted attributes*, *Deleted outside terraform*, and *Other outcomes*
+when there are any) each show their count. Opening a row shows the drift as a
+card shows a change, line diffs and *Copy* included. In the Drift tab `j`/`k`
+move between the rows shown and `o` opens or closes one. A link of the form
+`#<workspace>/drift/<id>` opens the tab at that row, and links to the older
+`#<workspace>-drift--<address>` ids still work. The Drift tabs of a page draw
+at most 10,000,000 characters of markup, rows first and then their bodies,
+and 50,000 lines and 3,000,000 characters of long values, apart from the other
+tabs' budgets; with several workspaces each tab is sure of an even share,
+what one leaves goes to the tabs after it, and what is left once every tab is
+drawn goes back to them in page order for the rows and bodies they skipped.
+A row whose body does not fit in what is left keeps its badge and says *No
+detail drawn*, and a banner counts the rows not drawn at all. *Expand all*
+opens every row the current filter shows and then reads *Collapse all*.
 **Data reads** lists the data sources the plan will read; reading one changes
 no infrastructure, so they stay out of Changes.
 

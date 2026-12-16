@@ -81,6 +81,14 @@ writeFileSync(
   renderHtml({ ...report, workspaces: [many], counts: many.counts }, { title: "Terraform plan", version: "v1.0.0", theme: parseSkin(process.env["THEME"]) }),
 );
 
+// The Drift tab with the plan's resource list cut short (`maxResources`), so
+// drift for an address past the cut says so: browser-check's `cut` row.
+const cut = parsePlan(generateLargePlan(), { label: "cut short", directory: "envs/cut", maxResources: 40 });
+writeFileSync(
+  ".preview/drift.html",
+  renderHtml({ ...report, workspaces: [cut], counts: cut.counts }, { title: "Terraform plan", version: "v1.0.0", theme: parseSkin(process.env["THEME"]) }),
+);
+
 // What a value's Copy button must give back: the string as the plan has it,
 // the after side when there is one. browser-check compares the clipboard
 // with this, keyed by workspace, address and attribute path.
@@ -90,6 +98,13 @@ for (const ws of workspaces) {
     for (const a of r.attrs) {
       const value = typeof a.after === "string" ? a.after : a.before;
       if (typeof value === "string" && (value.length > 110 || value.includes("\n"))) copies[`${ws.slug} ${r.address} ${a.path}`] = value;
+    }
+  }
+  // The same for the bodies of the Drift tab's rows.
+  for (const r of ws.drift) {
+    for (const a of r.attrs) {
+      const value = typeof a.after === "string" ? a.after : a.before;
+      if (typeof value === "string" && (value.length > 110 || value.includes("\n"))) copies[`${ws.slug} drift ${r.address} ${a.path}`] = value;
     }
   }
   // Outputs: a Structure row gives back the string at its path in the output,

@@ -159,6 +159,24 @@ plan states one, and lists are compared position by position. *All* adds the
 outputs the plan leaves alone, without their values, and a sensitive output
 shows no type, size or value.
 
+*Drift* lists what terraform's refresh found changed outside terraform, one
+row per resource with the attributes that drifted, and says what this plan's
+own changes do at the same address: *Planned change touches this* (with *See
+planned change in Changes* and, where it can be shown, *back to the value
+before the drift*), *Planned change does not touch these attributes*, *No
+change planned for this resource*, or *Deleted outside terraform*, with or
+without a create planned. A touched row says either that the planned change
+also changes the drifted attribute, or, where the plan lists a whole value
+above it as one change, which planned path holds it, never which part of that
+value changes. It never says why a change is or is not planned: the plan does
+not say, and a lifecycle setting or a provider default looks the same as a
+plan that simply leaves the address alone. When `max-resources` or
+`max-attributes` cut the plan short, or the aggregate step cuts a report file
+past what it keeps, the row says which list was cut instead of claiming
+nothing is planned. Filters by outcome, *Expand all*, `j`/`k` and `o` work as
+in the other tabs, and an open row shows the drift as a card does, line diffs
+included.
+
 *Providers* answers a question the directory name cannot: what does this root
 actually talk to? A terraform root is not bound to a cloud or a region — it can
 configure several providers at once, aliased or not, across different clouds and

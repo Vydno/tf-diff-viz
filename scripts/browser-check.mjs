@@ -51,12 +51,15 @@ const rerun = readFileSync(join(ROOT, ".preview", "rerun.html"));
 const RERUN_CHANGED = JSON.parse(readFileSync(join(ROOT, ".preview", "rerun.json"), "utf8"));
 // One workspace of 121 outputs, for the keyboard path through a long table.
 const manyOutputs = readFileSync(join(ROOT, ".preview", "outputs.html"));
+// The generated plan with its resource list cut short, for the Drift tab's `cut` rows.
+const driftCut = readFileSync(join(ROOT, ".preview", "drift.html"));
 
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? "/", "http://x").pathname;
   if (path === "/" || path === "/index.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page);
   else if (path === "/rerun.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(rerun);
   else if (path === "/outputs.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(manyOutputs);
+  else if (path === "/drift.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(driftCut);
   else res.writeHead(404).end();
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -307,7 +310,10 @@ function helpers() {
     const el = document.activeElement;
     return !el || el === document.body || !visible(el) ? [`focus on ${el ? el.outerHTML.slice(0, 80) : "nothing"}`] : [];
   };
-  return { $$, section, panel, shown, risky, input, escape, waitFor, ancestorsOpen, emptyGroupsHidden, reviewed, stored, visible, reviewCounts, partlyShown, focusShown };
+  // The Drift tab of a workspace, and its rows in order.
+  const driftPanel = (slug) => section(slug).querySelector('[role="tabpanel"][data-panel="drift"]');
+  const driftRows = (slug) => $$(".dr-row", driftPanel(slug));
+  return { $$, section, panel, shown, risky, input, escape, waitFor, ancestorsOpen, emptyGroupsHidden, reviewed, stored, visible, reviewCounts, partlyShown, focusShown, driftPanel, driftRows };
 }
 
 /** Run `fn(h, arg)` in the page; it returns a list of failures. */
@@ -774,11 +780,16 @@ try {
     if ([...sample, legend].some((el) => !el || !h.visible(el))) out.push("a review control is not shown with the script");
     root.classList.remove("rv-on");
     if (sample.some((el) => h.visible(el))) out.push("a review control shows without rv-on");
-    // The shortcut legend also serves the Outputs tab, and goes only with both.
+    // The shortcut legend also serves the Outputs and Drift tabs, and goes
+    // only with all three.
     if (!h.visible(legend)) out.push("the legend went with rv-on while an Outputs table is wired");
     const ko = root.classList.contains("ko-on");
     root.classList.remove("ko-on");
-    if (h.visible(legend)) out.push("the legend shows with neither rv-on nor ko-on");
+    if (!root.classList.contains("kd-on")) out.push("kd-on not set, with drift rows on the page");
+    if (!h.visible(legend)) out.push("the legend went with rv-on and ko-on while drift rows are wired");
+    root.classList.remove("kd-on");
+    if (h.visible(legend)) out.push("the legend shows with none of rv-on, ko-on and kd-on");
+    root.classList.add("kd-on");
     if (ko) root.classList.add("ko-on");
     root.classList.add("rv-on");
     if (Object.keys(localStorage).some((k) => k.startsWith("tf-diff-viz:review:"))) out.push("storage not empty on arrival");
@@ -1511,7 +1522,9 @@ try {
         return `${ws} output ${name} ${button.closest(".od-vr") ? "raw" : path}`;
       }
       const card = button.closest(".res");
-      return `${card.closest(".ws").getAttribute("data-ws")} ${card.querySelector(".addr").textContent} ${path}`;
+      // A drift row's body holds the values from before and after the drift.
+      const drift = card.classList.contains("dr-row") ? " drift" : "";
+      return `${card.closest(".ws").getAttribute("data-ws")}${drift} ${card.querySelector(".addr").textContent} ${path}`;
     };
     // JSON compared as values, keys in any order.
     const canon = (v) =>
@@ -1520,9 +1533,11 @@ try {
       : JSON.stringify(v);
     const buttons = h.$$(".js-lv-copy");
     let outputs = 0;
+    let drifts = 0;
     for (const button of buttons) {
       window.copied = [];
       button.click();
+      if (button.closest(".dr-row")) drifts++;
       await Promise.resolve();
       const key = keyOf(button);
       if (!(key in copies)) out.push(`no plan value for ${key}`);
@@ -1536,8 +1551,9 @@ try {
         if (window.copied[0] !== copies[key]) out.push(`${key}: copied ${JSON.stringify(window.copied[0]).slice(0, 80)}`);
       }
     }
-    if (buttons.length - outputs < 60) out.push(`only ${buttons.length - outputs} Copy buttons on cards`);
+    if (buttons.length - outputs - drifts < 60) out.push(`only ${buttons.length - outputs - drifts} Copy buttons on cards`);
     if (outputs < 40) out.push(`only ${outputs} Copy buttons on outputs`);
+    if (drifts < 1) out.push("no Copy button in a drift row");
     return out;
   }, COPIES);
 
@@ -1978,6 +1994,322 @@ try {
   }, BIG);
   await cdp("Emulation.setEmulatedMedia", { media: "" });
 
+  /* ---------- Drift tab ---------- */
+
+  // Every outcome the generated plan's drift has. `cut` takes a resource
+  // list cut short, which drift.html has.
+  const BIG_OUTCOMES = ["touched", "untouched", "unplanned", "deleted-create", "deleted-unplanned", "planned-other", "incomplete", "other"];
+  await viewport(1440);
+  await open(`#${BIG}/drift`);
+  await check("drift: one row per entry, every outcome, and each filter counts its rows", (h, { slug, outcomes }) => {
+    const out = [];
+    const p = h.driftPanel(slug);
+    if (!p || p.hidden) return ["the Drift panel does not show"];
+    const tab = h.section(slug).querySelector('[role="tab"][data-tab="drift"]');
+    if (tab.getAttribute("aria-selected") !== "true") out.push("the Drift tab is not selected");
+    const rows = h.driftRows(slug);
+    if (rows.length === 0 || rows.some((r) => !h.visible(r))) out.push("a row is hidden with no filter on");
+    if (tab.querySelector(".n").textContent !== String(rows.length)) out.push(`the tab says ${tab.querySelector(".n").textContent}, ${rows.length} rows`);
+    const seen = [...new Set(rows.map((r) => /\bdr-badge dr-([a-z-]+)/.exec(r.querySelector(".dr-badge").className)[1]))].sort();
+    if (seen.join() !== [...outcomes].sort().join()) out.push(`outcomes ${seen.join()}`);
+    const buttons = h.$$("[data-dr-f]", p);
+    const values = buttons.map((b) => b.getAttribute("data-dr-f"));
+    if (values.join() !== "all,touched,not-touched,deleted,other") out.push(`filters ${values.join()}`);
+    for (const b of buttons) {
+      const v = b.getAttribute("data-dr-f");
+      const want = v === "all" ? rows.length : rows.filter((r) => r.getAttribute("data-dr") === v).length;
+      if (b.querySelector(".n").textContent !== String(want)) out.push(`${v} says ${b.querySelector(".n").textContent}, ${want} rows`);
+      if (b.getAttribute("aria-pressed") !== String(v === "all")) out.push(`${v} aria-pressed ${b.getAttribute("aria-pressed")}`);
+    }
+    if (rows.some((r) => !values.includes(r.getAttribute("data-dr")))) out.push("a row no filter reaches");
+    const group = p.querySelector('.dr-bar[role="group"]');
+    if (!group || !group.getAttribute("aria-label")) out.push("the filters are not a labelled group");
+    if (rows.some((r) => r.querySelector(".dr-badge").textContent.trim() === "")) out.push("a badge without words");
+    if (!rows.some((r) => /back to the values? before the drift/.test(r.querySelector("summary").textContent))) out.push("no row says it is back to the value before the drift");
+    return out;
+  }, { slug: BIG, outcomes: BIG_OUTCOMES });
+
+  await check("drift: a filter shows its rows only and says how many; All brings every row back", (h, slug) => {
+    const out = [];
+    const p = h.driftPanel(slug);
+    const rows = h.driftRows(slug);
+    const live = p.querySelector(".dr-live");
+    for (const b of h.$$("[data-dr-f]", p)) {
+      const v = b.getAttribute("data-dr-f");
+      b.click();
+      const want = rows.filter((r) => v === "all" || r.getAttribute("data-dr") === v);
+      const shown = rows.filter((r) => h.visible(r));
+      if (shown.length !== want.length || shown.some((r) => !want.includes(r))) out.push(`${v}: ${shown.length} rows show, ${want.length} expected`);
+      const pressed = h.$$("[data-dr-f]", p).filter((x) => x.getAttribute("aria-pressed") === "true");
+      if (pressed.length !== 1 || pressed[0] !== b) out.push(`${v}: pressed ${pressed.map((x) => x.getAttribute("data-dr-f"))}`);
+      const said = `${want.length} drifted resource${want.length === 1 ? "" : "s"} shown.`;
+      if (live.textContent.trim() !== said) out.push(`${v}: says "${live.textContent}"`);
+      if (h.visible(p.querySelector(".dr-none"))) out.push(`${v}: the empty note shows`);
+    }
+    p.querySelector('[data-dr-f="all"]').click();
+    if (rows.some((r) => !h.visible(r))) out.push("All left rows hidden");
+    return out;
+  }, BIG);
+
+  await check("drift: Expand all opens the rows the filter shows, then says Collapse all and closes them", async (h, slug) => {
+    const out = [];
+    const p = h.driftPanel(slug);
+    const rows = h.driftRows(slug);
+    const all = p.querySelector(".dr-all");
+    const said = () => `${all.textContent}/${all.getAttribute("aria-expanded")}`;
+    const settle = () => new Promise((r) => setTimeout(r, 80));
+    if (!all || !h.visible(all) || all.tagName !== "BUTTON") return ["no Expand all button"];
+    if (said() !== "Expand all/false") out.push(`at first: ${said()}`);
+    p.querySelector('[data-dr-f="touched"]').click();
+    const shown = rows.filter((r) => h.visible(r));
+    all.click();
+    if (shown.some((r) => !r.open)) out.push("a shown row stays closed");
+    if (rows.some((r) => !h.visible(r) && r.open)) out.push("a row the filter hides was opened");
+    if (said() !== "Collapse all/true") out.push(`after opening: ${said()}`);
+    await settle();
+    if (said() !== "Collapse all/true") out.push(`after the toggles settle: ${said()}`);
+    // More rows shown, not all open: back to Expand all.
+    p.querySelector('[data-dr-f="all"]').click();
+    if (said() !== "Expand all/false") out.push(`with every row shown: ${said()}`);
+    all.click();
+    if (rows.some((r) => !r.open)) out.push("Expand all left a row closed");
+    // Closing one row by hand: the control says Expand all again.
+    rows[0].open = false;
+    await settle();
+    if (said() !== "Expand all/false") out.push(`after one row closed: ${said()}`);
+    rows[0].open = true;
+    await settle();
+    all.click();
+    if (rows.some((r) => r.open)) out.push("Collapse all left a row open");
+    if (said() !== "Expand all/false") out.push(`after closing: ${said()}`);
+    return out;
+  }, BIG);
+
+  await check("drift: a filter that hides the focused row moves focus to its own button", (h, slug) => {
+    const out = [];
+    const p = h.driftPanel(slug);
+    const row = h.driftRows(slug).find((r) => r.getAttribute("data-dr") === "touched");
+    row.firstElementChild.focus();
+    const button = p.querySelector('[data-dr-f="deleted"]');
+    button.click();
+    if (!row.hidden) out.push("the touched row still shows under Deleted");
+    if (document.activeElement !== button) out.push(`focus on ${document.activeElement?.outerHTML.slice(0, 80)}`);
+    p.querySelector('[data-dr-f="all"]').click();
+    return out;
+  }, BIG);
+
+  await check("drift: an outcome no row has shows the empty note, and Other has no button", async (h, slug) => {
+    const out = [];
+    location.hash = `#${encodeURIComponent(slug)}/drift`;
+    const p = h.driftPanel(slug);
+    await h.waitFor(() => !p.hidden, `${slug}'s Drift tab`);
+    const touched = p.querySelector('[data-dr-f="touched"]');
+    if (!touched || touched.querySelector(".n").textContent !== "0") return [`touched filter: ${touched?.outerHTML.slice(0, 120)}`];
+    if (p.querySelector('[data-dr-f="other"]')) out.push("an Other filter with no row");
+    touched.click();
+    if (h.driftRows(slug).some((r) => h.visible(r))) out.push("a row shows");
+    const none = p.querySelector(".dr-none");
+    if (!h.visible(none) || none.textContent !== "No drifted resource listed here has this outcome.") out.push(`empty note: ${h.visible(none)} ${none.textContent}`);
+    if (p.querySelector(".dr-live").textContent.trim() !== "0 drifted resources shown.") out.push(`says "${p.querySelector(".dr-live").textContent}"`);
+    p.querySelector('[data-dr-f="all"]').click();
+    if (h.visible(none)) out.push("the empty note stays with All");
+    return out;
+  }, SMALL);
+
+  // The link from a drift row to the planned change it is about.
+  await open(`#${BIG}/drift`);
+  // Opened first: an opening row gets its toolbar, which moves the link down.
+  await evaluate((h, slug) => {
+    const row = h.driftRows(slug).find((r) => r.getAttribute("data-dr") === "touched" && r.querySelector(".dr-link"));
+    row.open = true;
+    window.driftFrom = row.id;
+    return [];
+  }, BIG);
+  await new Promise((r) => setTimeout(r, 50));
+  await clickOn(() => document.getElementById(window.driftFrom).querySelector(".dr-link"));
+  await check("drift: See planned change opens the planned change's card in Changes", async (h, slug) => {
+    const out = [];
+    const row = document.getElementById(window.driftFrom);
+    const link = row.querySelector(".dr-link");
+    const href = link.getAttribute("href");
+    await h.waitFor(() => location.hash === href && !h.panel(slug).hidden, `Changes to show at ${href}`);
+    const card = document.getElementById(decodeURIComponent(href.split("/").pop()));
+    if (!card || !h.panel(slug).contains(card)) return [`no card ${href} in Changes`];
+    const tab = h.section(slug).querySelector('[role="tab"][data-tab="changes"]');
+    if (tab.getAttribute("aria-selected") !== "true") out.push("Changes is not selected");
+    if (!h.shown(card) || !h.ancestorsOpen(card, h.panel(slug)) || !card.open) out.push("the card is not shown open");
+    const address = row.querySelector(".addr").textContent;
+    if (card.querySelector(".addr").textContent !== address) out.push(`the card is ${card.querySelector(".addr").textContent}`);
+    const box = card.getBoundingClientRect();
+    if (box.top < 0 || box.top > innerHeight - 40) out.push(`the card is out of view (${Math.round(box.top)})`);
+    // Seen: "See planned change in Changes"; heard: the address too.
+    const sr = link.querySelector(".sr");
+    if (sr?.textContent !== ` for ${address}`) out.push(`the link's hidden text is ${JSON.stringify(sr?.textContent)}`);
+    if (link.textContent.replace(sr?.textContent ?? "", "") !== "See planned change in Changes") out.push(`the link says ${link.textContent}`);
+    return out;
+  }, BIG);
+  await check("drift: back returns to the Drift tab and forward to the card", async (h, slug) => {
+    const out = [];
+    const there = location.hash;
+    const p = h.driftPanel(slug);
+    history.back();
+    await h.waitFor(() => !p.hidden, "the Drift tab after back");
+    if (location.hash !== `#${encodeURIComponent(slug)}/drift`) out.push(`back reached ${location.hash}`);
+    if (!document.getElementById(window.driftFrom).open) out.push("the row closed");
+    history.forward();
+    await h.waitFor(() => location.hash === there && !h.panel(slug).hidden, "Changes after forward");
+    return out;
+  }, BIG);
+
+  // Deep links to a drift row: the new form, and the id itself, which is
+  // what older reports linked to (`#<ws>-drift--<address>`).
+  const DRIFT_ROW = await evaluate((h, slug) => h.driftRows(slug).find((r) => r.querySelector(".dr-badge.dr-deleted-create")).id, BIG);
+  const rowOpened = async (h, { slug, id }) => {
+    const out = [];
+    const row = document.getElementById(id);
+    const p = h.driftPanel(slug);
+    await h.waitFor(() => !p.hidden && row.open, `${id} to open`);
+    if (h.section(slug).querySelector('[role="tab"][data-tab="drift"]').getAttribute("aria-selected") !== "true") out.push("Drift is not selected");
+    if (!h.visible(row)) out.push("the row is hidden");
+    const box = row.getBoundingClientRect();
+    if (box.top < 0 || box.top > innerHeight - 40) out.push(`the row is out of view (${Math.round(box.top)})`);
+    return out;
+  };
+  await open(`#${BIG}/drift/${encodeURIComponent(DRIFT_ROW)}`);
+  await check("drift: a #<ws>/drift/<row> link opens the row in the Drift tab", rowOpened, { slug: BIG, id: DRIFT_ROW });
+  await open(`#${DRIFT_ROW}`);
+  await check("drift: an older #<ws>-drift--<address> link opens the row in the Drift tab", rowOpened, { slug: BIG, id: DRIFT_ROW });
+  await check("drift: a link to a row a filter hides brings every row back and opens it", async (h, { slug, id }) => {
+    const out = [];
+    const p = h.driftPanel(slug);
+    const row = document.getElementById(id);
+    row.open = false;
+    p.querySelector('[data-dr-f="touched"]').click();
+    if (!row.hidden) return ["the touched filter does not hide the row"];
+    location.hash = `#${encodeURIComponent(slug)}/changes`;
+    await h.waitFor(() => !h.panel(slug).hidden, "Changes");
+    location.hash = `#${encodeURIComponent(slug)}/drift/${encodeURIComponent(id)}`;
+    await h.waitFor(() => !p.hidden && row.open, `${id} to open`);
+    if (!h.visible(row)) out.push("the row is still hidden");
+    if (p.querySelector('[data-dr-f="all"]').getAttribute("aria-pressed") !== "true") out.push("All is not pressed");
+    return out;
+  }, { slug: BIG, id: DRIFT_ROW });
+
+  // Keys: j and k step through the rows, o opens one; v marks nothing here.
+  await open(`#${BIG}/drift`);
+  await press("j");
+  await press("j");
+  await press("k");
+  await press("o");
+  await check("drift: j and k step through the rows with focus, o opens the current one", (h, slug) => {
+    const out = [];
+    const rows = h.driftRows(slug);
+    if (document.activeElement !== rows[0].firstElementChild) out.push(`focus on ${document.activeElement?.outerHTML.slice(0, 80)}`);
+    if (h.$$(".kb-cur", h.driftPanel(slug)).length !== 1 || !rows[0].classList.contains("kb-cur")) out.push("the first row is not the one current row");
+    if (!rows[0].open) out.push("o did not open the row");
+    if (rows.slice(1).some((r) => r.open)) out.push("another row opened");
+    window.storedBefore = JSON.stringify(h.stored(slug));
+    return out;
+  }, BIG);
+  await press("o");
+  await press("v");
+  await check("drift: o closes it again, and v marks nothing in the Drift tab", (h, slug) => {
+    const out = [];
+    const rows = h.driftRows(slug);
+    if (rows[0].open) out.push("o did not close the row");
+    if (!h.driftPanel(slug).contains(document.activeElement)) out.push("focus left the Drift tab");
+    if (h.$$(".is-rv", h.driftPanel(slug)).length > 0) out.push("v marked a drift row");
+    if (JSON.stringify(h.stored(slug)) !== window.storedBefore) out.push("v changed the stored marks");
+    if (!h.driftPanel(slug).hidden === false) out.push("v left the Drift tab");
+    return out;
+  }, BIG);
+  await clickOn((h, slug) => h.driftPanel(slug).querySelector('[data-dr-f="deleted"]'), BIG);
+  await press("j");
+  await press("j");
+  await press("j");
+  await check("drift: with a filter on, j steps through the rows it shows, and says so at the end", (h, slug) => {
+    const out = [];
+    const p = h.driftPanel(slug);
+    const rows = h.driftRows(slug).filter((r) => !r.hidden);
+    if (rows.length !== 2) out.push(`${rows.length} deleted rows`);
+    if (document.activeElement !== rows[rows.length - 1].firstElementChild) out.push(`focus on ${document.activeElement?.outerHTML.slice(0, 80)}`);
+    if (p.querySelector(".dr-live").textContent.trim() !== "Last drifted resource.") out.push(`says "${p.querySelector(".dr-live").textContent}"`);
+    return out;
+  }, BIG);
+  await open(`#${BIG}/changes`);
+  await press("j");
+  await check("drift: j in the Changes tab moves through its cards, never drift rows", (h, slug) => {
+    const out = [];
+    if (h.driftPanel(slug).contains(document.activeElement)) out.push("focus went into the Drift tab");
+    if (h.$$(".kb-cur", h.driftPanel(slug)).length > 0) out.push("a drift row is current");
+    if (!h.panel(slug).querySelector(".kb-cur")) out.push("no Changes card is current");
+    const legend = document.querySelector(".keys").textContent;
+    if (!legend.includes("next / previous drifted resource, in the Drift tab")) out.push("the legend leaves out the Drift tab's keys");
+    return out;
+  }, BIG);
+
+  // Print: every row open, those a filter hides too; no filters, no links.
+  await open(`#${BIG}/drift`);
+  await evaluate((h, slug) => (h.driftPanel(slug).querySelector('[data-dr-f="touched"]').click(), []), BIG);
+  await cdp("Emulation.setEmulatedMedia", { media: "print" });
+  await check("drift: print shows every row open, filtered ones too, without filters or links", (h, slug) => {
+    const out = [];
+    const p = h.driftPanel(slug);
+    window.dispatchEvent(new Event("beforeprint"));
+    const rows = h.driftRows(slug);
+    if (rows.some((r) => !h.visible(r))) out.push(`${rows.filter((r) => !h.visible(r)).length} rows not printed`);
+    if (rows.some((r) => !r.open)) out.push("a row is printed closed");
+    if (!h.visible(p.querySelector(".dr-fact"))) out.push("a row's fact is not printed");
+    for (const sel of [".dr-bar", ".dr-all", ".dr-none", ".dr-link"]) if (h.$$(sel, p).some((el) => h.visible(el))) out.push(`${sel} printed`);
+    window.dispatchEvent(new Event("afterprint"));
+    if (rows.some((r) => r.open)) out.push("rows stay open after printing");
+    return out;
+  }, BIG);
+  await cdp("Emulation.setEmulatedMedia", { media: "" });
+
+  // Without the script: every row, closed, no filter bar, no dead control;
+  // the link to the planned change is a plain anchor.
+  await cdp("Emulation.setScriptExecutionDisabled", { value: true });
+  await open(`#${BIG}/drift`);
+  await check("drift: without the script every row shows, closed, with no filter bar and no dead control", (h, slug) => {
+    const out = [];
+    const section = h.section(slug);
+    section.hidden = false;
+    for (const panel of h.$$('[role="tabpanel"]', section)) panel.hidden = panel.getAttribute("data-panel") !== "drift";
+    const p = h.driftPanel(slug);
+    const rows = h.driftRows(slug);
+    const count = Number(section.querySelector('[data-tab="drift"] .n').textContent);
+    if (rows.length !== count || rows.some((r) => !h.visible(r))) out.push(`${rows.filter((r) => h.visible(r)).length} of ${count} rows show`);
+    if (rows.some((r) => r.open)) out.push("a row is open on arrival");
+    if (h.visible(p.querySelector(".dr-bar"))) out.push("the filter bar shows");
+    if (h.visible(p.querySelector(".dr-all"))) out.push("Expand all shows");
+    if (h.visible(p.querySelector(".dr-none"))) out.push("the empty note shows");
+    for (const r of rows) r.open = true;
+    const dead = h.$$("button", p).filter((b) => h.visible(b));
+    if (dead.length > 0) out.push(`${dead.length} buttons shown: ${dead[0].outerHTML.slice(0, 80)}`);
+    if (!rows.some((r) => r.querySelector(".ld, .ldv, .lv"))) out.push("no long value in any row's body");
+    const link = p.querySelector(".dr-link");
+    if (!link || !h.visible(link) || !/^#[^/]+\/changes\/./.test(link.getAttribute("href"))) out.push(`link ${link?.getAttribute("href")}`);
+    return out;
+  }, BIG);
+  await cdp("Emulation.setScriptExecutionDisabled", { value: false });
+
+  // The plan's resource list cut short: drift past the cut says so.
+  await open("#cut-short/drift", "drift.html");
+  await check("drift: with the resource list cut, drift past the cut says the plan's change is not in this report", (h, slug) => {
+    const out = [];
+    const rows = h.driftRows(slug).filter((r) => r.querySelector(".dr-badge.dr-cut"));
+    if (rows.length === 0) return ["no cut row"];
+    for (const r of rows) {
+      if (r.getAttribute("data-dr") !== "other") out.push(`${r.id} filtered as ${r.getAttribute("data-dr")}`);
+      const badge = r.querySelector(".dr-badge").textContent;
+      if (badge !== "?Planned change not in this report (list cut at 40)") out.push(`badge ${badge}`);
+      if (r.querySelector(".dr-link")) out.push(`${r.id} links to Changes`);
+    }
+    if (!h.$$(".banner", h.section(slug)).some((b) => h.visible(b) && b.textContent.includes("max-resources"))) out.push("no banner says the list was cut");
+    return out;
+  }, "cut-short");
+
   // Overflow, per skin and theme, at each width, with every workspace fully
   // expanded. Mobile emulation is off: it would widen the layout viewport to
   // fit whatever overflows, and the check would see no overflow at all.
@@ -1987,6 +2319,8 @@ try {
     await viewport(width, false);
     for (const skin of ["terraform", "github", "aws"]) {
       for (const theme of ["light", "dark"]) {
+        // The system's scheme too, whatever the machine running this uses.
+        await cdp("Emulation.setEmulatedMedia", { media: "", features: [{ name: "prefers-color-scheme", value: theme }] });
         await open();
         await evaluate((h, { skin, theme }) => {
           const select = document.getElementById("skin-select");
@@ -2020,6 +2354,59 @@ try {
               }
             }
             return rows <= 2 ? [] : [`${rows} rows, ${Math.round(bar.getBoundingClientRect().height)}px tall`];
+          }, BIG);
+          // Filter pills, pressed or not, label and count: 4.5:1 on what is
+          // behind them, alpha and opacity composited.
+          await check(`filter pills keep 4.5:1, pressed or not (${skin}, ${theme})`, async (h, slug) => {
+            const parse = (c) => {
+              const p = /rgba?\(([^)]+)\)/.exec(c)[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+              return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+            };
+            const over = (top, under) => {
+              const a = top[3] + under[3] * (1 - top[3]);
+              return [0, 1, 2].map((i) => (a === 0 ? 0 : (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / a)).concat([a]);
+            };
+            const lum = (c) => {
+              const v = c.slice(0, 3).map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+              return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+            };
+            const ratio = (el) => {
+              const chain = [];
+              for (let n = el; n; n = n.parentElement) chain.push(n);
+              let bg = [255, 255, 255, 1];
+              let owner = chain.length;
+              for (let i = chain.length - 1; i >= 0; i--) {
+                const b = parse(getComputedStyle(chain[i]).backgroundColor);
+                if (b[3] > 0) {
+                  bg = over(b, bg);
+                  owner = i;
+                }
+              }
+              const fg = parse(getComputedStyle(el).color);
+              for (let k = 0; k < owner; k++) fg[3] *= Number(getComputedStyle(chain[k]).opacity);
+              const [l1, l2] = [lum(over(fg, bg)), lum(bg)];
+              return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+            };
+            const out = [];
+            const measure = (where, pills) => {
+              for (const pill of pills.filter((el) => h.visible(el))) {
+                const state = pill.getAttribute("aria-pressed") === "true" ? "pressed" : "not pressed";
+                for (const el of [pill, pill.querySelector(".n")]) {
+                  const r = ratio(el);
+                  if (r < 4.5) out.push(`${where} ${state} ${el === pill ? "label" : "count"} ${r.toFixed(2)}:1`);
+                }
+              }
+            };
+            location.hash = `#${encodeURIComponent(slug)}/drift`;
+            await h.waitFor(() => h.shown(h.driftPanel(slug)), `${slug} drift to show`);
+            measure("drift", h.$$(".dr-bar .pill", h.driftPanel(slug)));
+            location.hash = `#${encodeURIComponent(slug)}/changes`;
+            await h.waitFor(() => h.shown(h.panel(slug)), `${slug} to show`);
+            const pill = h.panel(slug).querySelector(".toolbar .pill");
+            pill.click();
+            measure("changes", h.$$(".toolbar .pill", h.panel(slug)));
+            pill.click();
+            return [...new Set(out)];
           }, BIG);
         }
         await check(`no horizontal overflow (${skin}, ${theme}, ${width}px)`, async (h, { skin, theme, width }) => {
@@ -2104,9 +2491,82 @@ try {
           }
           return out.slice(0, 6);
         }, { layout, width });
+
+        // Drift: every row of every workspace open, with every fold.
+        await check(`Drift: no horizontal overflow with every row open (${skin}, ${theme}, ${width}px)`, async (h, width) => {
+          const out = [];
+          const root = document.documentElement;
+          for (const section of h.$$(".ws")) {
+            const slug = section.getAttribute("data-ws");
+            const p = h.driftPanel(slug);
+            if (!p) continue;
+            location.hash = `#${encodeURIComponent(slug)}/drift`;
+            await h.waitFor(() => !p.hidden, `${slug} Drift to show`);
+            p.querySelector(".dr-defs").open = true;
+            for (const row of h.driftRows(slug)) row.open = true;
+            for (const fold of h.$$(".lf > details", p)) fold.open = true;
+            await new Promise((r) => setTimeout(r, 30));
+            const wide = Math.max(root.scrollWidth, document.body.scrollWidth);
+            if (wide > width) out.push(`${slug}: page is ${wide}px wide in ${width}px`);
+          }
+          return out;
+        }, width);
+        if (shots && (width === 1440 || width === 390)) {
+          // The tab as it opens; a row with a line diff open; a filter on.
+          const driftShot = async (name, fn) => {
+            await evaluate(fn, BIG);
+            await new Promise((r) => setTimeout(r, 30));
+            const { data } = await cdp("Page.captureScreenshot", { format: "png" });
+            writeFileSync(join(shots, `${skin}-${theme}-${width}-drift-${name}.png`), Buffer.from(data, "base64"));
+          };
+          await driftShot("top", async (h, slug) => {
+            location.hash = `#${encodeURIComponent(slug)}/drift`;
+            await h.waitFor(() => !h.driftPanel(slug).hidden, "Drift");
+            h.driftPanel(slug).querySelector(".dr-defs").open = false;
+            for (const row of h.driftRows(slug)) row.open = false;
+            window.scrollTo(0, 0);
+            return [];
+          });
+          await driftShot("diff", (h, slug) => {
+            const row = h.driftRows(slug).find((r) => r.querySelector(".ldv"));
+            row.open = true;
+            row.scrollIntoView({ block: "start" });
+            window.scrollBy(0, -120);
+            return [];
+          });
+          await driftShot("touched", (h, slug) => {
+            for (const row of h.driftRows(slug)) row.open = false;
+            h.driftPanel(slug).querySelector('[data-dr-f="touched"]').click();
+            const row = h.driftRows(slug).find((r) => !r.hidden);
+            row.open = true;
+            h.driftPanel(slug).scrollIntoView({ block: "start" });
+            window.scrollBy(0, -120);
+            return [];
+          });
+          await driftShot("defs", (h, slug) => {
+            h.driftPanel(slug).querySelector('[data-dr-f="all"]').click();
+            h.driftPanel(slug).querySelector(".dr-defs").open = true;
+            h.driftPanel(slug).scrollIntoView({ block: "start" });
+            window.scrollBy(0, -120);
+            return [];
+          });
+          // The `cut` outcome, on the page with the resource list cut short.
+          await open("#cut-short/drift", "drift.html");
+          await evaluate((h, { skin, theme }) => {
+            const select = document.getElementById("skin-select");
+            select.value = skin;
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+            if (document.documentElement.getAttribute("data-theme") !== theme) document.getElementById("theme-toggle").click();
+            return [];
+          }, { skin, theme });
+          const { data } = await cdp("Page.captureScreenshot", { format: "png" });
+          writeFileSync(join(shots, `${skin}-${theme}-${width}-drift-cut.png`), Buffer.from(data, "base64"));
+        }
       }
     }
   }
+
+  await cdp("Emulation.setEmulatedMedia", { media: "", features: [] });
 
   results.push({ name: "no console, CSP or script errors", failures: problems });
   console.log(`${problems.length === 0 ? "ok  " : "FAIL"} no console, CSP or script errors${problems.length ? `\n       ${problems.slice(0, 8).join("\n       ")}` : ""}`);

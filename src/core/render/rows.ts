@@ -2,10 +2,12 @@
  * One attribute change as a row: `path = before → after` on one line, or a
  * block with one side per line when the values are long. Shared by the
  * resource cards, the outputs list, drift and the Repeated changes card.
+ * Also the parts of a resource row's summary that Changes and Drift share.
  */
-import type { AttrChange } from "../types";
+import type { AttrChange, ResourceChange } from "../types";
 import { escapeHtml } from "../util";
 import { SENSITIVE_TEXT, UNKNOWN_TEXT, attrGlyph, formatValue } from "./format";
+import { CHIP_LIMIT, topLevelPaths } from "./groups";
 
 /** Values longer than this render as a block instead of inline. */
 export const INLINE_VALUE_BUDGET = 110;
@@ -14,6 +16,33 @@ const e = escapeHtml;
 
 /** Screen reader text: read out, never drawn. */
 export const sr = (text: string) => `<span class="sr">${e(text)}</span>`;
+
+/* ------------------------------------------------------------------ *
+ * resource rows
+ * ------------------------------------------------------------------ */
+
+/** The address, with the `module.x.` prefix dimmed so the resource itself stands out. */
+export function renderAddress(res: ResourceChange): string {
+  const prefix = res.module && res.address.startsWith(`${res.module}.`) ? `${res.module}.` : "";
+  const own = `<span class="addr-own">${e(res.address.slice(prefix.length))}</span>`;
+  return `<span class="addr">${prefix ? `<span class="addr-mod">${e(prefix)}</span>` : ""}${own}</span>`;
+}
+
+/**
+ * Up to CHIP_LIMIT changed top-level attributes, then "+N" for the rest, and
+ * "only repeated changes" when every row of an update folds.
+ */
+export function renderChips(res: ResourceChange, onlyRepeated: boolean): string {
+  const paths = topLevelPaths(res);
+  if (paths.length === 0) return "";
+  const chips = paths
+    .slice(0, CHIP_LIMIT)
+    .map(({ path, forces }) => `<span class="chip${forces ? " chip-forces" : ""}">${e(path)}</span>`);
+  const rest = paths.length - CHIP_LIMIT;
+  if (rest > 0) chips.push(`<span class="chip chip-more">+${rest}${sr(" more")}</span>`);
+  if (onlyRepeated) chips.push(`<span class="chip chip-rep">only repeated changes</span>`);
+  return `<span class="chips">${chips.join("")}</span>`;
+}
 
 /* ------------------------------------------------------------------ *
  * attribute rows
@@ -60,12 +89,6 @@ export function attrLine(attr: AttrChange, before: string, after: string, cls: s
 }
 
 export interface RowOptions {
-  /**
-   * Strings as the plan has them in the block form: line breaks kept, and
-   * never parsed and written again as JSON, which would change numbers,
-   * escapes and repeated keys without saying so.
-   */
-  exact?: boolean;
   /** Markup drawn inside the row, under its values. */
   note?: string;
 }
@@ -90,12 +113,12 @@ export function renderAttrRow(
   const render = (expand: boolean): { before: string; after: string } => ({
     before: attr.beforeSensitive
       ? SENSITIVE_TEXT
-      : formatValue(attr.before, { pretty: true, expand, exact: options.exact, maxLength }),
+      : formatValue(attr.before, { pretty: true, expand, maxLength }),
     after: attr.unknown
       ? UNKNOWN_TEXT
       : attr.afterSensitive
         ? SENSITIVE_TEXT
-        : formatValue(attr.after, { pretty: true, expand, exact: options.exact, maxLength }),
+        : formatValue(attr.after, { pretty: true, expand, maxLength }),
   });
 
   const inline = render(false);

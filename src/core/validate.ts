@@ -15,11 +15,13 @@ import {
   MAX_UNCHANGED_OUTPUTS,
   MAX_VALUE_DEPTH,
   MAX_UNCHANGED_PATHS,
+  MAX_STRING,
   emptyCounts,
   type AttrChange,
   type AttrKind,
   type ChangeAction,
   type Counts,
+  type DriftOutcome,
   type JsonKind,
   type JsonValue,
   type OutputChange,
@@ -30,11 +32,11 @@ import {
   type UnchangedOutput,
   type WorkspaceReport,
 } from "./types";
+import { driftOutcomes } from "./drift";
 import { outputName, pruneUnknown } from "./outputs";
 import { findRepeatedChanges, normalizeRepeatThreshold } from "./repeated";
 import { safeHttpUrl, slugify, truncate } from "./util";
 
-const MAX_STRING = 4096;
 const MAX_RESOURCES = 20_000;
 const MAX_ATTRS = 5_000;
 const MAX_LIST = 2_000;
@@ -166,6 +168,8 @@ function resource(value: unknown): ResourceChange | undefined {
   const deposed = optStr(value["deposed"]);
   const unchangedCount = count(value["unchangedCount"]);
   const unchanged = unchangedPaths(value["unchangedPaths"], unchangedCount);
+  const rawAttrs = value["attrs"];
+  const attrs = list(rawAttrs, MAX_ATTRS).map(attr).filter((a): a is AttrChange => a !== undefined);
   return {
     address: str(value["address"]),
     module: str(value["module"]),
@@ -182,16 +186,52 @@ function resource(value: unknown): ResourceChange | undefined {
     ...(importId ? { importId } : {}),
     ...(previousAddress ? { previousAddress } : {}),
     ...(deposed ? { deposed } : {}),
-    attrs: list(value["attrs"], MAX_ATTRS).map(attr).filter((a): a is AttrChange => a !== undefined),
+    attrs,
     unchangedCount,
     ...(unchanged ? { unchangedPaths: unchanged } : {}),
     forcesReplacementPaths: strings(value["forcesReplacementPaths"]),
-    attrsTruncated: value["attrsTruncated"] === true,
+    // Cut by the model's own account, or here: past MAX_ATTRS, or a row
+    // dropped as unreadable. Either way the list is not whole, and nothing
+    // reads it as whole (drift outcomes, the card's note).
+    attrsTruncated: value["attrsTruncated"] === true || (Array.isArray(rawAttrs) && attrs.length < rawAttrs.length),
   };
 }
 
 function resources(value: unknown): ResourceChange[] {
   return list(value, MAX_RESOURCES).map(resource).filter((r): r is ResourceChange => r !== undefined);
+}
+
+/**
+ * Drift entries, each outcome decided again from the model's own lists by
+ * the same function as for a fresh plan (drift.ts), never taken as stated: a
+ * model cannot make drift look handled that its own planned changes do not
+ * touch. A model's list of planned changes is whole unless it says it was
+ * cut, or holds more than this rebuild keeps. Only where it was cut and the
+ * address is not in it does the stated outcome count, and then only "no
+ * change planned", which a fresh plan states from the whole list and which
+ * claims nothing is handled; any other becomes `cut`. An entry without an
+ * outcome, as a model written before outcomes were kept has, keeps none.
+ */
+function driftEntries(input: Bag, changes: readonly ResourceChange[]): ResourceChange[] {
+  const entries: ResourceChange[] = [];
+  const stated = new Map<ResourceChange, unknown>();
+  for (const item of list(input["drift"], MAX_RESOURCES)) {
+    const entry = resource(item);
+    if (!entry) continue;
+    entries.push(entry);
+    if (isBag(item) && item["outcome"] !== undefined) stated.set(entry, item["outcome"]);
+  }
+  // Cut as the rebuilt report says it was, so a row and the banner agree.
+  const whole = !isBag(input["resourcesTruncated"]) && Array.isArray(input["resources"]) && input["resources"].length <= MAX_RESOURCES;
+  const outcomes = driftOutcomes(entries, changes, (entry) => {
+    if (whole) return "unplanned";
+    const none: DriftOutcome = entry.action === "delete" ? "deleted-unplanned" : "unplanned";
+    return stated.get(entry) === none ? "unplanned" : "cut";
+  });
+  entries.forEach((entry, i) => {
+    if (stated.has(entry)) entry.outcome = outcomes[i]!;
+  });
+  return entries;
 }
 
 /** A terraform type as the model states it: text, cut like a fresh plan's. */
@@ -340,8 +380,8 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
   const workspace = optStr(input["workspace"]);
   const planTimestamp = optStr(input["planTimestamp"]);
   const reportUrl = safeHttpUrl(input["reportUrl"]);
-  const truncated = input["resourcesTruncated"];
   const changes = resources(input["resources"]);
+  const truncated = resourcesTruncated(input["resourcesTruncated"], input["resources"].length, changes.length);
   // Absent from models written before data reads got their own list.
   const dataReads = resources(input["dataReads"]);
   const repeatThreshold = normalizeRepeatThreshold(input["repeatThreshold"]);
@@ -370,14 +410,26 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
     // written before repeated changes existed has none.
     repeated: Array.isArray(input["repeated"]) ? findRepeatedChanges(changes, repeatThreshold) : [],
     repeatThreshold,
-    drift: resources(input["drift"]),
+    drift: driftEntries(input, changes),
     outputs: list(input["outputs"], MAX_LIST).map(output).filter((o): o is OutputChange => o !== undefined),
     ...(unchanged ? { unchangedOutputs: unchanged } : {}),
     providers: list(input["providers"], MAX_LIST).map(provider).filter((p): p is ProviderInstance => p !== undefined),
     ...(reportUrl ? { reportUrl } : {}),
     meta: meta(input["meta"]),
-    ...(isBag(truncated) ? { resourcesTruncated: { shown: count(truncated["shown"]), total: count(truncated["total"]) } } : {}),
+    ...(truncated ? { resourcesTruncated: truncated } : {}),
   };
+}
+
+/**
+ * The cut of the resource list: as the model states it, or, where this
+ * rebuild keeps fewer than the model lists (`MAX_RESOURCES`), what it kept
+ * of the larger of the stated total and the list's length, so the report
+ * says it was cut.
+ */
+function resourcesTruncated(value: unknown, incoming: number, kept: number): { shown: number; total: number } | undefined {
+  const stated = isBag(value) ? { shown: count(value["shown"]), total: count(value["total"]) } : undefined;
+  if (incoming <= MAX_RESOURCES) return stated;
+  return { shown: kept, total: Math.max(stated?.total ?? 0, incoming) };
 }
 
 /**

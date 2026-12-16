@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -545,45 +544,6 @@ describe("review fingerprint", () => {
     expect(folded).not.toContain(`<details class="lf" open`);
     expect(folded).not.toMatch(/class="[^"]*\bld-(?:split|wrap)\b/);
   });
-});
-
-describe("tabs this phase does not touch", () => {
-  // Digests of main's Drift panel, which may not change before its own phase.
-  // (Outputs had its digest here too until the Outputs tab was redrawn.)
-  const MAIN: Record<string, { drift: string }> = {
-    mixed: {
-      drift: "cdf0b4b271fa288f3d5d20b47329b813d7cc3c81697183a2bbc8f0c98628d6de",
-    },
-    large: {
-      drift: "2061f0bd0a7897d79fa43ccf760f8792a3ae14d6b8f693bece9bfb155fd8b5e7",
-    },
-  };
-
-  function panel(html: string, slug: string, tab: string): string {
-    const at = html.indexOf(`id="${slug}--panel-${tab}"`);
-    const next = html.indexOf(`<div class="tabpanel`, at);
-    const end = html.indexOf(`</section>`, at);
-    return html.slice(at, next === -1 ? end : Math.min(next, end));
-  }
-
-  for (const [name, input] of [
-    ["mixed", () => JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "plan-mixed.json"), "utf8"))],
-    ["large", () => generateLargePlan()],
-  ] as const) {
-    it(`renders the ${name} plan's Drift byte for byte as before`, () => {
-      const ws = parsePlan(input(), { label: name, now: () => new Date("2026-12-01T00:00:00.000Z") });
-      const report: AggregateReport = {
-        schema: 2,
-        generatedAt: "2026-12-01T00:00:00.000Z",
-        workspaces: [ws],
-        counts: addCounts(emptyCounts(), ws.counts),
-        meta: { repo: "acme/infra", prNumber: 7, sha: "abcdef1234567", runUrl: "https://github.com/acme/infra/actions/runs/1" },
-      };
-      const html = renderHtml(report, { title: "t", version: "v" });
-      const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-      expect(sha(panel(html, ws.slug, "drift"))).toBe(MAIN[name]!.drift);
-    });
-  }
 });
 
 describe("renderCardBody", () => {

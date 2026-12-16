@@ -189,7 +189,6 @@ main:focus { outline: none; }
 .ws-link .dir { font-family: var(--font-mono); font-size: 11px; color: var(--text-faint); display: block; word-break: break-all; }
 .ws-link .mini { display: flex; gap: 8px; margin-top: 4px; font-size: 11px; font-family: var(--font-mono); }
 .ws-link .mini .zero { color: var(--text-faint); }
-.anchor-btn { margin-top: 10px; }
 
 /* Outline: module › type tree of the workspace on screen. */
 .outline-box { margin-top: 22px; }
@@ -443,7 +442,9 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 }
 .pill:hover { border-color: var(--border-strong); color: var(--text); }
 .pill[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); font-weight: 600; }
-.pill .n { font-variant-numeric: tabular-nums; opacity: 0.75; margin-left: 4px; }
+/* The count is set apart by weight, not opacity: in the pill's own colour it
+   keeps the label's contrast, pressed or not. */
+.pill .n { font-variant-numeric: tabular-nums; font-weight: 400; margin-left: 4px; }
 
 /* Group by and Expand to: segmented rows of toggle buttons, on a line of their own. */
 .views { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
@@ -1105,8 +1106,47 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 .keys-list { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; }
 :root.kb-off .keys-list { opacity: 0.55; }
 /* The legend shows once the script runs a tab it serves: review in Changes,
-   or an Outputs table. */
-:root:not(.rv-on):not(.ko-on) .kb-ui { display: none !important; }
+   an Outputs table or drift rows. */
+:root:not(.rv-on):not(.ko-on):not(.kd-on) .kb-ui { display: none !important; }
+
+/* ---------- Drift tab ---------- */
+.dr-defs { margin: 0 0 14px; font-size: 12px; color: var(--text-muted); }
+.dr-defs > summary { cursor: pointer; width: max-content; max-width: 100%; color: var(--text); font-weight: 600; }
+.dr-defs-l { margin: 8px 0 0; padding: 0; list-style: none; }
+.dr-defs-l > li { display: grid; grid-template-columns: 18em minmax(0, 1fr); gap: 2px 16px; margin-bottom: 6px; }
+.dr-defs-l b { font-weight: 600; color: var(--text); }
+.dr-row > summary > .kind { margin-left: auto; flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.dr-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; margin: 0 0 14px; }
+.dr-tools > .dr-bar { flex: 0 1 auto; min-width: 0; }
+.dr-all { margin-left: auto; flex: none; }
+.dr-row > summary > .dr-badge { margin-left: 8px; }
+/* The badge says the outcome in words; colour and glyph only repeat it. A
+   dashed edge marks the outcomes that say the report cannot tell. */
+.dr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid currentColor;
+  border-radius: 2em;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.dr-g { flex: none; }
+.dr-touched, .flag.dr-back { color: var(--update); }
+.dr-deleted-create, .dr-deleted-unplanned { color: var(--delete); }
+.dr-incomplete, .dr-cut, .dr-other { border-style: dashed; }
+.dr-fact { margin: 0 0 10px; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.dr-fact code { font-family: var(--font-mono); font-size: 12px; }
+.dr-link { white-space: nowrap; }
+.dr-none { padding: 28px; text-align: center; color: var(--text-muted); }
+@media (max-width: 720px) {
+  .dr-defs-l > li { grid-template-columns: minmax(0, 1fr); margin-bottom: 8px; }
+}
 
 /* ---------- Outputs tab ---------- */
 
@@ -1292,6 +1332,9 @@ ${SKIN_LAYOUTS}
   :root .ot.md .od { margin: 0 0 12px !important; break-inside: avoid; }
   .ot-scroll { overflow: visible; }
   .ot-none { display: none !important; }
+  /* Drift: every row the page holds, whatever the filter; no controls. */
+  .dr-list > .dr-row[hidden] { display: block !important; }
+  .dr-tools, .dr-bar, .dr-all, .dr-none, .dr-link { display: none !important; }
 }
 `,
   false,

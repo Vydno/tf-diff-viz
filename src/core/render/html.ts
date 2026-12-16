@@ -16,15 +16,15 @@ import { cardFingerprint, reviewKey } from "./review";
 import { DEFAULT_SKIN, SKINS, SKIN_LABELS, type Skin } from "./skins";
 import { escapeHtml, safeHttpUrl, truncate } from "../util";
 import { matchRepeated, type RepeatMatch } from "../repeated";
-import { ACTION_GLYPH, ACTION_TITLE, ACTION_VERB, actionReasonText, formatValue } from "./format";
+import { ACTION_GLYPH, ACTION_TITLE, ACTION_VERB, formatValue } from "./format";
 import { renderCardBody } from "./card";
+import { driftPageBudget, renderDriftPanels } from "./drift";
 import { type Budget, pageBudget } from "./longvalue";
 import { type OutputEntry, type OutputsBudget, layoutOutputs, outputsPageBudget, renderOutputsPanel } from "./outputs";
-import { INLINE_VALUE_BUDGET, attrLine, renderAttrRow, sr } from "./rows";
+import { INLINE_VALUE_BUDGET, attrLine, renderAddress, renderAttrRow, renderChips, sr } from "./rows";
 import { changeSentence } from "./markdown";
 import { CLIENT_SCRIPT } from "./client";
 import {
-  CHIP_LIMIT,
   TALLY_ACTIONS,
   attrCounts,
   forcesReplacement,
@@ -32,7 +32,6 @@ import {
   isDestructive,
   layoutChanges,
   moduleTitle,
-  topLevelPaths,
   type ModuleGroup,
   type Placed,
   type Tally,
@@ -96,29 +95,6 @@ function anchorFor(slug: string, address: string, taken: Set<string>): string {
   }
 }
 
-/** The address, with the `module.x.` prefix dimmed so the resource itself stands out. */
-function renderAddress(res: ResourceChange): string {
-  const prefix = res.module && res.address.startsWith(`${res.module}.`) ? `${res.module}.` : "";
-  const own = `<span class="addr-own">${e(res.address.slice(prefix.length))}</span>`;
-  return `<span class="addr">${prefix ? `<span class="addr-mod">${e(prefix)}</span>` : ""}${own}</span>`;
-}
-
-/**
- * Up to CHIP_LIMIT changed top-level attributes, then "+N" for the rest, and
- * "only repeated changes" when every row of an update folds.
- */
-function renderChips(res: ResourceChange, onlyRepeated: boolean): string {
-  const paths = topLevelPaths(res);
-  if (paths.length === 0) return "";
-  const chips = paths
-    .slice(0, CHIP_LIMIT)
-    .map(({ path, forces }) => `<span class="chip${forces ? " chip-forces" : ""}">${e(path)}</span>`);
-  const rest = paths.length - CHIP_LIMIT;
-  if (rest > 0) chips.push(`<span class="chip chip-more">+${rest}${sr(" more")}</span>`);
-  if (onlyRepeated) chips.push(`<span class="chip chip-rep">only repeated changes</span>`);
-  return `<span class="chips">${chips.join("")}</span>`;
-}
-
 /** Paths a folded-repeats line names before it trails off. */
 const FOLD_NOTE_PATHS = 3;
 
@@ -167,8 +143,8 @@ function renderReviewBox(res: ResourceChange): string {
 
 /**
  * One resource card. `kind` adds the provider and type to the summary, for
- * the lists that are not grouped by type (drift, data reads); in Changes the
- * type group already names the type.
+ * the list that is not grouped by type (data reads); in Changes the type
+ * group already names the type. Drift draws rows of its own (drift.ts).
  *
  * `repeats` (Changes only) holds, per attribute row, the index of the
  * repeated change it belongs to or -1. The card lists those indexes in
@@ -177,9 +153,6 @@ function renderReviewBox(res: ResourceChange): string {
  * the same either way. A replace never folds a row.
  *
  * `review` (Changes only) adds the Reviewed checkbox.
- *
- * `legacy` (Drift) keeps the card body as it was before the card toolbar,
- * sections and line diffs: the Drift tab is redesigned on its own.
  *
  * `page` is the page's budget for long values, which the cards draw from in
  * document order.
@@ -191,7 +164,6 @@ function renderResource(
   kind = false,
   repeats?: readonly number[],
   review = false,
-  legacy = false,
   page?: Budget,
 ): string {
   const flags: string[] = [];
@@ -221,23 +193,17 @@ function renderResource(
   // A truncated list may hide rows that are not repeated.
   const onlyRepeated = onlyRepeatedChanges(res, repeats);
 
-  let body: string;
-  let fingerprint = "";
-  if (legacy) {
-    body = legacyBody(res, anchor, folds, folded, review, flags, (parts) => (fingerprint = cardFingerprint(parts)));
-  } else {
-    // What a review mark is taken on is the card as drawn with no row folded:
-    // which rows fold depends on the other resources. View state (layout,
-    // wrapping, open folds) lives in the browser and never reaches it.
-    const card = renderCardBody(
-      res,
-      res.attrs.map((_, i) => folds(i)),
-      folded.length > 0 ? renderFoldNote(folded) : "",
-      page,
-    );
-    body = `<div class="res-body cb">${card.html}</div>`;
-    if (review) fingerprint = cardFingerprint([res.address, res.action, flags.join(""), ...card.fingerprint]);
-  }
+  // What a review mark is taken on is the card as drawn with no row folded:
+  // which rows fold depends on the other resources. View state (layout,
+  // wrapping, open folds) lives in the browser and never reaches it.
+  const card = renderCardBody(
+    res,
+    res.attrs.map((_, i) => folds(i)),
+    folded.length > 0 ? renderFoldNote(folded) : "",
+    page,
+  );
+  const body = `<div class="res-body cb">${card.html}</div>`;
+  const fingerprint = review ? cardFingerprint([res.address, res.action, flags.join(""), ...card.fingerprint]) : "";
   const rv = review ? ` data-rv="${e(fingerprint)}"` : "";
 
   return [
@@ -255,44 +221,6 @@ function renderResource(
     `</summary>`,
     body,
     `</details>`,
-  ].join("");
-}
-
-/** The card body of earlier versions, kept for Drift. */
-function legacyBody(
-  res: ResourceChange,
-  anchor: string,
-  folds: (i: number) => boolean,
-  folded: readonly AttrChange[],
-  review: boolean,
-  flags: readonly string[],
-  mark: (parts: string[]) => void,
-): string {
-  const reason = actionReasonText(res.actionReason);
-  const reasonHtml = reason ? `<p class="reason">${e(reason)}</p>` : "";
-  // Unfolded rows are also what a review mark is fingerprinted on: which
-  // rows fold depends on the other resources.
-  const plainRows = res.attrs.map((attr) => renderAttrRow(attr));
-  const rows = res.attrs.map((attr, i) => (folds(i) ? renderAttrRow(attr, true) : plainRows[i])).join("");
-
-  const notes: string[] = [];
-  if (res.unchangedCount > 0) {
-    notes.push(
-      `<div class="hidden-note"># (${res.unchangedCount} unchanged attribute${res.unchangedCount === 1 ? "" : "s"} hidden)</div>`,
-    );
-  }
-  if (res.attrsTruncated) {
-    notes.push(`<div class="hidden-note"># attribute list truncated — see the full plan output</div>`);
-  }
-  if (res.attrs.length === 0 && res.unchangedCount === 0) {
-    notes.push(`<div class="hidden-note"># no attribute level diff available</div>`);
-  }
-  if (review) mark([res.address, res.action, flags.join(""), reasonHtml, ...plainRows, ...notes]);
-  if (folded.length > 0) notes.unshift(renderFoldNote(folded));
-  return [
-    `<div class="res-body">${reasonHtml}${rows}${notes.join("")}`,
-    `<button type="button" class="icon-btn anchor-btn js-anchor" data-anchor="${e(anchor)}">link</button>`,
-    `</div>`,
   ].join("");
 }
 
@@ -492,7 +420,7 @@ function renderModuleToggle(name: string): string {
 
 function renderTypeGroup(group: TypeGroup, repeat: RepeatMatch, page: Budget): string {
   const cards = group.members
-    .map((p) => renderResource(p.res, p.anchor, p.open, false, repeat.rows[p.index], true, false, page))
+    .map((p) => renderResource(p.res, p.anchor, p.open, false, repeat.rows[p.index], true, page))
     .join("");
   const typeHint = group.typeHint === undefined ? "" : ` data-type-hint="${e(group.typeHint)}"`;
   return [
@@ -516,21 +444,10 @@ function renderModuleGroup(group: ModuleGroup, repeat: RepeatMatch, page: Budget
 function renderModuleGroups(placed: readonly Placed[], page: Budget): string {
   return groupByModule(placed.map((p) => ({ module: p.res.module, p })))
     .map(([moduleName, members]) => {
-      const cards = members.map(({ p }) => renderResource(p.res, p.anchor, p.open, true, undefined, false, false, page)).join("");
+      const cards = members.map(({ p }) => renderResource(p.res, p.anchor, p.open, true, undefined, false, page)).join("");
       return `<div class="module" data-module="${e(moduleName)}"><h3>${e(moduleTitle(moduleName))}</h3>${cards}</div>`;
     })
     .join("");
-}
-
-function renderDrift(drift: readonly Placed[]): string {
-  if (drift.length === 0) return "";
-  const cards = drift.map((p) => renderResource(p.res, p.anchor, false, true, undefined, false, true)).join("");
-  return [
-    `<section class="block">`,
-    `<h2>Drift detected outside terraform (${drift.length})</h2>`,
-    `<div class="module">${cards}</div>`,
-    `</section>`,
-  ].join("");
 }
 
 /** "A", "A and B", "A, B and C". */
@@ -660,11 +577,11 @@ function renderRepeatRow(
     const longer = shown.some(
       (value) =>
         value !== undefined &&
-        formatValue(value, { pretty: true, expand: true, exact: true, maxLength: Infinity }).length > WHOLE_VALUE_LIMIT,
+        formatValue(value, { pretty: true, expand: true, maxLength: Infinity }).length > WHOLE_VALUE_LIMIT,
     );
     const label = longer ? `First ${WHOLE_VALUE_LIMIT} characters` : "Whole value";
     // As the plan has it: two changes that differ never draw the same.
-    whole = `<details class="rep-full"><summary>${label}</summary>${renderAttrRow(attr, false, WHOLE_VALUE_LIMIT, undefined, { exact: true })}</details>`;
+    whole = `<details class="rep-full"><summary>${label}</summary>${renderAttrRow(attr, false, WHOLE_VALUE_LIMIT)}</details>`;
   }
   const same = alike ? `<span class="rep-same">differs from a change shown alike</span>` : "";
 
@@ -966,6 +883,7 @@ function renderWorkspace(
   meta: ReportMeta,
   page: Budget,
   outputsBudget: OutputsBudget,
+  driftPanel: string,
 ): string {
   const sub: string[] = [];
   if (ws.directory) sub.push(`<span>dir <code>${e(ws.directory)}</code></span>`);
@@ -991,7 +909,7 @@ function renderWorkspace(
     // Counts changed outputs only, as every other count of outputs does; the
     // tab shows unchanged ones too, but only beside a change.
     outputs: { count: ws.outputs.length, render: () => renderOutputsPanel(ws, outputs, outputsBudget) },
-    drift: { count: ws.drift.length, render: () => renderDrift(layout.drift) },
+    drift: { count: ws.drift.length, render: () => driftPanel },
     // Module calls are not in the model yet, so this tab stays hidden until
     // they are: give it a count and a renderer then.
     modules: { count: 0, render: () => "" },
@@ -1180,22 +1098,29 @@ const SHORTCUTS: readonly Shortcut[] = [
 /** The Outputs tab's: there, j and k move between outputs and nothing else acts. */
 const OUTPUT_SHORTCUTS: readonly Shortcut[] = [[["j", "k"], "next / previous output, in the Outputs tab"]];
 
+/** The Drift tab's: there, j and k move between drifted resources and o opens one. */
+const DRIFT_SHORTCUTS: readonly Shortcut[] = [
+  [["j", "k"], "next / previous drifted resource, in the Drift tab"],
+  [["o"], "open or close the current drifted resource"],
+];
+
 /**
  * The shortcut legend with its on/off switch (WCAG 2.1.4: single-key
  * shortcuts must be possible to turn off; `/` also shadows Firefox's quick
  * find), and the live region that reads out review progress. Once per page,
  * listing the shortcuts of the tabs the page has. Shown by the script, with
- * review (Changes) or an Outputs table.
+ * review (Changes), an Outputs table or drift rows.
  */
-function renderKeys(changes: boolean, outputs: boolean): string {
-  const list = [...(changes ? SHORTCUTS : []), ...(outputs ? OUTPUT_SHORTCUTS : [])];
+function renderKeys(changes: boolean, outputs: boolean, drift: boolean): string {
+  const list = [...(changes ? SHORTCUTS : []), ...(outputs ? OUTPUT_SHORTCUTS : []), ...(drift ? DRIFT_SHORTCUTS : [])];
   const items = list
     .map(([keys, what]) => {
       const glyphs = keys.map((key) => `<span class="kbd">${e(key)}</span>`).join(keys[0] === "Shift" ? " + " : " / ");
       return `<li>${glyphs} ${e(what)}</li>`;
     })
     .join("");
-  const where = changes && outputs ? "the Changes and Outputs tabs" : changes ? "the Changes tab" : "the Outputs tab";
+  const tabs = [...(changes ? ["Changes"] : []), ...(outputs ? ["Outputs"] : []), ...(drift ? ["Drift"] : [])];
+  const where = tabs.length === 1 ? `the ${tabs[0]} tab` : `the ${tabs.slice(0, -1).join(", ")} and ${tabs[tabs.length - 1]} tabs`;
   return [
     `<details class="keys kb-ui" open>`,
     `<summary>Keyboard shortcuts</summary>`,
@@ -1244,8 +1169,15 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
   // The tab, and its table, exist only beside a changed output.
   const outputPanels = report.workspaces.filter((ws) => ws.outputs.length > 0).length;
   const outputsBudget = outputsPageBudget(outputPanels);
+  // Drift too has budgets of its own, shared the same way; what every panel
+  // leaves then goes back to them, so the panels are drawn first.
+  const driftOf = report.workspaces.flatMap((ws, i) => (ws.drift.length > 0 ? [{ i, ws, placed: layouts[i]!.drift, changes: layouts[i]!.changes }] : []));
+  const driftHtml = renderDriftPanels(driftOf, driftPageBudget(driftOf.length));
+  const driftPanels = report.workspaces.map(() => "");
+  driftOf.forEach((d, k) => (driftPanels[d.i] = driftHtml[k]!));
   const anyChanges = layouts.some((layout) => layout.changes.length > 0);
   const anyOutputs = outputPanels > 0;
+  const anyDrift = layouts.some((layout) => layout.drift.length > 0);
 
   return [
     `<!doctype html>`,
@@ -1277,8 +1209,8 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     `<div class="app">`,
     renderSidebar(report.workspaces, layouts),
     `<main id="${MAIN_ID}" tabindex="-1">${multi ? renderWorkspacePicker(report.workspaces) : ""}` +
-      `${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!, outputs[i]!, report.meta ?? {}, page, outputsBudget)).join("")}` +
-      `${anyChanges || anyOutputs ? renderKeys(anyChanges, anyOutputs) : ""}</main>`,
+      `${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!, outputs[i]!, report.meta ?? {}, page, outputsBudget, driftPanels[i]!)).join("")}` +
+      `${anyChanges || anyOutputs || anyDrift ? renderKeys(anyChanges, anyOutputs, anyDrift) : ""}</main>`,
     `</div>`,
     `<footer>Generated by <strong>tf-diff-viz</strong>${options.version ? ` ${e(options.version)}` : ""} · ${e(report.generatedAt)} · sensitive values are redacted before this file is written.</footer>`,
     `<script>${CLIENT_SCRIPT}</script>`,
