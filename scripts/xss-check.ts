@@ -48,6 +48,12 @@ function short(surface: string): string {
 }
 
 /**
+ * What a model claims as a drifted resource's outcome. The rebuild decides the
+ * outcome again from the model's own lists, so this must never reach the page.
+ */
+const CLAIMED_OUTCOME = `XSS-OUTCOME${BREAKERS.join("")}`;
+
+/**
  * Surfaces that are not expected to show up verbatim: a slug read back from a
  * model is reduced to an id-safe alphabet (one passed straight to `parsePlan`
  * is used as given, so it must reach the page escaped), the sha is cut to 7
@@ -176,6 +182,21 @@ function plan(): unknown {
           actions: ["read"],
           before: null,
           after: { [hostile("data-read.attr-path")]: hostile("data-read.attr-value") },
+          ...unchanged,
+        },
+      },
+      {
+        // The planned change at the drifted address: the drift row names the
+        // attribute it touches and links here, with the address in the link text.
+        address: hostile("drift.address"),
+        mode: "managed",
+        type: hostile("drift.type"),
+        name: "drifted",
+        provider_name: "registry.terraform.io/hashicorp/aws",
+        change: {
+          actions: ["update"],
+          before: { [hostile("drift.attr-path")]: hostile("drift.after-value") },
+          after: { [hostile("drift.attr-path")]: hostile("drift.planned-value") },
           ...unchanged,
         },
       },
@@ -319,6 +340,7 @@ function buildReport(): { report: AggregateReport; title: string; version: strin
     total: 1,
     outputs: [{ name: hostile("model.unchanged-name"), sensitive: false, kind: "string", size: 3, type: short("model.unchanged-type") }],
   };
+  (model["drift"] as Record<string, unknown>[])[0]!["outcome"] = CLAIMED_OUTCOME;
   const aggregated = sanitizeWorkspaceReport(model);
 
   const workspaces = [direct, aggregated];
@@ -524,6 +546,22 @@ inCard("attr.fold-line", `\nline 14\nXSS[attr.fold-line]`);
 inCard("attr.unchanged-name", `<div class="un-list">[&quot;XSS[attr.unchanged-name]`);
 inCard("resource.replace-reason", `<span class="rsum-v"><code class="rcode">XSS[resource.replace-reason]`);
 inCard("attr.json-key", `<pre class="lv-orig">\n{&quot;XSS[attr.json-key]`);
+
+// The Drift tab: the row's fact names the attribute the planned change also
+// changes and the link to it names the address, once per workspace; the
+// outcome is the plan's, whatever the model claimed.
+const inDrift = (s: string, needle: string) => {
+  const count = html.split(needle).length - 1;
+  if (count !== report.workspaces.length) {
+    failures.push(`surface "${s}" reached ${JSON.stringify(needle.slice(0, 40))} ${count} times, not once per workspace`);
+  }
+};
+inDrift("drift.attr-path", `<p class="dr-fact">The planned update also changes <code>[&quot;XSS[drift.attr-path]`);
+inDrift("drift.address", `See planned change in Changes<span class="sr"> for XSS[drift.address]`);
+inDrift("drift.address", `data-dr="touched"><summary><span class="chev">`);
+const outcomes = report.workspaces.map((ws) => ws.drift[0]?.outcome);
+if (outcomes.some((o) => o !== "touched")) failures.push(`drift outcomes ${JSON.stringify(outcomes)}, expected the plan's "touched" in each workspace`);
+if (pages.some((page) => page.includes("XSS-OUTCOME"))) failures.push("an outcome a model claimed reached the page");
 
 // The Outputs tab: each surface in the place it is drawn.
 const inOutputs = (s: string, needle: RegExp, page = html) => {

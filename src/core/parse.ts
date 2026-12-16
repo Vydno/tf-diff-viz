@@ -1,4 +1,5 @@
 import { diffAttributes, shadowContainsTrue } from "./attrdiff";
+import { driftOutcomes } from "./drift";
 import { extractProviders } from "./providers";
 import { DEFAULT_REPEAT_THRESHOLD, findRepeatedChanges, normalizeRepeatThreshold } from "./repeated";
 import { jsonBytes, jsonCount, jsonKind, nestsTooDeep, outputName, pruneUnknown, typeText } from "./outputs";
@@ -319,6 +320,13 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
       if (resource.action === "no-op") continue;
       drift.push(resource);
     }
+    // Decided on the planned changes kept, as validate.ts decides them again
+    // from a model, so a report and its model read back say the same. The
+    // whole plan is here, so an address missing from what is kept is told
+    // apart: no planned change at all, or one past the `maxResources` cut.
+    const cut = new Set(all.slice(resources.length).map((res) => res.address));
+    const outcomes = driftOutcomes(drift, resources, (entry) => (cut.has(entry.address) ? "cut" : "unplanned"));
+    drift.forEach((entry, i) => (entry.outcome = outcomes[i]!));
   }
 
   const outputs: OutputChange[] = [];

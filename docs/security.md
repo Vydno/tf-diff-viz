@@ -184,6 +184,33 @@ the rebuilt resources, using the repeat threshold the model carries, so a fork
 can only change how its own report folds. Sensitive and unknown values never
 join a repeated change, and the rows of a replacement are never folded.
 
+What the plan does about each drifted resource (the Drift tab's outcome) is
+not taken from a model either. It is decided again from the rebuilt drift
+entries and the model's own planned changes, by the same code as for a fresh
+plan, so a model cannot label drift *Planned change touches this* that its own
+planned changes do not touch; whatever value it states, known or not, gives
+way to the one worked out. The one place the stated outcome counts is an
+address missing from a resource list that was cut (the model says so, or the
+list holds more than a rebuild keeps), where nothing can be checked: there a
+stated *No change planned* is kept, since it claims nothing is handled, and
+anything else becomes *Planned change not in this report*. A model written
+before outcomes were kept shows *Drift detected* and nothing more. Like the
+change counts, this keeps the report consistent with itself; the plan behind a
+fork's model is the fork's own.
+
+The rebuild never shortens a list without saying so. A resource's attribute
+list longer than the rebuild keeps (5,000 rows), or with a row it cannot read,
+is marked cut, for changes, drift and data reads alike, so a card shows its
+*attribute list truncated* note and a drift row says the list was cut rather
+than *does not touch* or *back to the value before the drift*. A resource list
+longer than the rebuild keeps (20,000) is marked cut too, with the larger of
+the stated total and the list's length, so the report shows its truncation
+banner and drift past the cut reads *Planned change not in this report*. A
+model keeps no string longer than 4,096 characters, so two longer addresses
+can read back the same: an address that long is never matched to a planned
+change, in a fresh plan either, and its drift shows *Drift detected* with no
+link.
+
 Report links are never taken from a model. The aggregate action builds every
 "open the report" link from its own `base-url` input, and omits the links when
 `base-url` is not set, so a pull request cannot make the comment or the check

@@ -76,47 +76,16 @@ export interface FormatOptions {
   /** Render objects and arrays across multiple lines. */
   pretty?: boolean;
   /**
-   * Unwrap strings that are really documents: pretty print embedded JSON (IAM
-   * policies, bucket policies) and let shell scripts keep their line breaks.
-   * Only safe where the output is a block, never inside a single diff line.
+   * Keep a string's line breaks, so a script or a certificate reads as one.
+   * A string is never parsed and written again as JSON, which would change
+   * numbers, escapes and repeated keys without saying so. Only safe where the
+   * output is a block, never inside a single diff line.
    */
   expand?: boolean;
-  /**
-   * With `expand`: keep a string's line breaks, but never parse and write it
-   * again as JSON, which would change numbers, escapes and repeated keys
-   * without saying so.
-   */
-  exact?: boolean;
 }
 
-/** Longer embedded documents are left alone rather than reflowed. */
+/** Longer strings keep their escaped line breaks rather than being unwrapped. */
 const MAX_EXPAND_INPUT = 20000;
-
-/**
- * Terraform stores IAM policies and user data as opaque strings, so a plain
- * render shows one endless line of backslash-escaped quotes. When the string
- * parses as JSON, print it as JSON instead.
- */
-function expandString(value: string): string | undefined {
-  if (value.length > MAX_EXPAND_INPUT) return undefined;
-
-  const trimmed = value.trim();
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (typeof parsed === "object" && parsed !== null) {
-        return JSON.stringify(parsed, null, 2);
-      }
-    } catch {
-      // Not JSON after all; fall through to the newline check.
-    }
-  }
-
-  // Scripts and certificates read far better with their real line breaks.
-  if (value.includes("\n")) return value;
-
-  return undefined;
-}
 
 /** A string with line breaks, as it is; `undefined` for any other. */
 function keepLines(value: string): string | undefined {
@@ -131,7 +100,7 @@ export function formatValue(value: JsonValue | undefined, options: FormatOptions
 
   let text: string;
   if (typeof value === "string") {
-    const expanded = options.expand ? (options.exact ? keepLines(value) : expandString(value)) : undefined;
+    const expanded = options.expand ? keepLines(value) : undefined;
     text = expanded ?? JSON.stringify(value);
   } else if (typeof value === "number" || typeof value === "boolean") {
     text = options.pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value);

@@ -104,7 +104,32 @@ export interface ResourceChange {
   forcesReplacementPaths: string[];
   /** True when `attrs` was capped by `maxAttrsPerResource`. */
   attrsTruncated: boolean;
+  /**
+   * Drift entries only: what this plan's own changes do at the drifted
+   * resource's address, as `drift.ts` decides it from the plan's lists.
+   * Absent in models written before outcomes were kept.
+   */
+  outcome?: DriftOutcome;
 }
+
+/**
+ * What a plan does about one drifted resource, as far as the plan shows it
+ * (`drift.ts` holds the exact definitions). Never a cause: the plan does not
+ * say why a change is or is not planned.
+ */
+export const DRIFT_OUTCOMES = [
+  "touched",
+  "untouched",
+  "unplanned",
+  "deleted-create",
+  "deleted-unplanned",
+  "planned-other",
+  "incomplete",
+  "cut",
+  "other",
+] as const;
+
+export type DriftOutcome = (typeof DRIFT_OUTCOMES)[number];
 
 /** One configuration value on a provider block. */
 export interface ProviderSetting {
@@ -205,6 +230,12 @@ export const MAX_OUTPUT_NAME = 256;
 
 /** Levels of objects and arrays a model keeps in a value; deeper ones become `null` (validate.ts). */
 export const MAX_VALUE_DEPTH = 64;
+
+/**
+ * Longest string a model keeps (validate.ts cuts a longer one there). An
+ * address this long may be a cut one, so drift.ts never matches it.
+ */
+export const MAX_STRING = 4096;
 
 /** Unchanged outputs a report lists by name; the rest are only counted. */
 export const MAX_UNCHANGED_OUTPUTS = 2_000;

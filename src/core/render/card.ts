@@ -145,7 +145,7 @@ export function renderCardBody(
       return `<div class="dl ${kindClassOf(attr)} dl-lv${fold ? " dl-rep" : ""}">${long.html}</div>`;
     }
     // At depth 0 `path` is the escaped path, as renderAttrRow would draw it.
-    return renderAttrRow(attr, fold, undefined, path, { exact: true, note: long?.note });
+    return renderAttrRow(attr, fold, undefined, path, { note: long?.note });
   };
 
   const forces = (rows: readonly number[]) => rows.some((i) => attrs[i]!.forcesReplacement);

@@ -600,7 +600,31 @@ function drift(): Obj[] {
     entry("module.network.aws_nat_gateway.main[2]", "network", "aws_nat_gateway", "main", ["delete"], { allocation_id: "eipalloc-02" }, null),
     entry("module.monitoring.aws_cloudwatch_metric_alarm.latency_4", "monitoring", "aws_cloudwatch_metric_alarm", "latency_4", ["update"], { threshold: 500 }, { threshold: 900 }),
     entry("module.iam.aws_iam_role.service_7", "iam", "aws_iam_role", "service_7", ["update"], { max_session_duration: 3600 }, { max_session_duration: 43200 }),
+    // One of each remaining Drift tab outcome (all but `cut`, which takes a
+    // `maxResources` below the plan's size). The plan adds this tag back:
+    // a planned value that is the one from before the drift.
+    entry("aws_s3_bucket.assets_4", "", "aws_s3_bucket", "assets_4", ["update"], { tags: tags("assets-4", { CostCenter: "platform" }) }, { tags: tags("assets-4") }),
+    // More drifted attributes than a resource keeps (500), none of them the
+    // tag the plan changes: the cut rows cannot be ruled out.
+    entry("aws_s3_bucket.assets_2", "", "aws_s3_bucket", "assets_2", ["update"], driftTags("before"), driftTags("after")),
+    // The plan creates this bucket, and refresh found it deleted.
+    entry("aws_s3_bucket.assets_0", "", "aws_s3_bucket", "assets_0", ["delete"], { bucket: "example-assets-0" }, null),
+    // Not in the plan at all.
+    entry("aws_cloudwatch_log_group.drift_only_gone", "", "aws_cloudwatch_log_group", "drift_only_gone", ["delete"], { name: "drift-only-gone" }, null),
+    entry("aws_s3_bucket.drift_only", "", "aws_s3_bucket", "drift_only", ["update"], { tags: tags("drift-only") }, { tags: tags("drift-only", { Owner: "someone" }) }),
+    // Drift with no attribute rows: before and after read the same.
+    entry("aws_s3_bucket.assets_3", "", "aws_s3_bucket", "assets_3", ["update"], { force_destroy: false }, { force_destroy: false }),
+    // A policy edited in the console, in a resource the plan leaves alone:
+    // a long value, so the row's body has a line diff.
+    entry("aws_iam_policy.drift_console", "", "aws_iam_policy", "drift_console", ["update"], { policy: policy(90, ["s3:GetObject"]) }, { policy: policy(90, ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]) }),
   ];
+}
+
+/** 501 fake tags, each with another value after the drift. */
+function driftTags(side: "before" | "after"): Obj {
+  const out: Obj = {};
+  for (let i = 0; i < 501; i++) out[`DriftTag${String(i).padStart(3, "0")}`] = `${side}-${i}`;
+  return { tags: out };
 }
 
 function outputs(rnd: () => number): Obj {

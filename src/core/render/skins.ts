@@ -91,6 +91,8 @@ const TERRAFORM_DARK: Palette = {
   "text-muted": "#c2c5cb",
   "text-faint": "#8c909c",
   accent: "#2b89ff",
+  // White on this blue is 3.4:1; the sunken background on it is 5.6:1.
+  "accent-contrast": "#0d0e12",
   focus: "#2b89ff",
   link: "#6aa9ff",
   create: "#4cc45a",
@@ -324,6 +326,8 @@ const GITHUB_LAYOUT = String.raw`
 [data-skin="github"] .pill, [data-skin="github"] .icon-btn { border-radius: 6px; background: var(--surface-alt); color: var(--text); font-weight: 500; }
 [data-skin="github"] .pill:hover, [data-skin="github"] .icon-btn:hover { border-color: var(--border-strong); }
 [data-skin="github"] .pill[aria-pressed="true"] { background: var(--read-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+/* Faint text on a row measures 4.27:1 in the light theme here; muted keeps 4.5:1. */
+[data-skin="github"] .res .kind { color: var(--text-muted); }
 [data-skin="github"] .banner { border-left-width: 1px; border-color: rgba(212, 167, 44, 0.4); }
 [data-skin="github"] .banner.danger { border-color: rgba(255, 129, 130, 0.4); }
 [data-skin="github"] .sidebar { background: var(--surface); }

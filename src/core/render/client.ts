@@ -920,6 +920,10 @@ export const CLIENT_SOURCE = String.raw`
       var rv = reviewOf(section);
       if (rv && rv.hide && target.closest(".is-rv, .rv-full")) setHide(rv, false);
     }
+    // A drift row a filter hides comes back with every row.
+    var dv = panel && panel.getAttribute("data-panel") === "drift" ? driftOf(section) : null;
+    if (dv && isFiltered(target, panel)) setDriftFilter(dv, "all", false);
+    if (dv && target.classList.contains("dr-row")) setDriftCurrent(dv, target);
     // An output's detail shows only while its row is selected; beside the
     // table, the row is what to scroll to.
     var ot = panel && panel.getAttribute("data-panel") === "outputs" ? outputsOf(section) : null;
@@ -1997,6 +2001,153 @@ export const CLIENT_SOURCE = String.raw`
 
   for (var o = 0; o < sections.length; o++) wireOutputs(sections[o]);
 
+  /* ---------- drift ---------- */
+
+  // The server draws every drift row it has room for; the script filters
+  // them by outcome and steps through them with j and k.
+  var driftPanels = [];
+
+  function driftOf(section) {
+    for (var i = 0; i < driftPanels.length; i++) {
+      if (driftPanels[i].section === section) return driftPanels[i];
+    }
+    return null;
+  }
+
+  function driftShown(dv) {
+    var out = [];
+    for (var i = 0; i < dv.rows.length; i++) if (!dv.rows[i].hidden) out.push(dv.rows[i]);
+    return out;
+  }
+
+  function driftAnnounce(dv, text) {
+    if (!dv.live) return;
+    dv.live.textContent = dv.live.textContent === text ? text + " " : text;
+  }
+
+  function setDriftCurrent(dv, row) {
+    if (dv.cur === row) return;
+    if (dv.cur) dv.cur.classList.remove("kb-cur");
+    dv.cur = row;
+    if (row) row.classList.add("kb-cur");
+  }
+
+  // The shown row holding focus, if any.
+  function focusedDrift(dv) {
+    var el = document.activeElement;
+    var row = el && el.closest ? el.closest(".dr-row") : null;
+    return row && !row.hidden && dv.rows.indexOf(row) !== -1 ? row : null;
+  }
+
+  // Show the rows of one outcome filter, or every row ("all").
+  function setDriftFilter(dv, value, say) {
+    var holder = document.activeElement;
+    var lost = false;
+    var shown = 0;
+    for (var i = 0; i < dv.rows.length; i++) {
+      var row = dv.rows[i];
+      var hide = value !== "all" && row.getAttribute("data-dr") !== value;
+      if (hide && holder && row.contains(holder)) lost = true;
+      if (row.hidden !== hide) row.hidden = hide;
+      if (!hide) shown++;
+    }
+    var pressed = null;
+    for (var b = 0; b < dv.buttons.length; b++) {
+      var on = dv.buttons[b].getAttribute("data-dr-f") === value;
+      setPressed(dv.buttons[b], on);
+      if (on) pressed = dv.buttons[b];
+    }
+    if (dv.none) dv.none.hidden = shown > 0;
+    if (dv.cur && dv.cur.hidden) setDriftCurrent(dv, null);
+    syncDriftAll(dv);
+    // Focus does not go down with a row the filter hides.
+    if (lost && pressed) pressed.focus();
+    if (say) driftAnnounce(dv, shown + (shown === 1 ? " drifted resource shown." : " drifted resources shown."));
+  }
+
+  // Move to the next or previous shown row, from the one holding focus or
+  // else the current one. Says so at either end.
+  function stepDrift(dv, forward) {
+    var shown = driftShown(dv);
+    if (shown.length === 0) {
+      driftAnnounce(dv, "No drifted resource shown.");
+      return;
+    }
+    var from = focusedDrift(dv) || (dv.cur && !dv.cur.hidden ? dv.cur : null);
+    var at = from ? shown.indexOf(from) : -1;
+    var next = at === -1 ? shown[forward ? 0 : shown.length - 1] : shown[at + (forward ? 1 : -1)];
+    if (!next) {
+      driftAnnounce(dv, forward ? "Last drifted resource." : "First drifted resource.");
+      return;
+    }
+    setDriftCurrent(dv, next);
+    var summary = next.firstElementChild;
+    bringIntoView(dv.section, summary);
+    summary.focus({ preventScroll: true });
+  }
+
+  function toggleDrift(dv) {
+    var row = focusedDrift(dv) || (dv.cur && !dv.cur.hidden ? dv.cur : null);
+    if (row) row.open = !row.open;
+  }
+
+  // Expand all / Collapse all acts on the rows the filter shows, and says
+  // Collapse all once every one of them is open.
+  function syncDriftAll(dv) {
+    if (!dv.all) return;
+    var shown = driftShown(dv);
+    var open = shown.length > 0;
+    for (var i = 0; i < shown.length && open; i++) if (!shown[i].open) open = false;
+    dv.all.setAttribute("aria-expanded", open ? "true" : "false");
+    dv.all.textContent = open ? "Collapse all" : "Expand all";
+  }
+
+  function driftAll(dv) {
+    var open = dv.all.getAttribute("aria-expanded") !== "true";
+    var shown = driftShown(dv);
+    for (var i = 0; i < shown.length; i++) if (shown[i].open !== open) shown[i].open = open;
+    syncDriftAll(dv);
+  }
+
+  function wireDrift(section) {
+    var panel = section.querySelector('[role="tabpanel"][data-panel="drift"]');
+    var list = panel ? panel.querySelector(".dr-list") : null;
+    if (!list) return;
+    var dv = {
+      section: section,
+      panel: panel,
+      rows: [].slice.call(list.querySelectorAll(".dr-row")),
+      buttons: [].slice.call(panel.querySelectorAll("[data-dr-f]")),
+      none: panel.querySelector(".dr-none"),
+      live: panel.querySelector(".dr-live"),
+      all: panel.querySelector(".dr-all"),
+      syncing: false,
+      cur: null,
+    };
+    driftPanels.push(dv);
+    if (dv.rows.length > 0) root.classList.add("kd-on");
+    for (var i = 0; i < dv.buttons.length; i++) {
+      dv.buttons[i].addEventListener("click", function (event) {
+        setDriftFilter(dv, event.currentTarget.getAttribute("data-dr-f"), true);
+      });
+    }
+    if (dv.all) {
+      dv.all.addEventListener("click", function () { driftAll(dv); });
+      // A row opened or closed any other way: toggle does not bubble, so
+      // listen on the way down, and look once for a burst of them.
+      list.addEventListener("toggle", function () {
+        if (dv.syncing) return;
+        dv.syncing = true;
+        setTimeout(function () {
+          dv.syncing = false;
+          syncDriftAll(dv);
+        }, 30);
+      }, true);
+    }
+  }
+
+  for (var d = 0; d < sections.length; d++) wireDrift(sections[d]);
+
   /* ---------- keyboard ---------- */
 
   // Single keys, so they can be turned off (and are remembered off), and
@@ -2112,6 +2263,15 @@ export const CLIENT_SOURCE = String.raw`
       event.preventDefault();
       root.classList.add("kb-used");
       stepOutput(ot, lower === "j", true);
+      return;
+    }
+    // In the Drift tab, j and k step through its rows and o opens one.
+    var dv = section ? driftOf(section) : null;
+    if (dv && !dv.panel.hidden && (lower === "j" || lower === "k" || lower === "o")) {
+      event.preventDefault();
+      root.classList.add("kb-used");
+      if (lower === "o") toggleDrift(dv);
+      else stepDrift(dv, lower === "j");
       return;
     }
     var rv = section ? reviewOf(section) : null;
