@@ -2,7 +2,8 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { parseSkin } from "../src/core/render/skins";
 import { parsePlan } from "../src/core/parse";
 import { renderHtml } from "../src/core/render/html";
-import { addCounts, emptyCounts, type AggregateReport } from "../src/core/types";
+import { addCounts, emptyCounts, type AggregateReport, type JsonValue } from "../src/core/types";
+import { pathToString } from "../src/core/util";
 import { generateLargePlan } from "./gen-large-plan";
 
 const load = (file: string) => JSON.parse(readFileSync(`fixtures/${file}`, "utf8"));
@@ -52,6 +53,34 @@ const rerun: AggregateReport = {
 writeFileSync(".preview/rerun.html", renderHtml(rerun, { title: "Terraform plan", version: "v1.0.0", theme: parseSkin(process.env["THEME"]) }));
 writeFileSync(".preview/rerun.json", JSON.stringify([destroyed.address, edited.address]));
 
+// A long Outputs table for browser-check's keyboard checks: 120 changed
+// outputs, and one left alone that is sensitive, so Sensitive only has
+// nothing to show under Changed.
+const outputChange = (before: JsonValue, after: JsonValue, sensitive = false) => ({
+  actions: [before === after ? "no-op" : "update"],
+  before,
+  after,
+  after_unknown: false,
+  before_sensitive: sensitive,
+  after_sensitive: sensitive,
+});
+const many = parsePlan(
+  {
+    format_version: "1.2",
+    terraform_version: "1.9.8",
+    resource_changes: [],
+    output_changes: {
+      ...Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`out_${String(i).padStart(3, "0")}`, outputChange({ v: i }, { v: i + 1 })])),
+      token: outputChange("x", "x", true),
+    },
+  },
+  { label: "many outputs", directory: "envs/many" },
+);
+writeFileSync(
+  ".preview/outputs.html",
+  renderHtml({ ...report, workspaces: [many], counts: many.counts }, { title: "Terraform plan", version: "v1.0.0", theme: parseSkin(process.env["THEME"]) }),
+);
+
 // What a value's Copy button must give back: the string as the plan has it,
 // the after side when there is one. browser-check compares the clipboard
 // with this, keyed by workspace, address and attribute path.
@@ -62,6 +91,22 @@ for (const ws of workspaces) {
       const value = typeof a.after === "string" ? a.after : a.before;
       if (typeof value === "string" && (value.length > 110 || value.includes("\n"))) copies[`${ws.slug} ${r.address} ${a.path}`] = value;
     }
+  }
+  // Outputs: a Structure row gives back the string at its path in the output,
+  // after apply or else before; Raw JSON gives the whole value as JSON, which
+  // browser-check parses and compares with this.
+  for (const o of ws.outputs) {
+    const strings = (value: JsonValue | undefined, segments: (string | number)[]): void => {
+      if (typeof value === "string") {
+        const key = `${ws.slug} output ${o.name} ${segments.length === 0 ? o.name : pathToString(segments)}`;
+        if (!(key in copies)) copies[key] = value;
+      } else if (Array.isArray(value)) value.forEach((item, i) => strings(item, [...segments, i]));
+      else if (value !== null && typeof value === "object") for (const [k, v] of Object.entries(value)) strings(v, [...segments, k]);
+    };
+    strings(o.after, []);
+    strings(o.before, []);
+    const whole = o.after !== undefined && o.after !== null ? o.after : o.before;
+    if (whole !== undefined) copies[`${ws.slug} output ${o.name} raw`] = JSON.stringify(whole);
   }
 }
 writeFileSync(".preview/copy.json", JSON.stringify(copies));

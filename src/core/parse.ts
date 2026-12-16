@@ -1,7 +1,10 @@
 import { diffAttributes, shadowContainsTrue } from "./attrdiff";
 import { extractProviders } from "./providers";
 import { DEFAULT_REPEAT_THRESHOLD, findRepeatedChanges, normalizeRepeatThreshold } from "./repeated";
+import { jsonBytes, jsonCount, jsonKind, nestsTooDeep, outputName, pruneUnknown, typeText } from "./outputs";
 import {
+  MAX_TYPE_CHARS,
+  MAX_UNCHANGED_OUTPUTS,
   SCHEMA_VERSION,
   emptyCounts,
   type ChangeAction,
@@ -10,6 +13,7 @@ import {
   type OutputChange,
   type ReportMeta,
   type ResourceChange,
+  type UnchangedOutput,
   type WorkspaceReport,
 } from "./types";
 import { isPlainObject, slugify } from "./util";
@@ -40,6 +44,14 @@ interface RawResourceChange {
   change?: RawChange;
 }
 
+/** An output in a values representation (`planned_values`, `prior_state.values`). */
+interface RawOutputValue {
+  sensitive?: boolean;
+  value?: JsonValue;
+  /** Terraform 1.2 and later, for a value known in full: its type as JSON. */
+  type?: unknown;
+}
+
 interface RawPlan {
   format_version?: string;
   terraform_version?: string;
@@ -48,6 +60,8 @@ interface RawPlan {
   resource_changes?: RawResourceChange[];
   resource_drift?: RawResourceChange[];
   output_changes?: Record<string, RawChange>;
+  planned_values?: { outputs?: unknown };
+  prior_state?: { values?: { outputs?: unknown } };
   configuration?: unknown;
   values?: unknown;
 }
@@ -164,22 +178,76 @@ function toResourceChange(
   return resource;
 }
 
-function toOutputChange(name: string, raw: RawChange): OutputChange {
+/** One root output of a values representation, or `undefined`. Own keys only: names are plan text. */
+function outputValue(outputs: unknown, name: string): RawOutputValue | undefined {
+  if (!isPlainObject(outputs) || !Object.hasOwn(outputs, name)) return undefined;
+  const value = outputs[name];
+  return isPlainObject(value) ? (value as RawOutputValue) : undefined;
+}
+
+/** Where the plan states a type for an output: what it looked like before and will look like after. */
+interface OutputValues {
+  planned: RawOutputValue | undefined;
+  prior: RawOutputValue | undefined;
+}
+
+function toOutputChange(name: string, raw: RawChange, values: OutputValues): OutputChange {
   const { action } = classifyActions(raw.actions);
   // An output can be an object or a list with only one sensitive member, in
   // which case terraform marks the leaf rather than the whole value. The output
-  // is rendered as a single row, so any mark anywhere redacts all of it.
+  // is rendered as a single row, so any mark anywhere redacts all of it, and
+  // so does a mark in `planned_values` or `prior_state` alone.
   const sensitive =
-    shadowContainsTrue(raw.before_sensitive) || shadowContainsTrue(raw.after_sensitive);
+    shadowContainsTrue(raw.before_sensitive) ||
+    shadowContainsTrue(raw.after_sensitive) ||
+    values.planned?.sensitive === true ||
+    values.prior?.sensitive === true;
   const unknown = raw.after_unknown === true;
-  return {
-    name,
+  const output: OutputChange = {
+    name: outputName(name),
     action,
     before: sensitive ? undefined : raw.before,
     after: sensitive || unknown ? undefined : raw.after,
     sensitive,
     unknown,
   };
+  if (sensitive) return output;
+  // A type names an object's attributes, so it goes with the value: not for
+  // anything sensitive, which returned above.
+  const type = typeText(values.planned?.type, MAX_TYPE_CHARS);
+  const priorType = typeText(values.prior?.type, MAX_TYPE_CHARS);
+  if (type) output.type = type;
+  if (priorType) output.priorType = priorType;
+  // The value stays whole here, for the markdown; a model keeps it only so
+  // deep (validate.ts), so the report neither measures nor compares it.
+  if (nestsTooDeep(output.before) || nestsTooDeep(output.after)) output.tooDeep = true;
+  if (!unknown) {
+    const partly = pruneUnknown(raw.after_unknown);
+    if (partly !== undefined) output.afterUnknown = partly;
+  }
+  return output;
+}
+
+/** An output the plan leaves alone: its name, and unless it is sensitive, what it is and its size. */
+function toUnchangedOutput(name: string, raw: RawChange, values: OutputValues): UnchangedOutput {
+  const sensitive =
+    shadowContainsTrue(raw.before_sensitive) ||
+    shadowContainsTrue(raw.after_sensitive) ||
+    values.planned?.sensitive === true ||
+    values.prior?.sensitive === true;
+  if (sensitive) return { name: outputName(name), sensitive: true };
+  const output: UnchangedOutput = { name: outputName(name), sensitive: false };
+  const type = typeText(values.planned?.type, MAX_TYPE_CHARS) ?? typeText(values.prior?.type, MAX_TYPE_CHARS);
+  if (type) output.type = type;
+  // Nothing to measure in a value that is not known yet, wholly or in part.
+  if (raw.after_unknown === true || shadowContainsTrue(raw.after_unknown)) return output;
+  const value = raw.after !== undefined ? raw.after : raw.before;
+  if (value === undefined) return output;
+  output.kind = jsonKind(value);
+  const count = jsonCount(value);
+  if (count !== undefined) output.count = count;
+  output.size = jsonBytes(value);
+  return output;
 }
 
 /** Priority used to sort the most consequential changes to the top. */
@@ -254,13 +322,21 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
   }
 
   const outputs: OutputChange[] = [];
+  const unchangedOutputs: UnchangedOutput[] = [];
   if (isPlainObject(plan.output_changes)) {
+    const planned = isPlainObject(plan.planned_values) ? plan.planned_values.outputs : undefined;
+    const prior = isPlainObject(plan.prior_state) && isPlainObject(plan.prior_state.values) ? plan.prior_state.values.outputs : undefined;
     for (const [name, raw] of Object.entries(plan.output_changes)) {
-      const output = toOutputChange(name, raw as RawChange);
-      if (output.action === "no-op") continue;
-      outputs.push(output);
+      const change = (isPlainObject(raw) ? raw : {}) as RawChange;
+      const values = { planned: outputValue(planned, name), prior: outputValue(prior, name) };
+      if (classifyActions(change.actions).action === "no-op") {
+        unchangedOutputs.push(toUnchangedOutput(name, change, values));
+        continue;
+      }
+      outputs.push(toOutputChange(name, change, values));
     }
     outputs.sort((a, b) => a.name.localeCompare(b.name));
+    unchangedOutputs.sort((a, b) => a.name.localeCompare(b.name));
   }
 
   const now = (options.now ?? (() => new Date()))();
@@ -287,6 +363,9 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
     meta: options.meta ?? {},
   };
 
+  if (unchangedOutputs.length > 0) {
+    report.unchangedOutputs = { total: unchangedOutputs.length, outputs: unchangedOutputs.slice(0, MAX_UNCHANGED_OUTPUTS) };
+  }
   if (includeDataSources) report.dataReadsInMarkdown = true;
   if (options.directory) report.directory = options.directory;
   if (options.workspace) report.workspace = options.workspace;

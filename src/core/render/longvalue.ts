@@ -64,13 +64,15 @@ export function pageBudget(): Budget {
 /** The line endings a side has: none (a single line), LF, CRLF, or both. */
 type Eol = "none" | "LF" | "CRLF" | "mixed";
 
-interface Side {
+export interface Side {
   /** The string as in the plan. */
   text: string;
   /** Shown lines: formatted for JSON, as split for text. */
   lines: string[];
   finalNewline: boolean;
   eol: Eol;
+  /** Size to state instead of `text`'s, for a side that is a value and not a string. */
+  bytes?: number;
 }
 
 export interface LongValue {
@@ -79,6 +81,12 @@ export interface LongValue {
   sameJson: boolean;
   before?: Side;
   after?: Side;
+  /**
+   * `"value"`: the sides are plan values this tool formatted (an output's),
+   * not strings. There is no plan text to keep for Copy, which takes the
+   * formatted lines shown, and only while all of them are.
+   */
+  origin?: "value";
 }
 
 /** A NUL, or a surrogate without its pair: neither survives the trip into the page. */
@@ -181,11 +189,15 @@ export function number(n: number): string {
   return n < 1000 && n > -1000 ? text : text.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
-function size(text: string): string {
-  const bytes = Buffer.byteLength(text, "utf8");
+/** "840 B", "12.6 kB", "3.1 MB". */
+export function byteSize(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;
   if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} kB`;
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+function size(side: Side): string {
+  return byteSize(side.bytes ?? Buffer.byteLength(side.text, "utf8"));
 }
 
 function plural(n: number, word: string): string {
@@ -452,7 +464,8 @@ function endings(sides: readonly Side[]): string | undefined {
  * path (`pathHtml`, already markup) and what the value is on one line, then
  * the line diff, or with one side the numbered lines. Draws within the value's
  * own budget and what is left of every one of `budgets`, and takes what it
- * draws out of each.
+ * draws out of each. `describedBy`, the id of an element that names the
+ * value, stands in for the path in the buttons' and the diff's labels.
  */
 export function renderLongValue(
   attr: AttrChange,
@@ -460,6 +473,7 @@ export function renderLongValue(
   budgets: readonly Budget[],
   glyph: string,
   pathHtml: string,
+  describedBy?: string,
 ): string {
   const { before, after } = value;
   const twoSided = before !== undefined && after !== undefined;
@@ -507,7 +521,10 @@ export function renderLongValue(
   // page; JSON is shown formatted, so its text travels in a view of its own.
   let raw = "";
   let copyRows = false;
-  if (carriable(shown.text)) {
+  if (value.origin === "value") {
+    // Formatted by JSON.stringify, which escapes whatever a page cannot carry.
+    copyRows = drawn.complete;
+  } else if (carriable(shown.text)) {
     if (value.format === "json") {
       const cost = shown.text.length;
       const room = Math.min(...budgets.map((b) => b.chars)) - drawn.chars;
@@ -532,7 +549,7 @@ export function renderLongValue(
       ? `${number(before.lines.length)} → ${plural(after.lines.length, "line")}`
       : plural(shown.lines.length, "line"),
   );
-  meta.push(twoSided && before.text !== after.text && size(before.text) !== size(after.text) ? `${size(before.text)} → ${size(after.text)}` : size(shown.text));
+  meta.push(twoSided && size(before) !== size(after) && (before.text !== after.text || value.origin === "value") ? `${size(before)} → ${size(after)}` : size(shown));
   const eol = endings(twoSided ? [before, after] : [shown]);
   if (eol) meta.push(eol);
 
@@ -548,15 +565,16 @@ export function renderLongValue(
   }
 
   // Buttons name the attribute for a screen reader, which hears them out of the row.
-  const forWhom = sr(` of ${attr.path}`);
+  const forWhom = describedBy === undefined ? sr(` of ${attr.path}`) : "";
+  const described = describedBy === undefined ? "" : ` aria-describedby="${e(describedBy)}"`;
   const buttons: string[] = [];
   if (drawn.folds > 0) {
-    buttons.push(`<button type="button" class="icon-btn js-lv-all" aria-pressed="false">Expand all${forWhom}</button>`);
+    buttons.push(`<button type="button" class="icon-btn js-lv-all" aria-pressed="false"${described}>Expand all${forWhom}</button>`);
   }
   if (raw !== "" || copyRows) {
     const nl = copyRows && shown.finalNewline ? ` data-nl="1"` : "";
     buttons.push(
-      `<button type="button" class="icon-btn js-lv-copy"${nl}><span class="btl">${twoSided ? "Copy after" : "Copy value"}</span>${forWhom}</button>`,
+      `<button type="button" class="icon-btn js-lv-copy"${nl}${described}><span class="btl">${twoSided ? "Copy after" : "Copy value"}</span>${forWhom}</button>`,
     );
   }
 
@@ -582,7 +600,7 @@ export function renderLongValue(
   const body = [
     `<div class="lv">`,
     notes.map((note) => `<p class="lv-note">${e(note)}</p>`).join(""),
-    `<div class="ldv ${gutter(lines)}${twoSided ? "" : " ldv1"}" role="group" aria-label="${e(`${twoSided ? "Line diff" : "Lines"} of ${attr.path}`)}">`,
+    `<div class="ldv ${gutter(lines)}${twoSided ? "" : " ldv1"}" role="group" aria-label="${e(`${twoSided ? "Line diff" : "Lines"}${describedBy === undefined ? ` of ${attr.path}` : ""}`)}"${described}>`,
     `<ul class="ldi">${drawn.html}</ul></div>`,
     raw,
     `</div>`,

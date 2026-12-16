@@ -548,14 +548,13 @@ describe("review fingerprint", () => {
 });
 
 describe("tabs this phase does not touch", () => {
-  // Digests of main's Outputs and Drift panels: neither may change here.
-  const MAIN: Record<string, { outputs: string; drift: string }> = {
+  // Digests of main's Drift panel, which may not change before its own phase.
+  // (Outputs had its digest here too until the Outputs tab was redrawn.)
+  const MAIN: Record<string, { drift: string }> = {
     mixed: {
-      outputs: "33fa3d6eb7cc6035a90ed7b0cc3f175bd88e5c61221efe8ab84262e51e46aa97",
       drift: "cdf0b4b271fa288f3d5d20b47329b813d7cc3c81697183a2bbc8f0c98628d6de",
     },
     large: {
-      outputs: "85e699152de959b0ff032911ace98bb02ebe57493a4f635bb621d6af07996a44",
       drift: "2061f0bd0a7897d79fa43ccf760f8792a3ae14d6b8f693bece9bfb155fd8b5e7",
     },
   };
@@ -571,7 +570,7 @@ describe("tabs this phase does not touch", () => {
     ["mixed", () => JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "plan-mixed.json"), "utf8"))],
     ["large", () => generateLargePlan()],
   ] as const) {
-    it(`renders the ${name} plan's Outputs and Drift byte for byte as before`, () => {
+    it(`renders the ${name} plan's Drift byte for byte as before`, () => {
       const ws = parsePlan(input(), { label: name, now: () => new Date("2026-12-01T00:00:00.000Z") });
       const report: AggregateReport = {
         schema: 2,
@@ -582,7 +581,6 @@ describe("tabs this phase does not touch", () => {
       };
       const html = renderHtml(report, { title: "t", version: "v" });
       const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-      expect(sha(panel(html, ws.slug, "outputs"))).toBe(MAIN[name]!.outputs);
       expect(sha(panel(html, ws.slug, "drift"))).toBe(MAIN[name]!.drift);
     });
   }

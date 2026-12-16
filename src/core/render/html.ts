@@ -4,7 +4,6 @@ import {
   type AggregateReport,
   type AttrChange,
   type Counts,
-  type OutputChange,
   type ProviderInstance,
   type ProviderSetting,
   type RepeatedChange,
@@ -20,6 +19,7 @@ import { matchRepeated, type RepeatMatch } from "../repeated";
 import { ACTION_GLYPH, ACTION_TITLE, ACTION_VERB, actionReasonText, formatValue } from "./format";
 import { renderCardBody } from "./card";
 import { type Budget, pageBudget } from "./longvalue";
+import { type OutputEntry, type OutputsBudget, layoutOutputs, outputsPageBudget, renderOutputsPanel } from "./outputs";
 import { INLINE_VALUE_BUDGET, attrLine, renderAttrRow, sr } from "./rows";
 import { changeSentence } from "./markdown";
 import { CLIENT_SCRIPT } from "./client";
@@ -522,27 +522,6 @@ function renderModuleGroups(placed: readonly Placed[], page: Budget): string {
     .join("");
 }
 
-function renderOutputs(outputs: OutputChange[]): string {
-  if (outputs.length === 0) return "";
-  const rows = outputs
-    .map((output) => {
-      const attr: AttrChange = {
-        path: output.name,
-        segments: [output.name],
-        kind: output.action === "create" ? "add" : output.action === "delete" ? "remove" : "update",
-        before: output.before,
-        after: output.after,
-        beforeSensitive: output.sensitive,
-        afterSensitive: output.sensitive,
-        unknown: output.unknown,
-        forcesReplacement: false,
-      };
-      return renderAttrRow(attr);
-    })
-    .join("");
-  return `<section class="block"><h2>Output changes (${outputs.length})</h2>${rows}</section>`;
-}
-
 function renderDrift(drift: readonly Placed[]): string {
   if (drift.length === 0) return "";
   const cards = drift.map((p) => renderResource(p.res, p.anchor, false, true, undefined, false, true)).join("");
@@ -980,7 +959,14 @@ function renderReviewHead(total: number, risky: number): string {
   ].join("");
 }
 
-function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout, meta: ReportMeta, page: Budget): string {
+function renderWorkspace(
+  ws: WorkspaceReport,
+  layout: WorkspaceLayout,
+  outputs: readonly OutputEntry[],
+  meta: ReportMeta,
+  page: Budget,
+  outputsBudget: OutputsBudget,
+): string {
   const sub: string[] = [];
   if (ws.directory) sub.push(`<span>dir <code>${e(ws.directory)}</code></span>`);
   if (ws.workspace) sub.push(`<span>workspace <code>${e(ws.workspace)}</code></span>`);
@@ -1002,7 +988,9 @@ function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout, meta: Rep
 
   const sections: Record<SectionTab, { count: number; render: () => string }> = {
     changes: { count: totalChanges(ws.counts), render: () => renderChangesPanel(ws, layout, page) },
-    outputs: { count: ws.outputs.length, render: () => renderOutputs(ws.outputs) },
+    // Counts changed outputs only, as every other count of outputs does; the
+    // tab shows unchanged ones too, but only beside a change.
+    outputs: { count: ws.outputs.length, render: () => renderOutputsPanel(ws, outputs, outputsBudget) },
     drift: { count: ws.drift.length, render: () => renderDrift(layout.drift) },
     // Module calls are not in the model yet, so this tab stays hidden until
     // they are: give it a count and a renderer then.
@@ -1176,8 +1164,10 @@ function renderTopbarMeta(report: AggregateReport): string {
   return `<div class="meta">${bits.join("")}</div>`;
 }
 
+type Shortcut = readonly [readonly string[], string];
+
 /** Single-key shortcuts of the Changes tab, as the legend lists them. */
-const SHORTCUTS: readonly (readonly [readonly string[], string])[] = [
+const SHORTCUTS: readonly Shortcut[] = [
   [["j", "k"], "next / previous resource"],
   [["[", "]"], "previous / next module"],
   [["o"], "open or close"],
@@ -1187,23 +1177,32 @@ const SHORTCUTS: readonly (readonly [readonly string[], string])[] = [
   [["/"], "filter"],
 ];
 
+/** The Outputs tab's: there, j and k move between outputs and nothing else acts. */
+const OUTPUT_SHORTCUTS: readonly Shortcut[] = [[["j", "k"], "next / previous output, in the Outputs tab"]];
+
 /**
  * The shortcut legend with its on/off switch (WCAG 2.1.4: single-key
  * shortcuts must be possible to turn off; `/` also shadows Firefox's quick
- * find), and the live region that reads out review progress. Once per page.
+ * find), and the live region that reads out review progress. Once per page,
+ * listing the shortcuts of the tabs the page has. Shown by the script, with
+ * review (Changes) or an Outputs table.
  */
-function renderKeys(): string {
-  const items = SHORTCUTS.map(([keys, what]) => {
-    const glyphs = keys.map((key) => `<span class="kbd">${e(key)}</span>`).join(keys[0] === "Shift" ? " + " : " / ");
-    return `<li>${glyphs} ${e(what)}</li>`;
-  }).join("");
+function renderKeys(changes: boolean, outputs: boolean): string {
+  const list = [...(changes ? SHORTCUTS : []), ...(outputs ? OUTPUT_SHORTCUTS : [])];
+  const items = list
+    .map(([keys, what]) => {
+      const glyphs = keys.map((key) => `<span class="kbd">${e(key)}</span>`).join(keys[0] === "Shift" ? " + " : " / ");
+      return `<li>${glyphs} ${e(what)}</li>`;
+    })
+    .join("");
+  const where = changes && outputs ? "the Changes and Outputs tabs" : changes ? "the Changes tab" : "the Outputs tab";
   return [
-    `<details class="keys rv-ui" open>`,
+    `<details class="keys kb-ui" open>`,
     `<summary>Keyboard shortcuts</summary>`,
-    `<label class="keys-on"><input type="checkbox" class="js-keys" checked>Single-key shortcuts in the Changes tab</label>`,
+    `<label class="keys-on"><input type="checkbox" class="js-keys" checked>Single-key shortcuts in ${where}</label>`,
     `<ul class="keys-list">${items}</ul>`,
     `</details>`,
-    `<div class="sr rv-live rv-ui" role="status"></div>`,
+    changes ? `<div class="sr rv-live rv-ui" role="status"></div>` : "",
   ].join("");
 }
 
@@ -1232,11 +1231,21 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
   const skin = options.theme ?? DEFAULT_SKIN;
   const taken = reserveIds(report.workspaces);
   const layouts = layoutWorkspaces(report.workspaces, taken);
+  // After every card and group of every workspace: no output can take their ids.
+  const outputs = report.workspaces.map((ws) => layoutOutputs(ws, taken));
   const skinOptions = SKINS.map(
     (name) => `<option value="${e(name)}"${name === skin ? " selected" : ""}>${e(SKIN_LABELS[name])}</option>`,
   ).join("");
   // Every workspace's long values draw from one budget, in document order.
+  // The Outputs panels draw from one of their own, so no output can take a
+  // line diff from a resource in a later workspace; each panel is sure of its
+  // share of it, and what one leaves goes on to the next.
   const page = pageBudget();
+  // The tab, and its table, exist only beside a changed output.
+  const outputPanels = report.workspaces.filter((ws) => ws.outputs.length > 0).length;
+  const outputsBudget = outputsPageBudget(outputPanels);
+  const anyChanges = layouts.some((layout) => layout.changes.length > 0);
+  const anyOutputs = outputPanels > 0;
 
   return [
     `<!doctype html>`,
@@ -1268,8 +1277,8 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     `<div class="app">`,
     renderSidebar(report.workspaces, layouts),
     `<main id="${MAIN_ID}" tabindex="-1">${multi ? renderWorkspacePicker(report.workspaces) : ""}` +
-      `${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!, report.meta ?? {}, page)).join("")}` +
-      `${layouts.some((layout) => layout.changes.length > 0) ? renderKeys() : ""}</main>`,
+      `${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!, outputs[i]!, report.meta ?? {}, page, outputsBudget)).join("")}` +
+      `${anyChanges || anyOutputs ? renderKeys(anyChanges, anyOutputs) : ""}</main>`,
     `</div>`,
     `<footer>Generated by <strong>tf-diff-viz</strong>${options.version ? ` ${e(options.version)}` : ""} · ${e(report.generatedAt)} · sensitive values are redacted before this file is written.</footer>`,
     `<script>${CLIENT_SCRIPT}</script>`,

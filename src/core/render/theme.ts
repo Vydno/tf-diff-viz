@@ -1104,6 +1104,86 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 .keys-on { display: inline-flex; align-items: center; gap: 6px; margin: 10px 0 8px; cursor: pointer; }
 .keys-list { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; }
 :root.kb-off .keys-list { opacity: 0.55; }
+/* The legend shows once the script runs a tab it serves: review in Changes,
+   or an Outputs table. */
+:root:not(.rv-on):not(.ko-on) .kb-ui { display: none !important; }
+
+/* ---------- Outputs tab ---------- */
+
+.ot-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+.ot-bar .n { font-variant-numeric: tabular-nums; opacity: 0.8; margin-left: 2px; }
+.ot { margin-top: 14px; }
+.ot-main { min-width: 0; }
+/* A narrow screen scrolls the table inside its frame, never the page. The
+   frame holds the table's screen-reader text too, which is positioned. */
+.ot-scroll { position: relative; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.ot-table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: 13px; }
+.ot-table th, .ot-table td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+.ot-table tbody tr:last-child > * { border-bottom: none; }
+.ot-table thead th { font-size: 12px; font-weight: 600; color: var(--text-muted); background: var(--surface-alt); white-space: nowrap; }
+.ot-table .oc-size, .ot-table .or-size { text-align: right; }
+.ot-sort { border: none; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.ot-sort:hover { color: var(--text); text-decoration: underline; }
+th[aria-sort] .ot-sort, th[aria-sort] .ot-nojs { color: var(--text); }
+th[aria-sort="descending"] .ot-sort::after { content: " \2193"; content: " \2193" / ""; }
+th[aria-sort="ascending"] .ot-sort::after { content: " \2191"; content: " \2191" / ""; }
+th[aria-sort="other"] .ot-sort::after { content: " \2193"; content: " \2193" / ""; }
+:root.dv-on .ot-nojs { display: none; }
+/* The cell is set in mono, as its name and type are, so the floor counts their
+   characters: names up to 20 stay whole (the padding is on top, the box being
+   border-box), and only a longer one breaks. */
+.or-name { font-weight: 400; font-family: var(--font-mono); min-width: calc(20ch + 20px); }
+/* The name of an output with no detail is plain text, set as the link is. */
+.or-link, .or-nm { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.or-link:hover { text-decoration: underline; }
+.or-nd { display: block; margin-top: 2px; font-size: 11.5px; color: var(--text-muted); }
+.or-ty { display: block; margin-top: 2px; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted); overflow-wrap: anywhere; }
+.or-ty code, .od-ty code { font: inherit; color: inherit; }
+.or-act { white-space: nowrap; }
+.or-size { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.or-sum { color: var(--text-muted); overflow-wrap: anywhere; }
+.or.sel > * { background: var(--read-bg); }
+.or.sel > th { box-shadow: inset 3px 0 0 var(--accent); }
+.tag-no-op { color: var(--text-muted); background: var(--surface-alt); }
+.ot-none { padding: 20px; text-align: center; color: var(--text-muted); }
+.ot-note { margin: 10px 0 0; }
+
+.od-pane { min-width: 0; margin-top: 16px; }
+.od { margin-bottom: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.od-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.od-name { margin: 0; font-family: var(--font-mono); font-size: 14px; overflow-wrap: anywhere; min-width: 0; }
+.od-chip { font-family: var(--font-mono); font-size: 11.5px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-muted); overflow-wrap: anywhere; min-width: 0; }
+.od-sum { margin: 10px 0 8px; font-size: 12px; color: var(--text-muted); }
+.od-vh { margin: 14px 0 0; font-size: 12px; font-weight: 600; color: var(--text); }
+.od-note { margin: 10px 0 0; font-size: 12.5px; color: var(--text-muted); }
+.od-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.od-nav { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.os-k > summary { gap: 8px; }
+.os-g { font-family: var(--font-mono); font-weight: 700; color: var(--update); }
+.os-added .os-g { color: var(--create); }
+.os-removed .os-g { color: var(--delete); }
+.os-un { margin: 8px 0 0; padding: 6px 10px; font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); background: var(--surface-alt); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+
+/* With the script: the selected output beside the table, one view at a time.
+   The panel is a container, so the two sit side by side only where there is
+   room for both, whatever the sidebar takes: the table's 520px, a gap, and a
+   detail column about as wide. Below that the detail goes under the table,
+   which is always the case under 1000px of viewport. */
+.ot-host { container-type: inline-size; }
+:root.dv-on .ot.md .od { display: none; }
+:root.dv-on .ot.md .od.sel { display: block; margin: 0; }
+:root.dv-on .ot.md .od-vh { display: none; }
+:root.dv-on .ot.md.ov-raw .od-vs, :root.dv-on .ot.md:not(.ov-raw) .od-vr { display: none; }
+@container (min-width: 1000px) {
+  :root.dv-on .ot.md { display: grid; grid-template-columns: minmax(520px, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  :root.dv-on .ot.md .od-pane {
+    margin-top: 0;
+    position: sticky;
+    top: calc(var(--topbar-h) + 8px);
+    max-height: calc(100vh - var(--topbar-h) - 16px);
+    overflow: auto;
+  }
+}
 
 /* ---------- outputs, drift, empty ---------- */
 
@@ -1201,6 +1281,17 @@ ${SKIN_LAYOUTS}
   /* The client opens every closed fold before printing; without it, a
      browser that draws closed content through this pseudo-element shows it. */
   details::details-content { content-visibility: visible; }
+  /* Outputs: every row, then every output's detail with both views, one
+     after another; no filters, no selection. */
+  .ot-bar, .od-bar, .od-empty { display: none !important; }
+  .ot-table tr[hidden] { display: table-row !important; }
+  .or.sel > * { background: none; box-shadow: none; }
+  :root .ot.md { display: block !important; }
+  :root .ot.md .od-pane { position: static !important; max-height: none !important; overflow: visible !important; margin-top: 16px !important; }
+  :root .ot.md .od, :root .ot.md .od-vs, :root .ot.md .od-vr, :root .ot.md .od-vh { display: block !important; }
+  :root .ot.md .od { margin: 0 0 12px !important; break-inside: avoid; }
+  .ot-scroll { overflow: visible; }
+  .ot-none { display: none !important; }
 }
 `,
   false,

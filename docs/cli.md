@@ -166,7 +166,8 @@ change's *Mark reviewed* covers the resources whose every change is that
 repeated one. Groups, outline nodes and the sidebar's progress box count what
 is reviewed, the box adds *Next unreviewed* and *Destructive first*, and *Hide
 reviewed* in the toolbar takes reviewed cards, and groups with nothing else to
-show, out of view. Keyboard: `j`/`k` next and previous card, `[`/`]` next and
+show, out of view. Keyboard: `j`/`k` next and previous card (in Outputs, next
+and previous output), `[`/`]` next and
 previous group, `o` open or close, `v` mark the card, `Shift+V` mark the
 module, `n` next unreviewed, `/` search; a switch in the shortcut legend at
 the end of the page turns these off and is remembered. Marks are kept in the browser per repository,
@@ -174,9 +175,58 @@ commit and workspace (see [security.md](security.md#review-marks-stay-in-the-bro
 a mark lapses when the resource's change reads differently in a later run of
 the same commit, so a card that changed comes back unreviewed.
 
-**Outputs** and **Drift** list changed outputs and the changes terraform found
-outside terraform during refresh. **Data reads** lists the data sources the plan
-will read; reading one changes no infrastructure, so they stay out of Changes.
+**Outputs** is a table with the columns *Output*, *Change*, *Size (JSON)* and
+*Summary*. Under each name is its type: terraform's own type, like
+`map(string)`, set as code, when the plan states one, and otherwise plain text
+that names what the JSON value is, like "JSON object · 3 keys", "JSON array · 2
+items" or "JSON string". That wording describes the value; it is not a
+terraform type. Size (JSON) is the value's length in UTF-8 bytes, written as
+compact JSON: the value after the change, or before it for a removed output. A
+sensitive output, a value not known until apply, wholly or in part, and a value
+nested deeper than 64 levels have no size. The column headers sort the table:
+by size, largest first with the rows without a size last (the order it opens
+in); by name; or by change, removed outputs first, then updated, new and
+unchanged ones. Where the plan leaves some outputs alone, *Changed* (the
+default) and *All* choose between the changed outputs and every output; an
+output left alone is listed with its type and size, without its value and
+without a detail, and a sensitive one by name only. *Sensitive only* narrows
+the list to the sensitive outputs; it counts those the *Changed* or *All*
+choice lists, and cannot be pressed while that is none. A filter that hides the
+selected output selects the first one still shown and says so.
+
+Selecting a changed output shows its detail, beside the table when the panel
+has room for both (1000 pixels) and under it otherwise; without the script,
+every detail follows the table. *Structure* takes the value apart per top-level
+key, or per position for a list, under a line that counts them ("18 keys · 3
+changed · 1 added · 14 unchanged"); each key that differs is drawn with the
+same rows as a resource card, and the unchanged ones are named on one line. A
+value that is not an object or a list, or that changed kind, is a single row.
+*Raw JSON* is a line diff of the whole value, formatted with sorted keys. Lists
+are compared position by position: an item inserted at the front is not matched
+with the items it moved along, so every position after it differs. `j`/`k` or
+*Next output* and *Previous output* move the selection; following an output's
+link moves focus to its detail's heading, and *Back to table* takes it back to
+the row. A link of the form `#<workspace>/outputs/<id>` opens the tab with that
+output selected, and the address follows the selection.
+
+Outputs have budgets of their own, apart from the Changes tab's. One output's
+detail draws at most 100 changed keys and 500 Structure rows, and 300 lines and
+30,000 characters of long values (its Raw JSON and long strings together). All
+the Outputs tabs of a page draw at most 20,000 Structure rows, 50,000 lines and
+3,000,000 characters of long values, and 6,000,000 characters of markup, table
+rows first and then the details; with several workspaces each tab is sure of an
+even share of every budget, and what one leaves goes to the tabs after it. An
+object or list over 20,000 bytes as JSON is described on its row rather than
+printed, and a value over 2,000,000 bytes as JSON gets no line diff. A budget
+that is reached says so where it cut: a Structure view notes the keys it left
+out, Raw JSON says *No line diff* and why, a changed output with no room for a
+detail keeps its row with *No detail* and the reason, and a banner counts the
+outputs not drawn at all. A report keeps at most 2,000 outputs left alone, and
+a banner says when there were more.
+
+**Drift** lists the changes terraform found outside terraform during refresh.
+**Data reads** lists the data sources the plan will read; reading one changes
+no infrastructure, so they stay out of Changes.
 
 **Providers** is what the root actually talks to, read from the plan's provider
 blocks: every `provider` block including each alias, its registry address and
