@@ -11,6 +11,7 @@
 
 import {
   COUNTED_ACTIONS,
+  MAX_UNCHANGED_PATHS,
   emptyCounts,
   type AttrChange,
   type AttrKind,
@@ -32,6 +33,8 @@ const MAX_RESOURCES = 20_000;
 const MAX_ATTRS = 5_000;
 const MAX_LIST = 2_000;
 const MAX_VALUE_DEPTH = 64;
+/** Longest unchanged attribute name kept. A longer one is dropped, never cut into another name. */
+const MAX_NAME = 256;
 
 const ACTIONS: readonly ChangeAction[] = ["no-op", "create", "read", "update", "delete", "replace", "forget"];
 const ATTR_KINDS: readonly AttrKind[] = ["add", "remove", "update"];
@@ -128,6 +131,20 @@ function attr(value: unknown): AttrChange | undefined {
   };
 }
 
+/**
+ * Unchanged attribute names: strings of a sane length, each once, sorted, no
+ * more than the model's own count and `MAX_UNCHANGED_PATHS`. `undefined` when
+ * the model has no list, as one written before names were kept.
+ */
+function unchangedPaths(value: unknown, total: number): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const names = new Set<string>();
+  for (const item of list(value, MAX_LIST)) {
+    if (typeof item === "string" && item !== "" && item.length <= MAX_NAME) names.add(item);
+  }
+  return [...names].sort().slice(0, Math.min(MAX_UNCHANGED_PATHS, total));
+}
+
 function resource(value: unknown): ResourceChange | undefined {
   if (!isBag(value) || typeof value["address"] !== "string") return undefined;
   const index = value["index"];
@@ -135,6 +152,8 @@ function resource(value: unknown): ResourceChange | undefined {
   const importId = optStr(value["importId"]);
   const previousAddress = optStr(value["previousAddress"]);
   const deposed = optStr(value["deposed"]);
+  const unchangedCount = count(value["unchangedCount"]);
+  const unchanged = unchangedPaths(value["unchangedPaths"], unchangedCount);
   return {
     address: str(value["address"]),
     module: str(value["module"]),
@@ -152,7 +171,8 @@ function resource(value: unknown): ResourceChange | undefined {
     ...(previousAddress ? { previousAddress } : {}),
     ...(deposed ? { deposed } : {}),
     attrs: list(value["attrs"], MAX_ATTRS).map(attr).filter((a): a is AttrChange => a !== undefined),
-    unchangedCount: count(value["unchangedCount"]),
+    unchangedCount,
+    ...(unchanged ? { unchangedPaths: unchanged } : {}),
     forcesReplacementPaths: strings(value["forcesReplacementPaths"]),
     attrsTruncated: value["attrsTruncated"] === true,
   };

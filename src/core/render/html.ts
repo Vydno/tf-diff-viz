@@ -17,16 +17,10 @@ import { cardFingerprint, reviewKey } from "./review";
 import { DEFAULT_SKIN, SKINS, SKIN_LABELS, type Skin } from "./skins";
 import { escapeHtml, safeHttpUrl, truncate } from "../util";
 import { matchRepeated, type RepeatMatch } from "../repeated";
-import {
-  ACTION_GLYPH,
-  ACTION_TITLE,
-  ACTION_VERB,
-  SENSITIVE_TEXT,
-  UNKNOWN_TEXT,
-  actionReasonText,
-  attrGlyph,
-  formatValue,
-} from "./format";
+import { ACTION_GLYPH, ACTION_TITLE, ACTION_VERB, actionReasonText, formatValue } from "./format";
+import { renderCardBody } from "./card";
+import { type Budget, pageBudget } from "./longvalue";
+import { INLINE_VALUE_BUDGET, attrLine, renderAttrRow, sr } from "./rows";
 import { changeSentence } from "./markdown";
 import { CLIENT_SCRIPT } from "./client";
 import {
@@ -55,9 +49,6 @@ export interface HtmlOptions {
   version?: string;
 }
 
-/** Values longer than this render as a block instead of inline. */
-const INLINE_VALUE_BUDGET = 110;
-
 /**
  * Destroys and replaces are expanded on arrival so the dangerous part of a plan
  * is visible without clicking, but only while there are few enough of them that
@@ -72,99 +63,6 @@ const FAVICON = encodeURIComponent(
 );
 
 const e = escapeHtml;
-
-/* ------------------------------------------------------------------ *
- * attribute rows
- * ------------------------------------------------------------------ */
-
-function valueSpan(text: string, cls: string, special: boolean): string {
-  return `<span class="val ${special ? "val-special" : cls}">${e(text)}</span>`;
-}
-
-function kindClassOf(attr: AttrChange): string {
-  return attr.kind === "add" ? "dl-add" : attr.kind === "remove" ? "dl-remove" : "dl-update";
-}
-
-/**
- * The one-line form of an attribute row, `path = before → after`, from values
- * already formatted. `cls` is appended to the row's classes.
- */
-function attrLine(attr: AttrChange, before: string, after: string, cls: string): string {
-  const beforeSpecial = attr.beforeSensitive;
-  const afterSpecial = attr.unknown || attr.afterSensitive;
-  const forces = attr.forcesReplacement
-    ? `<span class="forces"># forces replacement</span>`
-    : "";
-  const glyph = `<span class="dl-g">${e(attrGlyph(attr))}</span>`;
-  const path = `<span class="dl-p">${e(attr.path)}</span>`;
-
-  let values: string;
-  if (attr.kind === "add") {
-    values = valueSpan(after, "val-after", afterSpecial);
-  } else if (attr.kind === "remove") {
-    values = valueSpan(before, "val-before", beforeSpecial);
-  } else {
-    values =
-      valueSpan(before, "val-before", beforeSpecial) +
-      `<span class="arrow">→</span>` +
-      valueSpan(after, "val-after", afterSpecial);
-  }
-  return (
-    `<div class="dl ${kindClassOf(attr)}${cls}">${glyph}` +
-    `<div class="dl-body">${path}<span class="dl-eq">=</span>${values}${forces}</div>` +
-    `</div>`
-  );
-}
-
-/**
- * One attribute row. A row that belongs to a repeated change is marked
- * `dl-rep`, which "Fold repeated changes" hides with one class on the panel.
- * `maxLength` caps each value, `formatValue`'s default when left out.
- */
-function renderAttrRow(attr: AttrChange, repeated = false, maxLength?: number): string {
-  const cls = repeated ? " dl-rep" : "";
-  const beforeSpecial = attr.beforeSensitive;
-  const afterSpecial = attr.unknown || attr.afterSensitive;
-
-  const render = (expand: boolean): { before: string; after: string } => ({
-    before: attr.beforeSensitive
-      ? SENSITIVE_TEXT
-      : formatValue(attr.before, { pretty: true, expand, maxLength }),
-    after: attr.unknown
-      ? UNKNOWN_TEXT
-      : attr.afterSensitive
-        ? SENSITIVE_TEXT
-        : formatValue(attr.after, { pretty: true, expand, maxLength }),
-  });
-
-  const inline = render(false);
-
-  const fitsOnOneLine =
-    inline.before.length + inline.after.length <= INLINE_VALUE_BUDGET &&
-    !inline.before.includes("\n") &&
-    !inline.after.includes("\n");
-
-  if (fitsOnOneLine) return attrLine(attr, inline.before, inline.after, cls);
-
-  const forces = attr.forcesReplacement
-    ? `<span class="forces"># forces replacement</span>`
-    : "";
-  const glyph = `<span class="dl-g">${e(attrGlyph(attr))}</span>`;
-  const path = `<span class="dl-p">${e(attr.path)}</span>`;
-
-  // Block form: one line per side, with embedded JSON and shell scripts
-  // unwrapped so an IAM policy reads as a policy and not a wall of escaped
-  // quotes. The `=` is dropped because the values live below, not beside.
-  const block = render(true);
-  const lines: string[] = [];
-  if (attr.kind !== "add") lines.push(valueSpan(`- ${block.before}`, "val-before", beforeSpecial));
-  if (attr.kind !== "remove") lines.push(valueSpan(`+ ${block.after}`, "val-after", afterSpecial));
-
-  return (
-    `<div class="dl ${kindClassOf(attr)}${cls}">${glyph}<div class="dl-body">${path}${forces}</div>` +
-    `<pre>${lines.join("\n")}</pre></div>`
-  );
-}
 
 /* ------------------------------------------------------------------ *
  * resources
@@ -197,9 +95,6 @@ function anchorFor(slug: string, address: string, taken: Set<string>): string {
     }
   }
 }
-
-/** Screen reader text: read out, never drawn. */
-const sr = (text: string) => `<span class="sr">${e(text)}</span>`;
 
 /** The address, with the `module.x.` prefix dimmed so the resource itself stands out. */
 function renderAddress(res: ResourceChange): string {
@@ -282,6 +177,12 @@ function renderReviewBox(res: ResourceChange): string {
  * the same either way. A replace never folds a row.
  *
  * `review` (Changes only) adds the Reviewed checkbox.
+ *
+ * `legacy` (Drift) keeps the card body as it was before the card toolbar,
+ * sections and line diffs: the Drift tab is redesigned on its own.
+ *
+ * `page` is the page's budget for long values, which the cards draw from in
+ * document order.
  */
 function renderResource(
   res: ResourceChange,
@@ -290,6 +191,8 @@ function renderResource(
   kind = false,
   repeats?: readonly number[],
   review = false,
+  legacy = false,
+  page?: Budget,
 ): string {
   const flags: string[] = [];
   if (forcesReplacement(res)) flags.push(`<span class="flag flag-forces">forces replacement</span>`);
@@ -308,22 +211,69 @@ function renderResource(
     flags.push(`<span class="flag flag-replace">deposed</span>`);
   }
 
-  const reason = actionReasonText(res.actionReason);
-  const reasonHtml = reason ? `<p class="reason">${e(reason)}</p>` : "";
-
   const repeatOf = (i: number) => repeats?.[i] ?? -1;
   // Only an update folds. A replacement is never only a repeated change, and
   // the row that forces it, or the reason it has none, must stay in view: its
   // rows still count toward the patterns, and List finds the card.
   const folds = (i: number) => res.action === "update" && repeatOf(i) >= 0;
-  // Unfolded rows are also what a review mark is fingerprinted on: which
-  // rows fold depends on the other resources.
-  const plainRows = res.attrs.map((attr) => renderAttrRow(attr));
-  const rows = res.attrs.map((attr, i) => (folds(i) ? renderAttrRow(attr, true) : plainRows[i])).join("");
   const folded = res.attrs.filter((_, i) => folds(i));
   const patterns = [...new Set(res.attrs.map((_, i) => repeatOf(i)).filter((p) => p >= 0))].sort((a, b) => a - b);
   // A truncated list may hide rows that are not repeated.
   const onlyRepeated = onlyRepeatedChanges(res, repeats);
+
+  let body: string;
+  let fingerprint = "";
+  if (legacy) {
+    body = legacyBody(res, anchor, folds, folded, review, flags, (parts) => (fingerprint = cardFingerprint(parts)));
+  } else {
+    // What a review mark is taken on is the card as drawn with no row folded:
+    // which rows fold depends on the other resources. View state (layout,
+    // wrapping, open folds) lives in the browser and never reaches it.
+    const card = renderCardBody(
+      res,
+      res.attrs.map((_, i) => folds(i)),
+      folded.length > 0 ? renderFoldNote(folded) : "",
+      page,
+    );
+    body = `<div class="res-body cb">${card.html}</div>`;
+    if (review) fingerprint = cardFingerprint([res.address, res.action, flags.join(""), ...card.fingerprint]);
+  }
+  const rv = review ? ` data-rv="${e(fingerprint)}"` : "";
+
+  return [
+    `<details class="res res-${res.action}" id="${e(anchor)}" data-action="${e(res.action)}" data-search="${e(searchIndex(res))}"` +
+      `${patterns.length > 0 ? ` data-rep="${patterns.join(" ")}"` : ""}${rv}${open ? " open" : ""}>`,
+    `<summary>`,
+    `<span class="chev">▶</span>`,
+    `<span class="tag tag-${res.action}">${e(ACTION_GLYPH[res.action])} ${e(ACTION_TITLE[res.action])}</span>`,
+    renderAddress(res),
+    renderChips(res, onlyRepeated),
+    flags.join(""),
+    renderAttrCounts(res),
+    kind ? `<span class="kind">${e(res.provider)}${res.provider && res.type ? " · " : ""}${e(res.type)}</span>` : "",
+    review ? renderReviewBox(res) : "",
+    `</summary>`,
+    body,
+    `</details>`,
+  ].join("");
+}
+
+/** The card body of earlier versions, kept for Drift. */
+function legacyBody(
+  res: ResourceChange,
+  anchor: string,
+  folds: (i: number) => boolean,
+  folded: readonly AttrChange[],
+  review: boolean,
+  flags: readonly string[],
+  mark: (parts: string[]) => void,
+): string {
+  const reason = actionReasonText(res.actionReason);
+  const reasonHtml = reason ? `<p class="reason">${e(reason)}</p>` : "";
+  // Unfolded rows are also what a review mark is fingerprinted on: which
+  // rows fold depends on the other resources.
+  const plainRows = res.attrs.map((attr) => renderAttrRow(attr));
+  const rows = res.attrs.map((attr, i) => (folds(i) ? renderAttrRow(attr, true) : plainRows[i])).join("");
 
   const notes: string[] = [];
   if (res.unchangedCount > 0) {
@@ -337,28 +287,12 @@ function renderResource(
   if (res.attrs.length === 0 && res.unchangedCount === 0) {
     notes.push(`<div class="hidden-note"># no attribute level diff available</div>`);
   }
-  const fingerprint = review
-    ? ` data-rv="${e(cardFingerprint([res.address, res.action, flags.join(""), reasonHtml, ...plainRows, ...notes]))}"`
-    : "";
+  if (review) mark([res.address, res.action, flags.join(""), reasonHtml, ...plainRows, ...notes]);
   if (folded.length > 0) notes.unshift(renderFoldNote(folded));
-
   return [
-    `<details class="res res-${res.action}" id="${e(anchor)}" data-action="${e(res.action)}" data-search="${e(searchIndex(res))}"` +
-      `${patterns.length > 0 ? ` data-rep="${patterns.join(" ")}"` : ""}${fingerprint}${open ? " open" : ""}>`,
-    `<summary>`,
-    `<span class="chev">▶</span>`,
-    `<span class="tag tag-${res.action}">${e(ACTION_GLYPH[res.action])} ${e(ACTION_TITLE[res.action])}</span>`,
-    renderAddress(res),
-    renderChips(res, onlyRepeated),
-    flags.join(""),
-    renderAttrCounts(res),
-    kind ? `<span class="kind">${e(res.provider)}${res.provider && res.type ? " · " : ""}${e(res.type)}</span>` : "",
-    review ? renderReviewBox(res) : "",
-    `</summary>`,
     `<div class="res-body">${reasonHtml}${rows}${notes.join("")}`,
     `<button type="button" class="icon-btn anchor-btn js-anchor" data-anchor="${e(anchor)}">link</button>`,
     `</div>`,
-    `</details>`,
   ].join("");
 }
 
@@ -556,9 +490,9 @@ function renderModuleToggle(name: string): string {
   );
 }
 
-function renderTypeGroup(group: TypeGroup, repeat: RepeatMatch): string {
+function renderTypeGroup(group: TypeGroup, repeat: RepeatMatch, page: Budget): string {
   const cards = group.members
-    .map((p) => renderResource(p.res, p.anchor, p.open, false, repeat.rows[p.index], true))
+    .map((p) => renderResource(p.res, p.anchor, p.open, false, repeat.rows[p.index], true, false, page))
     .join("");
   const typeHint = group.typeHint === undefined ? "" : ` data-type-hint="${e(group.typeHint)}"`;
   return [
@@ -569,20 +503,20 @@ function renderTypeGroup(group: TypeGroup, repeat: RepeatMatch): string {
   ].join("");
 }
 
-function renderModuleGroup(group: ModuleGroup, repeat: RepeatMatch): string {
+function renderModuleGroup(group: ModuleGroup, repeat: RepeatMatch, page: Budget): string {
   return [
     `<details class="grp grp-mod" id="${e(group.id)}"${group.open ? " open" : ""}>`,
     renderGroupSummary(moduleTitle(group.module), group.size, group.tally, "", true),
-    `<div class="grp-body">${group.types.map((type) => renderTypeGroup(type, repeat)).join("")}</div>`,
+    `<div class="grp-body">${group.types.map((type) => renderTypeGroup(type, repeat, page)).join("")}</div>`,
     `</details>`,
   ].join("");
 }
 
 /** Data source reads: a heading per module and the cards under it, nothing folded. */
-function renderModuleGroups(placed: readonly Placed[]): string {
+function renderModuleGroups(placed: readonly Placed[], page: Budget): string {
   return groupByModule(placed.map((p) => ({ module: p.res.module, p })))
     .map(([moduleName, members]) => {
-      const cards = members.map(({ p }) => renderResource(p.res, p.anchor, p.open, true)).join("");
+      const cards = members.map(({ p }) => renderResource(p.res, p.anchor, p.open, true, undefined, false, false, page)).join("");
       return `<div class="module" data-module="${e(moduleName)}"><h3>${e(moduleTitle(moduleName))}</h3>${cards}</div>`;
     })
     .join("");
@@ -611,7 +545,7 @@ function renderOutputs(outputs: OutputChange[]): string {
 
 function renderDrift(drift: readonly Placed[]): string {
   if (drift.length === 0) return "";
-  const cards = drift.map((p) => renderResource(p.res, p.anchor, false, true)).join("");
+  const cards = drift.map((p) => renderResource(p.res, p.anchor, false, true, undefined, false, true)).join("");
   return [
     `<section class="block">`,
     `<h2>Drift detected outside terraform (${drift.length})</h2>`,
@@ -626,7 +560,7 @@ function listText(items: readonly string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout): string {
+function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout, page: Budget): string {
   if (totalChanges(ws.counts) === 0 && ws.resources.length === 0) {
     // Changes is the tab a workspace opens on, so name what the other tabs
     // hold rather than suggest the plan does nothing at all.
@@ -648,7 +582,7 @@ function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout): strin
   return (
     renderToolbar(ws.counts, ws.resources, layout.repeat.patterns.length > 0) +
     renderRepeatedCard(ws, layout.repeat) +
-    `<div class="tree">${layout.groups.map((group) => renderModuleGroup(group, layout.repeat)).join("")}</div>` +
+    `<div class="tree">${layout.groups.map((group) => renderModuleGroup(group, layout.repeat, page)).join("")}</div>` +
     `<div class="no-results">No resources match the current filter.</div>` +
     // Shown instead when cards do match, but Hide reviewed hides every one.
     `<div class="rv-empty rv-ui" hidden>Every resource that matches is reviewed and hidden. ` +
@@ -747,10 +681,11 @@ function renderRepeatRow(
     const longer = shown.some(
       (value) =>
         value !== undefined &&
-        formatValue(value, { pretty: true, expand: true, maxLength: Infinity }).length > WHOLE_VALUE_LIMIT,
+        formatValue(value, { pretty: true, expand: true, exact: true, maxLength: Infinity }).length > WHOLE_VALUE_LIMIT,
     );
     const label = longer ? `First ${WHOLE_VALUE_LIMIT} characters` : "Whole value";
-    whole = `<details class="rep-full"><summary>${label}</summary>${renderAttrRow(attr, false, WHOLE_VALUE_LIMIT)}</details>`;
+    // As the plan has it: two changes that differ never draw the same.
+    whole = `<details class="rep-full"><summary>${label}</summary>${renderAttrRow(attr, false, WHOLE_VALUE_LIMIT, undefined, { exact: true })}</details>`;
   }
   const same = alike ? `<span class="rep-same">differs from a change shown alike</span>` : "";
 
@@ -812,7 +747,7 @@ function dataReadsTotal(ws: WorkspaceReport): number {
   return listed === 0 ? 0 : Math.max(listed, ws.counts.read);
 }
 
-function renderDataReads(ws: WorkspaceReport, reads: readonly Placed[]): string {
+function renderDataReads(ws: WorkspaceReport, reads: readonly Placed[], page: Budget): string {
   // Every `read` lands in this list, so a shortfall means it was capped.
   const capped =
     ws.counts.read > reads.length
@@ -823,7 +758,7 @@ function renderDataReads(ws: WorkspaceReport, reads: readonly Placed[]): string 
     `<h2>Data source reads (${reads.length})</h2>`,
     `<p class="panel-note">Data sources terraform will read when this plan is applied. Reading a data source changes no infrastructure.</p>`,
     capped,
-    renderModuleGroups(reads),
+    renderModuleGroups(reads, page),
     `</section>`,
   ].join("");
 }
@@ -1045,7 +980,7 @@ function renderReviewHead(total: number, risky: number): string {
   ].join("");
 }
 
-function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout, meta: ReportMeta): string {
+function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout, meta: ReportMeta, page: Budget): string {
   const sub: string[] = [];
   if (ws.directory) sub.push(`<span>dir <code>${e(ws.directory)}</code></span>`);
   if (ws.workspace) sub.push(`<span>workspace <code>${e(ws.workspace)}</code></span>`);
@@ -1066,7 +1001,7 @@ function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout, meta: Rep
   }
 
   const sections: Record<SectionTab, { count: number; render: () => string }> = {
-    changes: { count: totalChanges(ws.counts), render: () => renderChangesPanel(ws, layout) },
+    changes: { count: totalChanges(ws.counts), render: () => renderChangesPanel(ws, layout, page) },
     outputs: { count: ws.outputs.length, render: () => renderOutputs(ws.outputs) },
     drift: { count: ws.drift.length, render: () => renderDrift(layout.drift) },
     // Module calls are not in the model yet, so this tab stays hidden until
@@ -1074,7 +1009,7 @@ function renderWorkspace(ws: WorkspaceReport, layout: WorkspaceLayout, meta: Rep
     modules: { count: 0, render: () => "" },
     // Like Changes, the tab counts every read in the plan, so it matches the
     // "to read" stat even when the list was capped; an empty list hides it.
-    "data-reads": { count: dataReadsTotal(ws), render: () => renderDataReads(ws, layout.reads) },
+    "data-reads": { count: dataReadsTotal(ws), render: () => renderDataReads(ws, layout.reads, page) },
     providers: { count: (ws.providers ?? []).length, render: () => renderProvidersPanel(ws) },
   };
 
@@ -1300,6 +1235,8 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
   const skinOptions = SKINS.map(
     (name) => `<option value="${e(name)}"${name === skin ? " selected" : ""}>${e(SKIN_LABELS[name])}</option>`,
   ).join("");
+  // Every workspace's long values draw from one budget, in document order.
+  const page = pageBudget();
 
   return [
     `<!doctype html>`,
@@ -1331,7 +1268,7 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     `<div class="app">`,
     renderSidebar(report.workspaces, layouts),
     `<main id="${MAIN_ID}" tabindex="-1">${multi ? renderWorkspacePicker(report.workspaces) : ""}` +
-      `${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!, report.meta ?? {})).join("")}` +
+      `${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!, report.meta ?? {}, page)).join("")}` +
       `${layouts.some((layout) => layout.changes.length > 0) ? renderKeys() : ""}</main>`,
     `</div>`,
     `<footer>Generated by <strong>tf-diff-viz</strong>${options.version ? ` ${e(options.version)}` : ""} · ${e(report.generatedAt)} · sensitive values are redacted before this file is written.</footer>`,

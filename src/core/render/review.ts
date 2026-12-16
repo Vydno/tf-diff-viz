@@ -44,12 +44,24 @@ export function digest(text: string): string {
  * What a mark on one Changes card is stored as: a digest of what the reader
  * reviewed there (address, action, flags, reason and the attribute rows as
  * drawn, with nothing that depends on other resources, other workspaces or
- * the client's folding). A later run of the same commit that changes the
- * card changes the digest, so the old mark no longer applies to it.
+ * the client's folding, plus `valuesDigest` of the values the page may cut).
+ * A later run of the same commit that changes the card changes the digest,
+ * so the old mark no longer applies to it.
  */
 export function cardFingerprint(parts: readonly string[]): string {
   // As JSON, so no two different lists of parts read the same.
   return digest(JSON.stringify(parts));
+}
+
+/**
+ * A digest of whole values, each as JSON, for a card's fingerprint input
+ * only: it is never written into the page on its own. The caller passes only
+ * values that may be digested (never a sensitive or unknown one).
+ */
+export function valuesDigest(values: readonly unknown[]): string {
+  const hash = createHash("sha256");
+  for (const value of values) hash.update(JSON.stringify(value) ?? "null", "utf8");
+  return hash.digest("hex").slice(0, DIGEST_HEX);
 }
 
 /**

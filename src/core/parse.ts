@@ -127,7 +127,7 @@ function toResourceChange(
   const change = raw.change ?? {};
   const { action, createBeforeDestroy } = classifyActions(change.actions);
 
-  const { attrs, unchangedCount, truncated } = diffAttributes(
+  const { attrs, unchangedCount, unchangedPaths, truncated } = diffAttributes(
     change.before,
     change.after,
     change.after_unknown,
@@ -148,6 +148,7 @@ function toResourceChange(
     createBeforeDestroy,
     attrs,
     unchangedCount,
+    unchangedPaths,
     attrsTruncated: truncated,
     forcesReplacementPaths: attrs.filter((a) => a.forcesReplacement).map((a) => a.path),
   };

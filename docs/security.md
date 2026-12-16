@@ -117,7 +117,9 @@ per workspace: `tf-diff-viz:review:<repository>:<commit sha>:<workspace slug>`,
 with digests standing in when the repository or commit is not known or a part
 does not fit the key's alphabet. The value is the time of the last change and,
 for each reviewed card, a 16-hex-digit digest of its address and of the change
-as shown; no attribute value is stored, and nothing is ever sent anywhere.
+as shown, with the whole values of its rows that are neither sensitive nor
+known only after apply in the digest's input, so that a change past any cut
+still counts; no attribute value is stored, and nothing is ever sent anywhere.
 Values read back are checked and only ever compared with the page's own
 digests, never put into markup.
 
@@ -127,6 +129,17 @@ for keeping your place, not a record that anyone approved anything. Keys of
 other reports are dropped after 90 days unused or beyond the 200 most recent,
 and when storage is blocked or full the marks last only as long as the page,
 which says so.
+
+## Copy gives the plan's text as it is
+
+The *Copy after* and *Copy value* buttons in a card put a value on the
+clipboard exactly as the plan holds it, read from the page's text, never
+rebuilt from markup. That includes characters a browser does not draw, so treat
+a copied script or policy from an untrusted pull request like any other
+untrusted text before running it. A value the page does not hold whole (cut,
+over its budget, or not representable as text) has no Copy button. The
+*Unified*/*Split* and *Wrap* choices are kept in `localStorage` like the theme;
+they hold no plan data.
 
 ## Models are rebuilt, not trusted
 

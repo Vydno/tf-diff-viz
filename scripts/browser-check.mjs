@@ -420,6 +420,8 @@ try {
         if (h.$$(".grp-mod", root).some((g) => g.open !== mod)) out.push(`${mode}/${level}: module folds`);
         if (h.$$(".grp-type, .grp-act", root).some((g) => g.open !== group)) out.push(`${mode}/${level}: group folds`);
         if (h.$$(".res", root).some((c) => c.open !== card)) out.push(`${mode}/${level}: card folds`);
+        // Nested blocks: every one open at Attributes, else as they arrived.
+        if (h.$$("details.nb", root).some((b) => b.open !== (level === "attributes" || !b.classList.contains("nb-c")))) out.push(`${mode}/${level}: nested blocks`);
       }
     }
     panel.querySelector('[data-group="module"]').click();
@@ -429,6 +431,23 @@ try {
     if (h.$$(".grp, .res", panel).some((d) => d.open)) out.push("Collapse all left a fold open");
     return out;
   }, BIG);
+
+  await open(`#long-values/changes`);
+  await check("Expand all opens nested blocks of any size, and Collapse all closes them back as they arrived", (h, slug) => {
+    const out = [];
+    const panel = h.panel(slug);
+    const blocks = h.$$("details.nb", panel);
+    const closed = blocks.filter((b) => b.classList.contains("nb-c"));
+    if (closed.length === 0) out.push("no block arrives closed");
+    if (closed.some((b) => b.open) || blocks.some((b) => !b.open && !b.classList.contains("nb-c"))) out.push("blocks did not arrive as marked");
+    const expand = panel.querySelector(".js-expand");
+    expand.click();
+    if (blocks.some((b) => !b.open)) out.push(`Expand all left ${blocks.filter((b) => !b.open).length} blocks closed`);
+    expand.click();
+    if (closed.some((b) => b.open)) out.push("Collapse all left a block open that arrived closed");
+    if (blocks.some((b) => !b.open && !b.classList.contains("nb-c"))) out.push("Collapse all closed a block that arrived open");
+    return out;
+  }, "long-values");
 
   await open();
   await check("search and pills hide empty groups", (h, slug) => {
@@ -1235,6 +1254,377 @@ try {
     return out;
   }, BIG);
 
+  /* ---------- inside a card ---------- */
+
+  const LONG = "long-values";
+  const POLICY = `${LONG}--aws_iam_role_policy.app`;
+  const COPIES = JSON.parse(readFileSync(join(ROOT, ".preview", "copy.json"), "utf8"));
+  // Which folds are open, page-wide, as one string.
+  const openState = () => evaluate((h) => h.$$("details").map((d) => (d.open ? "1" : "0")).join(""));
+  // Updates arrive closed; open the two cards the checks below work in, and
+  // wait for their bars.
+  const BASTION = `${LONG}--aws_instance.bastion`;
+  const openCards = () =>
+    evaluate(async (h, ids) => {
+      for (const id of ids) document.getElementById(id).open = true;
+      await h.waitFor(() => ids.every((id) => document.getElementById(id).querySelector(".ct")), "card bars");
+      return [];
+    }, [POLICY, BASTION]);
+
+  await open(`#${LONG}/changes`);
+  await openCards();
+  await check("card: an open card has its bar once, a closed one gets it on opening", async (h, { slug, id }) => {
+    const out = [];
+    for (const card of h.$$(".res")) {
+      const bars = card.querySelectorAll(".ct").length;
+      if (bars !== (card.open ? 1 : 0)) out.push(`${card.id}: open ${card.open}, ${bars} bars`);
+    }
+    const card = document.getElementById(id);
+    const labels = [...card.querySelectorAll(".ct button")].map((b) => b.textContent).join();
+    if (labels !== "Unified,Split,Wrap long lines,Copy address,Link") out.push(`bar: ${labels}`);
+    if (card.querySelector(".ct").parentElement !== card.querySelector(".res-body")) out.push("bar is not at the top of the body");
+    card.open = false;
+    await new Promise((r) => setTimeout(r, 50));
+    card.open = true;
+    await h.waitFor(() => card.open, "card to open");
+    await new Promise((r) => setTimeout(r, 50));
+    if (card.querySelectorAll(".ct").length !== 1) out.push(`${card.querySelectorAll(".ct").length} bars after reopening`);
+    const closed = h.$$(".res", h.panel("platform-large")).find((c) => !c.open && c.querySelector(".ldv"));
+    closed.open = true;
+    await h.waitFor(() => closed.querySelector(".ct"), "a bar on a card opened later");
+    closed.open = false;
+    return out;
+  }, { slug: LONG, id: POLICY });
+
+  const foldsAtSplit = await openState();
+  const at = await evaluate((h, id) => {
+    const button = document.getElementById(id).querySelector('.ct [data-ld="split"]');
+    button.scrollIntoView({ block: "center" });
+    return button.getBoundingClientRect().top;
+  }, POLICY);
+  await clickOn((h, id) => document.getElementById(id).querySelector('.ct [data-ld="split"]'), POLICY);
+  await check("card: Split lays out every card, opens or closes nothing and keeps the button in place", (h, { id, before, at }) => {
+    const out = [];
+    if (!document.documentElement.classList.contains("ld-split")) out.push("no ld-split on the root");
+    for (const b of h.$$(".ct [data-ld]")) {
+      const want = String(b.getAttribute("data-ld") === "split");
+      if (b.getAttribute("aria-pressed") !== want) out.push(`${b.closest(".res").id} ${b.textContent} pressed ${b.getAttribute("aria-pressed")}`);
+    }
+    if (h.$$("details").map((d) => (d.open ? "1" : "0")).join("") !== before) out.push("folds opened or closed");
+    const button = document.getElementById(id).querySelector('.ct [data-ld="split"]');
+    if (Math.abs(button.getBoundingClientRect().top - at) > 1) out.push(`button moved from ${at} to ${button.getBoundingClientRect().top}`);
+    // A removed line and the line added in its place sit side by side.
+    const removed = document.getElementById(id).querySelector(".lh .ld");
+    const added = removed.parentElement.querySelector(".la");
+    const [a, b] = [removed.getBoundingClientRect(), added.getBoundingClientRect()];
+    if (Math.abs(a.top - b.top) > 1 || b.left < a.right - 1) out.push(`removed at ${a.left},${a.top}; added at ${b.left},${b.top}`);
+    if (localStorage.getItem("tf-diff-viz:diff-layout") !== "split") out.push("the choice was not kept");
+    return out;
+  }, { id: POLICY, before: foldsAtSplit, at });
+
+  await open(`#${LONG}/changes`);
+  await openCards();
+  await check("card: Split survives a reload, and Unified puts the lines back in one column", async (h, id) => {
+    const out = [];
+    if (!document.documentElement.classList.contains("ld-split")) out.push("not split after the reload");
+    const unified = document.getElementById(id).querySelector('.ct [data-ld="unified"]');
+    if (unified.getAttribute("aria-pressed") !== "false") out.push("Unified pressed after the reload");
+    unified.click();
+    if (document.documentElement.classList.contains("ld-split")) out.push("still split");
+    if (unified.getAttribute("aria-pressed") !== "true") out.push("Unified not pressed");
+    const removed = document.getElementById(id).querySelector(".lh .ld");
+    const added = removed.parentElement.querySelector(".la");
+    if (added.getBoundingClientRect().top < removed.getBoundingClientRect().bottom - 1) out.push("lines still side by side");
+    if (localStorage.getItem("tf-diff-viz:diff-layout") !== "unified") out.push("Unified was not kept");
+    return out;
+  }, POLICY);
+
+  await clickOn((h, id) => document.getElementById(id).querySelector(".ct .js-ld-wrap"), POLICY);
+  await check("card: Wrap wraps every value's lines, and says so on every card", (h, id) => {
+    const out = [];
+    if (!document.documentElement.classList.contains("ld-wrap")) out.push("no ld-wrap on the root");
+    for (const b of h.$$(".ct .js-ld-wrap")) if (b.getAttribute("aria-pressed") !== "true") out.push(`${b.closest(".res").id} not pressed`);
+    const line = document.getElementById(id).querySelector(".ldv .lc");
+    if (getComputedStyle(line).whiteSpace !== "pre-wrap") out.push(`white-space ${getComputedStyle(line).whiteSpace}`);
+    if (localStorage.getItem("tf-diff-viz:diff-wrap") !== "on") out.push("the choice was not kept");
+    return out;
+  }, POLICY);
+  await open(`#${LONG}/changes`);
+  await openCards();
+  await check("card: Wrap survives a reload and turns off again", (h, id) => {
+    const out = [];
+    const wrap = document.getElementById(id).querySelector(".ct .js-ld-wrap");
+    if (!document.documentElement.classList.contains("ld-wrap") || wrap.getAttribute("aria-pressed") !== "true") out.push("not wrapping after the reload");
+    wrap.click();
+    const line = document.getElementById(id).querySelector(".ldv .lc");
+    if (getComputedStyle(line).whiteSpace !== "pre") out.push(`white-space ${getComputedStyle(line).whiteSpace}`);
+    if (wrap.getAttribute("aria-pressed") !== "false") out.push("still pressed");
+    return out;
+  }, POLICY);
+
+  // A narrow screen stays Unified whatever was chosen, and offers no Split.
+  await evaluate(() => {
+    localStorage.setItem("tf-diff-viz:diff-layout", "split");
+    return [];
+  });
+  await viewport(390);
+  await open(`#${LONG}/changes`);
+  await openCards();
+  await check("card: at 390px the layout choice is hidden and the lines stay in one column", (h, id) => {
+    const out = [];
+    const card = document.getElementById(id);
+    if (h.visible(card.querySelector(".ct-lay"))) out.push("Unified/Split shown");
+    const removed = card.querySelector(".lh .ld");
+    const added = removed.parentElement.querySelector(".la");
+    if (added.getBoundingClientRect().top < removed.getBoundingClientRect().bottom - 1) out.push("lines side by side");
+    if (!h.visible(card.querySelector(".js-copy-addr"))) out.push("Copy address hidden");
+    localStorage.clear();
+    return out;
+  }, POLICY);
+  await viewport(1440);
+
+  // Folded unchanged lines: one run, then all of a value's runs at once.
+  const folded = await evaluate((h, slug) => h.$$(".res", h.panel(slug)).find((c) => c.querySelector(".js-lv-all")).id, BIG);
+  await open(`#${BIG}/changes/${encodeURIComponent(folded)}`);
+  await evaluate((h, id) => h.waitFor(() => document.getElementById(id).open, "the card to open").then(() => []), folded);
+  const foldsBefore = await openState();
+  await clickOn((h, id) => document.getElementById(id).querySelector(".lf > details > summary"), folded);
+  await check("card: a folded run opens in place and shows its lines", async (h, { id, before }) => {
+    const out = [];
+    const value = document.getElementById(id).querySelector(".js-lv-all").closest(".dl-lv");
+    const folds = h.$$(".lf > details", value);
+    if (!folds[0].open) out.push("the run did not open");
+    // The toggle event that numbers the lines and updates Expand all is
+    // queued, not synchronous.
+    await new Promise((r) => setTimeout(r, 50));
+    const first = folds[0].querySelector("li");
+    if (!first || !h.visible(first)) out.push("its lines are not shown");
+    else if (first.getAttribute("data-o") !== folds[0].parentNode.getAttribute("data-o")) out.push(`numbered from ${first.getAttribute("data-o")}`);
+    if (folds[0].querySelector(".lfp")) out.push("the run's text is still there");
+    const all = value.querySelector(".js-lv-all").getAttribute("aria-pressed");
+    if (all !== String(folds.every((d) => d.open))) out.push(`Expand all pressed ${all}`);
+    const now = h.$$("details").map((d) => (d.open ? "1" : "0")).join("");
+    const changed = [...now].filter((c, i) => c !== before[i]).length;
+    if (changed !== 1) out.push(`${changed} folds changed`);
+    return out;
+  }, { id: folded, before: foldsBefore });
+  // Close the run again, so Expand all starts from nothing open.
+  await evaluate(async (h, id) => {
+    for (const d of h.$$(".lf > details", document.getElementById(id))) d.open = false;
+    const button = document.getElementById(id).querySelector(".js-lv-all");
+    await h.waitFor(() => button.getAttribute("aria-pressed") === "false", "Expand all to show nothing open");
+    return [];
+  }, folded);
+  // A value with several folded runs: a runbook with three changes.
+  const RUNBOOK = "long-values--aws_ssm_document.runbook";
+  await open(`#long-values/changes/${encodeURIComponent(RUNBOOK)}`);
+  await evaluate((h, id) => h.waitFor(() => document.getElementById(id).querySelector(".ct"), "the card bar").then(() => []), RUNBOOK);
+  await clickOn((h, id) => document.getElementById(id).querySelector(".js-lv-all"), RUNBOOK);
+  await check("card: Expand all opens every run of the value, numbers their lines, and again closes them", async (h, id) => {
+    const out = [];
+    const button = document.getElementById(id).querySelector(".js-lv-all");
+    const folds = h.$$(".lf > details", button.closest(".dl-lv"));
+    if (folds.length < 3) out.push(`only ${folds.length} runs`);
+    if (folds.some((d) => !d.open)) out.push(`${folds.filter((d) => !d.open).length} of ${folds.length} still closed`);
+    if (button.getAttribute("aria-pressed") !== "true") out.push("not pressed");
+    await new Promise((r) => setTimeout(r, 50));
+    for (const fold of folds) {
+      const rows = h.$$("li", fold);
+      const start = Number(fold.parentNode.getAttribute("data-o"));
+      const want = rows.map((_, i) => String(start + i)).join(" ");
+      if (rows.length < 2 || rows.map((r) => r.getAttribute("data-o")).join(" ") !== want) out.push(`run at ${start} numbered wrong`);
+      if (rows.some((r) => !h.visible(r))) out.push(`run at ${start} hides a line`);
+    }
+    button.click();
+    if (folds.some((d) => d.open)) out.push(`${folds.filter((d) => d.open).length} still open`);
+    if (button.getAttribute("aria-pressed") !== "false") out.push("still pressed");
+    return out;
+  }, RUNBOOK);
+
+  // Copy: the clipboard is stubbed, so the check reads what the page gave it.
+  const stubClipboard = () =>
+    evaluate(() => {
+      window.copied = [];
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: (text) => (window.copied.push(text), Promise.resolve()) },
+      });
+      return [];
+    });
+  const copyKey = (h, button) => {
+    const card = button.closest(".res");
+    const path = button.querySelector(".sr").textContent.replace(/^ of /, "");
+    return `${card.closest(".ws").getAttribute("data-ws")} ${card.querySelector(".addr").textContent} ${path}`;
+  };
+  await open(`#${LONG}/changes`);
+  await openCards();
+  await stubClipboard();
+  await clickOn((h, id) => document.getElementById(id).querySelector(".js-copy-addr"), POLICY);
+  await check("card: Copy address copies the address, and says so", (h, id) => {
+    const button = document.getElementById(id).querySelector(".js-copy-addr");
+    const out = [];
+    if (window.copied.join() !== "aws_iam_role_policy.app") out.push(`copied ${JSON.stringify(window.copied)}`);
+    if (button.textContent !== "Copied") out.push(`button says ${button.textContent}`);
+    return out;
+  }, POLICY);
+  for (const [what, id] of [
+    ["Copy after of a JSON policy", POLICY],
+    ["Copy after of a script", BASTION],
+  ]) {
+    await stubClipboard();
+    const key = await evaluate(`(h, id) => (${copyKey})(h, document.getElementById(id).querySelector(".js-lv-copy"))`, id);
+    await clickOn((h, id) => document.getElementById(id).querySelector(".js-lv-copy"), id);
+    await check(`card: ${what} gives the plan's string back exactly`, (h, { want, id }) => {
+      const out = [];
+      if (window.copied.length !== 1 || window.copied[0] !== want) out.push(`copied ${JSON.stringify(window.copied).slice(0, 120)}, want ${JSON.stringify(want).slice(0, 120)}`);
+      const label = document.getElementById(id).querySelector(".js-lv-copy .btl");
+      if (label.textContent !== "Copied") out.push(`label says ${label.textContent}`);
+      return out;
+    }, { want: COPIES[key], id });
+  }
+  // Every Copy button on the page, clicked in turn, against the plan.
+  await open();
+  await stubClipboard();
+  await check("card: every Copy button in the report gives back its value exactly", async (h, copies) => {
+    const out = [];
+    const keyOf = (button) => {
+      const card = button.closest(".res");
+      const path = button.querySelector(".sr").textContent.replace(/^ of /, "");
+      return `${card.closest(".ws").getAttribute("data-ws")} ${card.querySelector(".addr").textContent} ${path}`;
+    };
+    const buttons = h.$$(".js-lv-copy");
+    for (const button of buttons) {
+      window.copied = [];
+      button.click();
+      await Promise.resolve();
+      const key = keyOf(button);
+      if (!(key in copies)) out.push(`no plan value for ${key}`);
+      else if (window.copied[0] !== copies[key]) out.push(`${key}: copied ${JSON.stringify(window.copied[0]).slice(0, 80)}`);
+    }
+    if (buttons.length < 60) out.push(`only ${buttons.length} Copy buttons`);
+    return out;
+  }, COPIES);
+
+  // Without the script: no bar, no dead buttons, and the line diff and its
+  // folds still work as plain HTML.
+  await cdp("Emulation.setScriptExecutionDisabled", { value: true });
+  await open(`#${LONG}/changes`);
+  await check("card: without the script the diff shows, folds open and no button is dead", (h, { id, folded }) => {
+    const out = [];
+    if (h.$$(".ct").length > 0) out.push("a card bar was drawn");
+    const dead = h.$$(".dv-js").filter((el) => getComputedStyle(el).display !== "none");
+    if (dead.length > 0) out.push(`${dead.length} script-only controls shown`);
+    // Nothing unhides a workspace without the script; show one by hand.
+    const section = h.section("long-values");
+    section.hidden = false;
+    section.querySelector('[data-panel="changes"]').hidden = false;
+    const card = document.getElementById(id);
+    card.open = true;
+    const lines = card.querySelectorAll(".ldv li");
+    if (lines.length === 0 || !h.visible(lines[0])) out.push("the line diff is not shown");
+    const big = h.section("platform-large");
+    big.hidden = false;
+    big.querySelector('[data-panel="changes"]').hidden = false;
+    const fold = document.getElementById(folded).querySelector(".lf > details");
+    for (let el = fold; el; el = el.parentElement) if (el.tagName === "DETAILS") el.open = true;
+    const text = fold.querySelector(".lfp");
+    if (!text || !h.visible(text) || text.textContent.split("\n").length < 2) out.push("a folded run does not open");
+    return out;
+  }, { id: POLICY, folded });
+  await cdp("Emulation.setScriptExecutionDisabled", { value: false });
+
+  // Paper: every line, wrapped, and none of the controls.
+  await open(`#${BIG}/changes/${encodeURIComponent(folded)}`);
+  await cdp("Emulation.setEmulatedMedia", { media: "print" });
+  await check("card: print opens every run, wraps every line and drops the controls", (h, id) => {
+    const out = [];
+    const card = document.getElementById(id);
+    window.dispatchEvent(new Event("beforeprint"));
+    const runs = h.$$(".lf > details", card);
+    if (runs.some((d) => !d.open)) out.push("a folded run stayed closed");
+    for (const sel of [".ct", ".lv-acts", ".lv-raw"]) if (h.$$(sel).some((el) => h.visible(el))) out.push(`${sel} printed`);
+    const line = card.querySelector(".ldv .lc");
+    if (getComputedStyle(line).whiteSpace !== "pre-wrap") out.push(`white-space ${getComputedStyle(line).whiteSpace}`);
+    for (const text of h.$$(".lfp", card)) if (getComputedStyle(text).whiteSpace !== "pre-wrap") out.push(`a run's text white-space ${getComputedStyle(text).whiteSpace}`);
+    window.dispatchEvent(new Event("afterprint"));
+    if (runs.some((d) => d.open)) out.push("afterprint left runs open");
+    return out;
+  }, folded);
+  await cdp("Emulation.setEmulatedMedia", { media: "" });
+
+  // Nested blocks: a block is a fold of its own, opened and closed alone.
+  const nested = await evaluate((h, slug) => {
+    const card = h.$$(".res", h.panel(slug)).find((c) => c.querySelector(".nb[open] > summary"));
+    return card ? card.id : null;
+  }, BIG);
+  await open(`#${BIG}/changes/${encodeURIComponent(nested)}`);
+  await evaluate((h, id) => h.waitFor(() => document.getElementById(id).querySelector(".ct"), "the card bar").then(() => []), nested);
+  const foldsAtBlock = await openState();
+  await clickOn((h, id) => document.getElementById(id).querySelector(".nb[open] > summary"), nested);
+  await check("card: a nested block folds alone, and says how many rows it holds", (h, { id, before }) => {
+    const out = [];
+    const card = document.getElementById(id);
+    const block = card.querySelector(".nb > summary").parentElement;
+    if (block.open) out.push("the block did not close");
+    if (!card.open) out.push("the card closed too");
+    if (!/\d+ (?:changed|attributes?)/.test(block.querySelector("summary").textContent)) out.push(`summary says ${block.querySelector("summary").textContent}`);
+    const now = h.$$("details").map((d) => (d.open ? "1" : "0")).join("");
+    const changed = [...now].filter((c, i) => c !== before[i]).length;
+    if (changed !== 1) out.push(`${changed} folds changed`);
+    block.open = true;
+    if (!h.visible(block.querySelector(".dl"))) out.push("an open block hides its rows");
+    return out;
+  }, { id: nested, before: foldsAtBlock });
+
+  // Regrouping moves the cards themselves: what is inside them comes along.
+  await open(`#${LONG}/changes`);
+  await openCards();
+  await clickOn((h, id) => document.getElementById(id).querySelector('.ct [data-ld="split"]'), POLICY);
+  await check("card: regrouping keeps an open card's bar, diff and layout", async (h, { slug, id }) => {
+    const out = [];
+    const panel = h.panel(slug);
+    const card = document.getElementById(id);
+    const lines = card.querySelectorAll(".ldv li").length;
+    for (const mode of ["type", "flat", "module"]) {
+      panel.querySelector(`[data-group="${mode}"]`).click();
+      if (document.getElementById(id) !== card) out.push(`${mode}: the card was rebuilt, not moved`);
+      if (!card.open) out.push(`${mode}: the card closed`);
+      if (card.querySelectorAll(".ct").length !== 1) out.push(`${mode}: ${card.querySelectorAll(".ct").length} bars`);
+      if (card.querySelectorAll(".ldv li").length !== lines) out.push(`${mode}: diff lines changed`);
+      const split = card.querySelector('.ct [data-ld="split"]');
+      if (split.getAttribute("aria-pressed") !== "true") out.push(`${mode}: Split not pressed`);
+    }
+    card.querySelector('.ct [data-ld="unified"]').click();
+    if (document.documentElement.classList.contains("ld-split")) out.push("Unified did nothing after regrouping");
+    localStorage.clear();
+    return out;
+  }, { slug: LONG, id: POLICY });
+
+  // Shortcuts with the focus inside a card's new controls.
+  await open(`#${LONG}/changes`);
+  await openCards();
+  await evaluate((h, id) => {
+    const button = document.getElementById(id).querySelector('.ct [data-ld="unified"]');
+    button.scrollIntoView({ block: "center" });
+    button.focus();
+    return [];
+  }, POLICY);
+  await press("j");
+  const afterJ = await evaluate((h, { slug, id }) => {
+    const cards = h.$$(".res", h.panel(slug)).filter((c) => !c.hidden);
+    const next = cards[cards.indexOf(document.getElementById(id)) + 1];
+    return document.activeElement === next.querySelector("summary") ? [] : [`j from a card button focused ${document.activeElement?.outerHTML.slice(0, 80)}`];
+  }, { slug: LONG, id: POLICY });
+  await press("k");
+  await press("o");
+  await check("card: j, k and o work from inside a card's controls", (h, { id, afterJ }) => {
+    const out = [...afterJ];
+    const card = document.getElementById(id);
+    if (document.activeElement !== card.querySelector("summary")) out.push(`k focused ${document.activeElement?.outerHTML.slice(0, 80)}`);
+    if (card.open) out.push("o did not close the card");
+    return out;
+  }, { id: POLICY, afterJ });
+
   // Overflow, per skin and theme, at both widths, with every workspace fully expanded.
   const shots = process.env.BROWSER_CHECK_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
@@ -1285,6 +1675,9 @@ try {
             location.hash = `#${encodeURIComponent(section.getAttribute("data-ws"))}/changes`;
             await h.waitFor(() => h.shown(section), `${section.getAttribute("data-ws")} to show`);
             section.querySelector('[data-level="attributes"]')?.click();
+            // Every folded run of every value open too: the widest the cards get.
+            for (const fold of h.$$(".lf > details", section)) fold.open = true;
+            await new Promise((r) => setTimeout(r, 30));
             const wide = Math.max(root.scrollWidth, document.body.scrollWidth);
             if (wide > innerWidth) out.push(`${section.getAttribute("data-ws")}: page is ${wide}px wide in ${innerWidth}px`);
           }

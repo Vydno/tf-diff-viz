@@ -63,6 +63,34 @@
         "after_sensitive": { "health_check": [{}] },
         "replace_paths": []
       }
+    },
+    {
+      "address": "aws_ssm_document.runbook",
+      "mode": "managed",
+      "type": "aws_ssm_document",
+      "name": "runbook",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "before": {
+          "tags": {"k01": "old-1", "k02": "old-2", "k03": "old-3", "k04": "old-4", "k05": "old-5", "k06": "old-6", "k07": "old-7", "k08": "old-8", "k09": "old-9", "k10": "old-10", "k11": "old-11", "k12": "old-12"},
+          "content": "step 1: run task-1\nstep 2: run task-2\nstep 3: run task-3\nstep 4: run task-4\nstep 5: run task-5\nstep 6: run task-6\nstep 7: run task-7\nstep 8: run task-8\nstep 9: run task-9\nstep 10: run task-10\nstep 11: run task-11\nstep 12: run task-12\nstep 13: run task-13\nstep 14: run task-14\nstep 15: run task-15\nstep 16: run task-16\nstep 17: run task-17\nstep 18: run task-18\nstep 19: run task-19\nstep 20: run task-20\nstep 21: run task-21\nstep 22: run task-22\nstep 23: run task-23\nstep 24: run task-24\nstep 25: run task-25\nstep 26: run task-26\nstep 27: run task-27\nstep 28: run task-28\nstep 29: run task-29\nstep 30: run task-30\nstep 31: run task-31\nstep 32: run task-32\nstep 33: run task-33\nstep 34: run task-34\nstep 35: run task-35\nstep 36: run task-36\nstep 37: run task-37\nstep 38: run task-38\nstep 39: run task-39\nstep 40: run task-40\nstep 41: run task-41\nstep 42: run task-42\nstep 43: run task-43\nstep 44: run task-44\nstep 45: run task-45\nstep 46: run task-46\nstep 47: run task-47\nstep 48: run task-48\nstep 49: run task-49\nstep 50: run task-50\nstep 51: run task-51\nstep 52: run task-52\nstep 53: run task-53\nstep 54: run task-54\nstep 55: run task-55\nstep 56: run task-56\nstep 57: run task-57\nstep 58: run task-58\nstep 59: run task-59\nstep 60: run task-60\n",
+          "document": "\n{\"schemaVersion\":\"2.2\",\"description\":\"Restart the agent\",\"mainSteps\":[{\"action\":\"aws:runShellScript\",\"name\":\"restart\",\"inputs\":{\"runCommand\":[\"systemctl restart agent\"]}}]}",
+          "parameters": "\n\n{\"schemaVersion\":\"2.2\",\"description\":\"Restart the agent\",\"mainSteps\":[{\"action\":\"aws:runShellScript\",\"name\":\"restart\",\"inputs\":{\"runCommand\":[\"systemctl restart agent\"]}}]}"
+        },
+        "after": {
+          "tags": {"k01": "new-1", "k02": "new-2", "k03": "new-3", "k04": "new-4", "k05": "new-5", "k06": "new-6", "k07": "new-7", "k08": "new-8", "k09": "new-9", "k10": "new-10", "k11": "new-11", "k12": "new-12"},
+          "content": "step 1: run task-1\nstep 2: run task-2\nstep 3: run task-3\nstep 4: run task-4\nstep 5: run task-5\nstep 6: run task-6\nstep 7: run task-7\nstep 8: run task-8\nstep 9: run task-9\nstep 10: run task-10 --retry 3\nstep 11: run task-11\nstep 12: run task-12\nstep 13: run task-13\nstep 14: run task-14\nstep 15: run task-15\nstep 16: run task-16\nstep 17: run task-17\nstep 18: run task-18\nstep 19: run task-19\nstep 20: run task-20\nstep 21: run task-21\nstep 22: run task-22\nstep 23: run task-23\nstep 24: run task-24\nstep 25: run task-25\nstep 26: run task-26\nstep 27: run task-27\nstep 28: run task-28\nstep 29: run task-29\nstep 30: skipped\nstep 31: run task-31\nstep 32: run task-32\nstep 33: run task-33\nstep 34: run task-34\nstep 35: run task-35\nstep 36: run task-36\nstep 37: run task-37\nstep 38: run task-38\nstep 39: run task-39\nstep 40: run task-40\nstep 41: run task-41\nstep 42: run task-42\nstep 43: run task-43\nstep 44: run task-44\nstep 45: run task-45\nstep 46: run task-46\nstep 47: run task-47\nstep 48: run task-48\nstep 49: run task-49\nstep 50: run task-50 --dry-run\nstep 51: run task-51\nstep 52: run task-52\nstep 53: run task-53\nstep 54: run task-54\nstep 55: run task-55\nstep 56: run task-56\nstep 57: run task-57\nstep 58: run task-58\nstep 59: run task-59\nstep 60: run task-60\n",
+          "document": "\n{\"schemaVersion\":\"2.2\",\"description\":\"Restart the agent and report\",\"mainSteps\":[{\"action\":\"aws:runShellScript\",\"name\":\"restart\",\"inputs\":{\"runCommand\":[\"systemctl restart agent\",\"agent --report\"]}}]}",
+          "parameters": "\n\n{\"schemaVersion\":\"2.2\",\"description\":\"Restart the agent and report\",\"mainSteps\":[{\"action\":\"aws:runShellScript\",\"name\":\"restart\",\"inputs\":{\"runCommand\":[\"systemctl restart agent\",\"agent --report\"]}}]}"
+        },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {},
+        "replace_paths": []
+      }
     }
   ],
   "output_changes": {}

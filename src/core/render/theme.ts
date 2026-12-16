@@ -492,7 +492,7 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
   line-height: 10px;
   text-align: center;
 }
-.fold-btn[aria-pressed="true"]::before { content: "\2713"; }
+.fold-btn[aria-pressed="true"]::before { content: "\2713"; content: "\2713" / ""; }
 /* Which repeated change a List button filtered the cards down to. */
 .rep-active {
   flex: 1 1 100%;
@@ -773,13 +773,212 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
   font-style: italic;
 }
 
+/* ---------- inside an open card ---------- */
+
+/* Layout, wrapping, Copy address and Link: the script adds this bar to a
+   card as it opens, and the controls of long values once it runs, so a page
+   without the script draws no dead buttons. */
+:root:not(.dv-on) .dv-js { display: none !important; }
+.ct { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 10px; }
+.ct-end { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.ct .seg button, .ct .icon-btn { padding: 3px 9px; }
+
+.rsum {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--replace);
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  font-size: 12.5px;
+}
+.rsum-i { display: contents; }
+.rsum-k { color: var(--text-muted); font-weight: 600; }
+.rsum-v { min-width: 0; overflow-wrap: anywhere; }
+.rcode {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.reason .rcode { font-style: normal; }
+
+.cs + .cs { margin-top: 12px; }
+.cs-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.cs-forces > .cs-h { color: var(--replace); }
+
+/* The rows under one top-level name, and under one index or key in it. */
+.nb { border: 1px solid var(--border); border-radius: var(--radius-sm); margin: 4px 0; background: var(--surface); }
+.nb > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 10px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+}
+.nb > summary::-webkit-details-marker { display: none; }
+.nb > summary::before { content: "\25B6"; content: "\25B6" / ""; font-size: 9px; color: var(--text-faint); transition: transform 0.12s ease; }
+.nb[open] > summary::before { transform: rotate(90deg); }
+.nb[open] > summary { border-bottom: 1px solid var(--border); }
+.nb-name { font-family: var(--font-mono); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.nb-n { color: var(--text-muted); }
+.nb-body { padding: 6px; }
+.nb-sub + .nb-sub, .dl + .nb-sub, .nb-sub + .dl { margin-top: 4px; }
+.nb-sh {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 2px 8px;
+  overflow-wrap: anywhere;
+}
+.nb-sub > .dl { margin-left: 12px; }
+.dl-pp { color: var(--text-muted); font-weight: 400; }
+
+.un { margin-top: 10px; font-size: 12px; }
+.un > summary { cursor: pointer; color: var(--text-muted); display: inline-flex; align-items: center; gap: 6px; }
+.un-list { margin-top: 4px; padding: 6px 10px; font-family: var(--font-mono); color: var(--text-muted); overflow-wrap: anywhere; }
+
+/* A long value: what it is on one line, then its lines. */
+.dl-lv > .lv { grid-column: 2; min-width: 0; }
+.lv-fmt {
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text-muted);
+}
+.lv-meta { font-family: var(--font-ui); font-size: 11.5px; color: var(--text-muted); }
+.lv-n { display: inline-flex; gap: 6px; font-size: 11.5px; font-weight: 700; }
+.lv-acts { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.lv-acts .icon-btn { padding: 1px 8px; font-size: 11.5px; }
+.lv-note { margin: 2px 0 4px; font-family: var(--font-ui); font-size: 12px; font-style: italic; color: var(--text-muted); }
+
+/* The lines: numbers and signs are drawn here, out of the text, so neither
+   a selection nor Copy picks them up; a screen reader hears each line as
+   "removed line 12: …". Unified by default; Split and Wrap are classes on
+   the root, so switching never touches a card. */
+.ldv {
+  margin-top: 4px;
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.ldv ul { list-style: none; margin: 0; padding: 0; }
+.ldi { min-width: 100%; width: max-content; font-size: 12px; line-height: 1.5; }
+.lw1 { --lw: 1ch; } .lw2 { --lw: 2ch; } .lw3 { --lw: 3ch; } .lw4 { --lw: 4ch; }
+.lw5 { --lw: 5ch; } .lw6 { --lw: 6ch; } .lw7 { --lw: 7ch; }
+.ldv .lc, .ldv .ld, .ldv .la, .ldv .ls {
+  display: grid;
+  grid-template-columns: calc(var(--lw) + 1.5ch) calc(var(--lw) + 3ch) minmax(0, 1fr);
+  white-space: pre;
+  padding-right: 10px;
+}
+.ldv .ls { grid-template-columns: calc(var(--lw) + 2ch) minmax(0, 1fr); }
+.ldv .lc::before, .ldv .ld::before, .ldv .la::before, .ldv .ls::before,
+.ldv .lc::after, .ldv .ld::after, .ldv .la::after {
+  text-align: right;
+  padding-right: 1ch;
+  color: var(--text-muted);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ldv .lc::after, .ldv .ld::after, .ldv .la::after { grid-column: 2; grid-row: 1; }
+/* The first declaration is for a browser without alternative text. */
+.ldv .lc::before { content: attr(data-o); content: attr(data-o) / "line " attr(data-n) ": "; }
+.ldv .ld::before { content: attr(data-o); content: attr(data-o) / "removed line " attr(data-o) ": "; }
+.ldv .la::before { content: ""; content: "" / "added line " attr(data-n) ": "; }
+.ldv .ls::before { content: attr(data-o); content: attr(data-o) / "line " attr(data-o) ": "; }
+.ldv .lc::after { content: attr(data-n) "\a0\a0"; content: attr(data-n) "\a0\a0" / ""; }
+.ldv .ld::after { content: "-"; content: "-" / ""; }
+.ldv .la::after { content: attr(data-n) "\a0+"; content: attr(data-n) "\a0+" / ""; }
+.ldv .ld { background: var(--delete-bg); box-shadow: inset 3px 0 0 var(--delete); }
+.ldv .la { background: var(--create-bg); box-shadow: inset 3px 0 0 var(--create); }
+.lcut { color: var(--text-faint); font-style: italic; white-space: nowrap; }
+.lf > details > summary, .lf-x {
+  padding: 1px 10px 1px calc(2 * var(--lw) + 5.5ch);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--surface-alt);
+  white-space: nowrap;
+}
+.ldv1 .lf > details > summary, .ldv1 .lf-x { padding-left: calc(var(--lw) + 2ch); }
+.lf > details > summary { cursor: pointer; list-style: none; }
+.lf > details > summary::-webkit-details-marker { display: none; }
+.lf > details > summary:hover { color: var(--text); }
+.lf > details[open] > summary { border-bottom: 1px dashed var(--border); }
+.lf-x { font-style: italic; }
+/* A fold's lines as one text, until the script numbers them as it opens. */
+.ldv .lfp {
+  margin: 0;
+  padding: 0 10px 0 calc(2 * var(--lw) + 5.5ch);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  max-height: none;
+  overflow: visible;
+  font: inherit;
+  white-space: pre;
+}
+.ldv1 .lfp { padding-left: calc(var(--lw) + 2ch); }
+:root.ld-wrap .ldv .lfp { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A row that says why it has no line diff. */
+.dl > .lv-note { grid-column: 2; }
+.lv-raw { margin-top: 6px; font-family: var(--font-ui); font-size: 12px; }
+.lv-raw > summary { cursor: pointer; color: var(--text-muted); }
+.lv-raw > pre { margin: 4px 0 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+:root.ld-wrap .ldi { width: auto; }
+:root.ld-wrap .ldv .lc, :root.ld-wrap .ldv .ld, :root.ld-wrap .ldv .la, :root.ld-wrap .ldv .ls {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Split: removed lines on the left, added ones on the right, paired row by
+   row; unchanged lines run across both. Too narrow a screen stays Unified. */
+@media screen and (min-width: 721px) {
+  :root.ld-split .lh > ul { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: row dense; }
+  :root.ld-split.ld-wrap .lh > ul { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  :root.ld-split .lh .ld { grid-column: 1; grid-template-columns: calc(var(--lw) + 1.5ch) 2ch minmax(0, 1fr); }
+  :root.ld-split .lh .la { grid-column: 2; grid-template-columns: calc(var(--lw) + 3.5ch) minmax(0, 1fr); }
+  :root.ld-split .lh .la::before { display: none; }
+  :root.ld-split .lh .la::after { grid-column: 1; }
+}
+@media (max-width: 720px) {
+  .ct-lay { display: none; }
+  .dl-lv > .lv { grid-column: 1 / -1; }
+}
+
 /* Fold repeated changes: the panel's class hides the rows the Repeated
    changes card already shows, and each card says what it left out. A search
    pauses folding so a hit can show, and paper always shows every row. */
-.rep-note { display: none; }
+.rep-note, .n-fold { display: none; }
 @media screen {
   .fold-rep:not(.fold-paused) .rep-note { display: block; }
   .fold-rep:not(.fold-paused) .dl-rep { display: none; }
+  .fold-rep:not(.fold-paused) .n-fold { display: inline; }
+  .fold-rep:not(.fold-paused) .n-all { display: none; }
 }
 
 /* ---------- review ---------- */
@@ -993,6 +1192,12 @@ ${SKIN_LAYOUTS}
   .app { grid-template-columns: 1fr; }
   .res { break-inside: avoid; }
   .res-body, .grp-body { display: block !important; }
+  /* Every line the page holds, wrapped to the paper; the raw copy of a
+     formatted value would only repeat it. */
+  .ct, .lv-acts, .lv-raw { display: none !important; }
+  .ldi { width: auto; }
+  .ldv { overflow: visible; }
+  .ldv .lc, .ldv .ld, .ldv .la, .ldv .ls, .ldv .lfp { white-space: pre-wrap; overflow-wrap: anywhere; }
   /* The client opens every closed fold before printing; without it, a
      browser that draws closed content through this pseudo-element shows it. */
   details::details-content { content-visibility: visible; }

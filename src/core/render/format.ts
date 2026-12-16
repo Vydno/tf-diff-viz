@@ -35,26 +35,39 @@ export const ACTION_TITLE: Record<ChangeAction, string> = {
   "no-op": "no change",
 };
 
-/** Human readable rendering of terraform's `action_reason` enum. */
+/**
+ * This tool's reading of terraform's `action_reason` codes. The plan gives
+ * only the code, so each sentence says no more than the code's name does;
+ * the HTML card shows the code next to it.
+ */
 const ACTION_REASON_TEXT: Record<string, string> = {
-  replace_because_tainted: "resource is tainted, so it must be replaced",
-  replace_because_cannot_update: "an immutable attribute changed, so it must be replaced",
-  replace_by_request: "replacement was requested with -replace",
-  replace_by_triggers: "a replace_triggered_by reference changed",
-  delete_because_no_resource_config: "the resource block was removed from the configuration",
-  delete_because_no_module: "the containing module call was removed",
-  delete_because_wrong_repetition: "count/for_each repetition changed",
-  delete_because_count_index: "the count index is out of range",
-  delete_because_each_key: "the for_each key no longer exists",
-  delete_because_no_move_target: "the move target does not exist",
-  read_because_config_unknown: "the configuration contains unknown values",
-  read_because_dependency_pending: "a dependency has pending changes",
-  read_because_check_nested: "read as part of a check block",
+  replace_because_tainted: "the resource instance is tainted",
+  replace_because_cannot_update: "the provider cannot update this resource in place",
+  replace_by_request: "replacement was requested",
+  replace_by_triggers: "replacement was triggered by replace_triggered_by",
+  delete_because_no_resource_config: "no configuration exists for this resource instance",
+  delete_because_no_module: "no module instance is declared for it any more",
+  delete_because_wrong_repetition: "wrong repetition (count or for_each) for this instance",
+  delete_because_count_index: "because of its count index",
+  delete_because_each_key: "because of its for_each key",
+  delete_because_no_move_target: "there is no move target for it",
+  read_because_config_unknown: "its configuration is unknown",
+  read_because_dependency_pending: "a dependency is pending",
+  read_because_check_nested: "it is nested in a check block",
 };
+
+/**
+ * The sentence for a code this tool knows, or `undefined` for any other.
+ * Own keys only: a reason comes from the plan or a model, and "constructor"
+ * must not find `Object` on the prototype.
+ */
+export function knownActionReason(reason: string | undefined): string | undefined {
+  return reason && Object.hasOwn(ACTION_REASON_TEXT, reason) ? ACTION_REASON_TEXT[reason] : undefined;
+}
 
 export function actionReasonText(reason: string | undefined): string | undefined {
   if (!reason) return undefined;
-  return ACTION_REASON_TEXT[reason] ?? reason.replace(/_/g, " ");
+  return knownActionReason(reason) ?? reason.replace(/_/g, " ");
 }
 
 export interface FormatOptions {
@@ -68,6 +81,12 @@ export interface FormatOptions {
    * Only safe where the output is a block, never inside a single diff line.
    */
   expand?: boolean;
+  /**
+   * With `expand`: keep a string's line breaks, but never parse and write it
+   * again as JSON, which would change numbers, escapes and repeated keys
+   * without saying so.
+   */
+  exact?: boolean;
 }
 
 /** Longer embedded documents are left alone rather than reflowed. */
@@ -99,6 +118,11 @@ function expandString(value: string): string | undefined {
   return undefined;
 }
 
+/** A string with line breaks, as it is; `undefined` for any other. */
+function keepLines(value: string): string | undefined {
+  return value.length <= MAX_EXPAND_INPUT && value.includes("\n") ? value : undefined;
+}
+
 /** Render a plan value the way terraform writes it: strings quoted, rest as JSON. */
 export function formatValue(value: JsonValue | undefined, options: FormatOptions = {}): string {
   const maxLength = options.maxLength ?? 400;
@@ -107,7 +131,7 @@ export function formatValue(value: JsonValue | undefined, options: FormatOptions
 
   let text: string;
   if (typeof value === "string") {
-    const expanded = options.expand ? expandString(value) : undefined;
+    const expanded = options.expand ? (options.exact ? keepLines(value) : expandString(value)) : undefined;
     text = expanded ?? JSON.stringify(value);
   } else if (typeof value === "number" || typeof value === "boolean") {
     text = options.pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value);

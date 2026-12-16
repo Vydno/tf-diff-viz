@@ -109,14 +109,16 @@ describe("renderHtml", () => {
 
   it("keeps real line breaks in a shell script instead of printing \\n", () => {
     const html = renderHtml(aggregate([longValues()]));
-    expect(html).toContain("#!/bin/bash\nset -euo pipefail");
+    // One numbered line each, never the escaped form.
+    expect(html).toContain(`<li class="lc" data-o="1" data-n="1">#!/bin/bash</li><li class="lc" data-o="2" data-n="2">set -euo pipefail</li>`);
+    expect(html).not.toContain("#!/bin/bash\\n");
   });
 
-  it("renders short values inline and long ones as a block", () => {
+  it("renders short values inline and long ones as lines", () => {
     const html = renderHtml(aggregate([longValues()]));
     expect(html).toMatch(/<span class="dl-p">short<\/span><span class="dl-eq">=<\/span>/);
-    // A block row drops the `=` because the values sit underneath.
-    expect(html).toMatch(/<span class="dl-p">policy<\/span><\/div><pre>/);
+    // A long value drops the `=`: its lines sit underneath.
+    expect(html).toMatch(/<span class="dl-p">policy<\/span><span class="lv-fmt">JSON<\/span>/);
   });
 
   it("lists workspaces in the sidebar only when there is more than one", () => {
