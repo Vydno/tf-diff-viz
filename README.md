@@ -177,6 +177,34 @@ nothing is planned. Filters by outcome, *Expand all*, `j`/`k` and `o` work as
 in the other tabs, and an open row shows the drift as a card does, line diffs
 included.
 
+*Modules*, when the report is given the `.terraform/modules/modules.json`
+that `terraform init` writes (`modules-json`), lists every module call with
+its source, constraint and the version terraform installed, as a tree or a
+flat list, with the resources changing under each. Given the same file from
+the base branch too (`base-modules-json`), it says which modules changed
+version or source, and a banner names major version changes. The plan alone
+cannot show this: it records constraints, not resolved versions. To get the
+base file, run `terraform init` on the base branch and keep its
+`.terraform/modules/modules.json`:
+
+```yaml
+  - uses: actions/checkout@v7
+    with:
+      ref: ${{ github.base_ref }}
+      path: base
+  - run: terraform init -backend=false -input=false
+    working-directory: base/infra
+
+  - uses: Vydno/tf-diff-viz@v1
+    with:
+      plan: infra/tfplan
+      working-directory: infra
+      modules-json: infra/.terraform/modules/modules.json
+      base-modules-json: base/infra/.terraform/modules/modules.json
+```
+
+Every column and status is defined in [docs/cli.md](docs/cli.md#the-modules-tab).
+
 *Providers* answers a question the directory name cannot: what does this root
 actually talk to? A terraform root is not bound to a cloud or a region — it can
 configure several providers at once, aliased or not, across different clouds and

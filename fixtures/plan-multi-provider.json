@@ -57,6 +57,8 @@
       ],
       "module_calls": {
         "dns": {
+          "source": "acme-fixtures/route53/aws",
+          "version_constraint": "~> 3.1",
           "module": {
             "resources": [
               {
@@ -69,8 +71,24 @@
                 "mode": "managed",
                 "provider_config_key": "dns:aws"
               }
-            ]
+            ],
+            "module_calls": {
+              "records": { "source": "./records", "count_expression": { "constant_value": 2 }, "module": {} }
+            }
           }
+        },
+        "cdn": {
+          "source": "git::https://git.example.com/acme-fixtures/tf-cdn.git?ref=v1.2.0",
+          "module": {}
+        },
+        "queue": {
+          "source": "acme-fixtures/sqs/aws",
+          "version_constraint": ">= 4.0, < 5.0",
+          "module": {}
+        },
+        "tags": {
+          "source": "../shared/tags",
+          "module": {}
         }
       }
     }

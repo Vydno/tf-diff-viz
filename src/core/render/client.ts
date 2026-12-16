@@ -2730,3 +2730,92 @@ export const CLIENT_SOURCE = String.raw`
 
 /** What the report embeds and hashes: the client without comments or indentation. */
 export const CLIENT_SCRIPT = stripComments(CLIENT_SOURCE, true);
+
+/**
+ * The Modules tab's part of the client, for a report that has the tab: it
+ * goes inside the same function, after the Drift tab's wiring, so it shares
+ * its helpers. A report without a Modules tab carries none of it.
+ */
+const MODULES_SOURCE = String.raw`
+  /* ---------- modules ---------- */
+
+  // The server draws the module rows it has room for, in tree order. The
+  // script shows the rows of one filter, by a token on each row, and draws
+  // them as a tree or flat, by a class on the table: nothing is re-rendered.
+  function wireModules(section) {
+    var panel = section.querySelector('[role="tabpanel"][data-panel="modules"]');
+    var table = panel ? panel.querySelector(".mt-table") : null;
+    if (!table) return;
+    var rows = [].slice.call(table.querySelectorAll("tbody > tr.mr"));
+    var buttons = [].slice.call(panel.querySelectorAll("[data-mf-f]"));
+    var views = [].slice.call(panel.querySelectorAll("[data-mv]"));
+    var none = panel.querySelector(".mt-none");
+    var live = panel.querySelector(".mt-live");
+
+    // A row whose nearest ancestor row the filter hides spells out its
+    // whole address, in the tree too. data-mp is that row's index.
+    var markOrphans = function () {
+      for (var i = 0; i < rows.length; i++) {
+        var at = rows[i].getAttribute("data-mp");
+        var parent = at === null ? null : rows[Number(at)];
+        rows[i].classList.toggle("mr-up", !!parent && parent.hidden);
+      }
+    };
+
+    var setFilter = function (value, say) {
+      var holder = document.activeElement;
+      var lost = false;
+      var shown = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var hide = value !== "all" && !hasToken(rows[i].getAttribute("data-mf"), value);
+        if (hide && holder && rows[i].contains(holder)) lost = true;
+        if (rows[i].hidden !== hide) rows[i].hidden = hide;
+        if (!hide) shown++;
+      }
+      var pressed = null;
+      for (var b = 0; b < buttons.length; b++) {
+        var on = buttons[b].getAttribute("data-mf-f") === value;
+        setPressed(buttons[b], on);
+        if (on) pressed = buttons[b];
+      }
+      markOrphans();
+      if (none) none.hidden = shown > 0;
+      // Focus does not go down with a row the filter hides.
+      if (lost && pressed) pressed.focus();
+      if (say && live) {
+        var text = shown + (shown === 1 ? " module shown." : " modules shown.");
+        live.textContent = live.textContent === text ? text + " " : text;
+      }
+    };
+
+    var setView = function (view) {
+      table.classList.toggle("mt-flat", view === "flat");
+      for (var v = 0; v < views.length; v++) setPressed(views[v], views[v].getAttribute("data-mv") === view);
+    };
+
+    for (var f = 0; f < buttons.length; f++) {
+      buttons[f].addEventListener("click", function (event) {
+        setFilter(event.currentTarget.getAttribute("data-mf-f"), true);
+      });
+    }
+    for (var w = 0; w < views.length; w++) {
+      views[w].addEventListener("click", function (event) {
+        setView(event.currentTarget.getAttribute("data-mv"));
+      });
+    }
+  }
+
+  for (var mo = 0; mo < sections.length; mo++) wireModules(sections[mo]);
+`;
+
+const MODULES_ANCHOR = "  for (var d = 0; d < sections.length; d++) wireDrift(sections[d]);\n";
+
+function withModules(source: string): string {
+  const at = source.indexOf(MODULES_ANCHOR);
+  if (at === -1 || source.indexOf(MODULES_ANCHOR, at + 1) !== -1) throw new Error("client: no single place for the Modules part");
+  const cut = at + MODULES_ANCHOR.length;
+  return source.slice(0, cut) + MODULES_SOURCE + source.slice(cut);
+}
+
+/** The same, with the Modules tab's part: for a report that has a Modules tab. */
+export const CLIENT_SCRIPT_MODULES = stripComments(withModules(CLIENT_SOURCE), true);

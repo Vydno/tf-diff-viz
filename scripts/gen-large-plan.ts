@@ -3,7 +3,8 @@
  * about 300 resources across six modules and the root, a spread of types and
  * actions with a few destroys and replaces, long values (YAML, JSON policies,
  * dashboards, scripts), 40 changed outputs of which some are over 10 KB and
- * three left alone, data source reads and drift.
+ * three left alone, data source reads and drift, and module calls with a
+ * `modules.json` and a base one to compare (`largePlanModules`).
  *
  * Used by `scripts/preview-entry.ts` and the test suite, never committed as
  * JSON. Deterministic: a seeded generator and no clock, so the same options
@@ -722,6 +723,88 @@ export function generateLargePlan(options: LargePlanOptions = {}): Obj {
         random: { name: "random", full_name: "registry.terraform.io/hashicorp/random" },
         null: { name: "null", full_name: "registry.terraform.io/hashicorp/null" },
       },
+      root_module: { module_calls: moduleCalls() },
+    },
+  };
+}
+
+/* ---------------------------------------------------------- modules ---- */
+
+/**
+ * The plan's module calls, as `configuration.root_module.module_calls`. No
+ * resources are listed under them, so provider attribution is unchanged.
+ * Every source is made up or points at example.com.
+ */
+function moduleCalls(): Obj {
+  return {
+    eks: {
+      source: "terraform-aws-modules/eks/aws",
+      version_constraint: "~> 20.8",
+      module: {
+        module_calls: {
+          node_group: { source: "./modules/eks-managed-node-group", for_each_expression: { references: ["var.node_groups"] }, module: {} },
+        },
+      },
+    },
+    network: { source: "terraform-aws-modules/vpc/aws", version_constraint: ">= 5.5, < 6.0", module: {} },
+    database: { source: "terraform-aws-modules/rds/aws", version_constraint: "~> 6.5", module: {} },
+    iam: { source: "terraform-aws-modules/iam/aws//modules/iam-assumable-role", version_constraint: "5.39.1", module: {} },
+    monitoring: { source: "git::https://git.example.com/platform/tf-monitoring.git?ref=v3.4.0", module: {} },
+    dns: {
+      source: "./modules/dns",
+      module: { module_calls: { records: { source: "./records", count_expression: { constant_value: 2 }, module: {} } } },
+    },
+  };
+}
+
+/**
+ * A `.terraform/modules/modules.json` for the plan above, as `terraform init`
+ * writes it, and one for the base branch. Against the base: eks is a major
+ * upgrade, network minor, database patch, iam the same, monitoring's ref
+ * moved, `legacy_vpn` was removed, and `bastion` is a stale entry that the
+ * configuration no longer calls. Both files also have the entries `terraform
+ * init` writes for the modules of `terraform test` runs (`test.…` keys), which
+ * the tab leaves out.
+ */
+export function largePlanModules(): { manifest: Obj; base: Obj } {
+  const registry = (key: string, source: string, version: string): Obj => ({
+    Key: key,
+    Source: `registry.terraform.io/${source}`,
+    Version: version,
+    Dir: `.terraform/modules/${key}`,
+  });
+  const other = (key: string, source: string, dir: string): Obj => ({ Key: key, Source: source, Dir: dir });
+  const monitoring = (ref: string) => other("monitoring", `git::https://git.example.com/platform/tf-monitoring.git?ref=${ref}`, ".terraform/modules/monitoring");
+  const shared = [
+    other("", "", "."),
+    other("dns", "./modules/dns", "modules/dns"),
+    other("dns.records", "./records", "modules/dns/records"),
+    registry("iam", "terraform-aws-modules/iam/aws//modules/iam-assumable-role", "5.39.1"),
+    other("test.tests.01_basic.setup", "./modules/dns", "modules/dns"),
+  ];
+  return {
+    manifest: {
+      Modules: [
+        ...shared,
+        registry("bastion", "terraform-aws-modules/ec2-instance/aws", "5.6.1"),
+        registry("database", "terraform-aws-modules/rds/aws", "6.5.4"),
+        registry("eks", "terraform-aws-modules/eks/aws", "20.8.4"),
+        other("eks.node_group", "./modules/eks-managed-node-group", ".terraform/modules/eks/modules/eks-managed-node-group"),
+        monitoring("v3.4.0"),
+        registry("network", "terraform-aws-modules/vpc/aws", "5.8.1"),
+        other("test.tests.01_basic.setup.records", "./records", "modules/dns/records"),
+      ],
+    },
+    base: {
+      Modules: [
+        ...shared,
+        registry("database", "terraform-aws-modules/rds/aws", "6.5.2"),
+        registry("eks", "terraform-aws-modules/eks/aws", "19.21.0"),
+        other("eks.node_group", "./modules/eks-managed-node-group", ".terraform/modules/eks/modules/eks-managed-node-group"),
+        registry("legacy_vpn", "terraform-aws-modules/vpn-gateway/aws", "3.7.0"),
+        monitoring("v3.3.1"),
+        registry("network", "terraform-aws-modules/vpc/aws", "5.7.0"),
+      ],
     },
   };
 }

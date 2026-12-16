@@ -1,5 +1,6 @@
 import { diffAttributes, shadowContainsTrue } from "./attrdiff";
 import { driftOutcomes } from "./drift";
+import { buildModules, type ModulesInput } from "./modules";
 import { extractProviders } from "./providers";
 import { DEFAULT_REPEAT_THRESHOLD, findRepeatedChanges, normalizeRepeatThreshold } from "./repeated";
 import { jsonBytes, jsonCount, jsonKind, nestsTooDeep, outputName, pruneUnknown, typeText } from "./outputs";
@@ -90,6 +91,12 @@ export interface ParseOptions {
    * falls back to the default, 5.
    */
   repeatThreshold?: number;
+  /**
+   * A `modules.json` and optionally a base branch's, read by the caller
+   * (modules-file.ts). Without one the report has no `modules` and no
+   * Modules tab; the plan's configuration alone never adds one.
+   */
+  modules?: ModulesInput;
   now?: () => Date;
 }
 
@@ -381,6 +388,8 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
   if (all.length > resources.length) {
     report.resourcesTruncated = { shown: resources.length, total: all.length };
   }
+  // Counted over the resources kept, as validate.ts counts them again from a model.
+  if (options.modules) report.modules = buildModules(plan.configuration, options.modules, resources);
 
   return report;
 }

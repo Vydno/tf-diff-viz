@@ -4,15 +4,31 @@ import { parsePlan } from "../src/core/parse";
 import { renderHtml } from "../src/core/render/html";
 import { addCounts, emptyCounts, type AggregateReport, type JsonValue } from "../src/core/types";
 import { pathToString } from "../src/core/util";
-import { generateLargePlan } from "./gen-large-plan";
+import { parseManifest } from "../src/core/modules";
+import { generateLargePlan, largePlanModules } from "./gen-large-plan";
 
 const load = (file: string) => JSON.parse(readFileSync(`fixtures/${file}`, "utf8"));
+// A modules.json and its base copy, read as the CLI reads them.
+const manifest = (file: string) => parseManifest(readFileSync(`fixtures/${file}`, "utf8"), file);
+const largeModules = largePlanModules();
 
 const workspaces = [
   // Generated here rather than committed: about 300 resources across six modules.
-  parsePlan(generateLargePlan(), { label: "platform-large", directory: "envs/platform-large" }),
+  // With a Modules tab, as is platform below; the other workspaces have none.
+  parsePlan(generateLargePlan(), {
+    label: "platform-large",
+    directory: "envs/platform-large",
+    modules: {
+      manifest: parseManifest(JSON.stringify(largeModules.manifest), "large"),
+      base: parseManifest(JSON.stringify(largeModules.base), "large base"),
+    },
+  }),
   parsePlan(load("plan-mixed.json"), { label: "prod", directory: "envs/prod" }),
-  parsePlan(load("plan-multi-provider.json"), { label: "platform", directory: "envs/platform" }),
+  parsePlan(load("plan-multi-provider.json"), {
+    label: "platform",
+    directory: "envs/platform",
+    modules: { manifest: manifest("modules-multi-provider.json"), base: manifest("modules-multi-provider-base.json") },
+  }),
   parsePlan(load("plan-long-values.json"), { label: "long values", directory: "envs/edge" }),
   parsePlan(load("plan-no-changes.json"), { label: "dev", directory: "envs/dev" }),
 ];

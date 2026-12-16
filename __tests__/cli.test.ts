@@ -127,6 +127,18 @@ describe("parseCliArgs", () => {
     expect(() => parseCliArgs(["--nope"])).toThrow(UsageError);
   });
 
+  it("takes a modules.json and a base one for a single plan", () => {
+    const parsed = parseCliArgs(["tfplan", "--modules", "m.json", "--base-modules", "b.json"]);
+    if (parsed === "help" || parsed === "version") throw new Error("unreachable");
+    expect(parsed).toMatchObject({ modules: "m.json", baseModules: "b.json" });
+    const plain = parseCliArgs(["tfplan"]);
+    if (plain === "help" || plain === "version") throw new Error("unreachable");
+    expect("modules" in plain).toBe(false);
+    expect(() => parseCliArgs(["tfplan", "--base-modules", "b.json"])).toThrow(/needs --modules too/);
+    expect(() => parseCliArgs(["a=x/tfplan", "b=y/tfplan", "--modules", "m.json"])).toThrow(/exactly one plan/);
+    expect(() => parseCliArgs(["tfplan", "--modules", ""])).toThrow(/needs a path/);
+  });
+
   it("plans the current directory by default with --run", () => {
     const parsed = parseCliArgs(["--run"]);
     if (parsed === "help" || parsed === "version") throw new Error("unreachable");
@@ -217,6 +229,54 @@ describe("tf-diff-viz CLI", () => {
     const result = runCli(["--run", "--bin", "/nonexistent/terraform"]);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("is not on your PATH");
+  });
+
+  it("adds a Modules tab only with --modules", () => {
+    const result = runCli([
+      fixture("plan-multi-provider.json"),
+      "--modules",
+      fixture("modules-multi-provider.json"),
+      "--base-modules",
+      fixture("modules-multi-provider-base.json"),
+      "-o",
+      "report.html",
+      "--json",
+      "model.json",
+    ]);
+    expect(result.status).toBe(0);
+    const html = readFileSync(join(result.cwd, "report.html"), "utf8");
+    expect(html).toContain('data-tab="modules"');
+    expect(html).toContain("module.dns");
+    const model = readFileSync(join(result.cwd, "model.json"), "utf8");
+    expect(JSON.parse(model).workspaces[0].modules.rows).toHaveLength(7);
+    expect(model).not.toMatch(/"Dir"/);
+    const plain = runCli([fixture("plan-multi-provider.json"), "-o", "report.html"]);
+    expect(readFileSync(join(plain.cwd, "report.html"), "utf8")).not.toContain('data-tab="modules"');
+  });
+
+  it("reads the modules.json a real terraform init wrote with terraform test runs, leaving those entries out", () => {
+    // terraform 1.17.2: a root call named `test`, and test files whose run
+    // blocks have their own module (`test.tests.01_basic.setup`, …).
+    const result = runCli([fixture("plan-terraform-test.json"), "--modules", fixture("modules-terraform-test.json"), "-o", "report.html", "--json", "model.json"]);
+    expect(result.status).toBe(0);
+    const html = readFileSync(join(result.cwd, "report.html"), "utf8");
+    expect(html).toContain("5 <code>modules.json</code> entries with <code>test.…</code> keys left out (written for <code>terraform test</code> runs).");
+    expect(html).not.toMatch(/01_basic|my-feature/);
+    const modules = JSON.parse(readFileSync(join(result.cwd, "model.json"), "utf8")).workspaces[0].modules;
+    expect(modules.rows.map((r: { key: string }) => r.key)).toEqual(["main", "test", "test.init_stuff", "test.main"]);
+    expect(modules.testEntries).toBe(5);
+  });
+
+  it("explains a modules file it cannot use, before planning anything", () => {
+    const missing = runCli([fixture("plan-mixed.json"), "--modules", "nope.json"]);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("--modules: file not found: nope.json");
+    const invalid = runCli([fixture("plan-mixed.json"), "--modules", fixture("plan-mixed.json")]);
+    expect(invalid.status).toBe(1);
+    expect(invalid.stderr).toContain("has no `Modules` array");
+    const base = runCli(["--run", "--bin", "/nonexistent/terraform", "--modules", fixture("modules-multi-provider.json"), "--base-modules", "gone.json"]);
+    expect(base.status).toBe(1);
+    expect(base.stderr).toContain("--base-modules: file not found: gone.json");
   });
 
   it("explains a missing plan file", () => {

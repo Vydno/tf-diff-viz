@@ -33,6 +33,8 @@ Three actions, used together or separately:
 | `include-drift` | `true` | Include changes terraform found outside terraform. |
 | `max-resources` | `2000` | Cap on changed resources kept in the report, applied separately to data source reads. |
 | `max-attributes` | `500` | Cap on attribute rows per resource. |
+| `modules-json` | | Path to the `.terraform/modules/modules.json` that `terraform init` wrote for this root, relative to the step's directory like `plan`. Adds the Modules tab; see [below](#the-modules-tab). Empty for none. |
+| `base-modules-json` | | The same file from the base branch, to compare module versions with. Needs `modules-json`. |
 | `repeat-threshold` | `5` | An attribute change made identically to at least this many updated or replaced resources is listed once under Repeated changes in the HTML report, and folded out of the cards of updates. `0` turns this off. |
 | `pr-number` | from the event | Required on `workflow_run`. |
 | `head-sha` | pull request head | Commit the check attaches to. |
@@ -144,6 +146,55 @@ contain one.
 If a plan carries no `configuration` block, the list is reconstructed from the
 providers named on the resources and marked `inferred`; aliases and settings are
 unavailable in that case.
+
+## The Modules tab
+
+The Modules tab lists the root's module calls and which version of each one
+`terraform init` installed. The plan alone cannot say that: it records the
+`source` and `version_constraint` each call is written with, never the version
+that was resolved. That is in `.terraform/modules/modules.json`, so the tab
+exists only when the report is given that file (`modules-json`, or `--modules`
+locally), and only for that one root. Without it there is no tab, and the
+report, its model and every markdown output are exactly what they were.
+
+```yaml
+  - run: terraform init -input=false
+    working-directory: infra
+
+  # The base branch's modules.json, so module versions can be compared:
+  # run `terraform init` on the base branch and keep its modules.json.
+  - uses: actions/checkout@v7
+    with:
+      ref: ${{ github.base_ref }}
+      path: base
+  - run: terraform init -backend=false -input=false
+    working-directory: base/infra
+
+  - uses: Vydno/tf-diff-viz@v1
+    with:
+      plan: infra/tfplan
+      working-directory: infra
+      modules-json: infra/.terraform/modules/modules.json
+      base-modules-json: base/infra/.terraform/modules/modules.json
+```
+
+The tab's columns, statuses and filters, and the rules behind each, are
+defined in [cli.md](cli.md#the-modules-tab); the tab's footnote states them in
+the report itself.
+
+A file given that is missing, unreadable, larger than 4 MiB, not JSON, without
+a `Modules` array, with more than 100,000 entries, or with an entry that does
+not look like terraform's (not an object, a `Key` that is not a string or is
+over 1,024 characters, a duplicate key, a missing `Source`, a `Source` over
+4,096 characters, a `Version` that is not a string or is over 256) fails the
+step with a message that names the file. A key alone never fails it: an entry
+whose key starts with `test.` (which `terraform init` writes for the modules of
+`terraform test` runs) is left out unless the plan's configuration has a module
+call at that path, and so is an entry whose key is not module call names joined
+by dots; the tab says how many of each it left out (the base file's are left
+out without a count). The tab lists at most 2,000 rows and says how many it
+left out. `Dir`, a path on the runner, is never read into the report. The aggregate action takes the tab from each report's model and has
+no input of its own.
 
 ## Comment size
 

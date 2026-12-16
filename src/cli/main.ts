@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { ModulesFileError, type ModulesInput } from "../core/modules";
+import { readManifest } from "../core/modules-file";
 import { PlanParseError, parsePlan } from "../core/parse";
 import { renderHtml } from "../core/render/html";
 import { changeSentence } from "../core/render/markdown";
@@ -146,6 +148,13 @@ async function main(argv: string[]): Promise<number> {
   const workspaces: WorkspaceReport[] = [];
   const takenSlugs = new Set<string>();
 
+  // Read before any plan, so a wrong path fails before terraform runs.
+  let modules: ModulesInput | undefined;
+  if (options.modules !== undefined) {
+    const manifest = await readManifest(options.modules, "--modules");
+    modules = options.baseModules !== undefined ? { manifest, base: await readManifest(options.baseModules, "--base-modules") } : { manifest };
+  }
+
   for (const target of options.targets) {
     const path = options.run ? createPlan(target, options) : target.path;
     const json = await loadPlanJson(path, target, options);
@@ -160,6 +169,7 @@ async function main(argv: string[]): Promise<number> {
         maxResources: options.maxResources,
         maxAttrsPerResource: options.maxAttributes,
         repeatThreshold: options.repeatThreshold,
+        ...(modules ? { modules } : {}),
       }),
     );
   }
@@ -207,7 +217,7 @@ main(process.argv.slice(2))
   .catch((error: unknown) => {
     if (error instanceof UsageError) {
       process.stderr.write(`${red("error")} ${error.message}\n\nRun \`tf-diff-viz --help\`.\n`);
-    } else if (error instanceof PlanParseError) {
+    } else if (error instanceof PlanParseError || error instanceof ModulesFileError) {
       process.stderr.write(`${red("error")} ${error.message}\n`);
     } else {
       process.stderr.write(

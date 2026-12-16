@@ -30,6 +30,10 @@ export interface CliOptions {
   quiet: boolean;
   /** Extra arguments forwarded to `terraform plan` after `--`. */
   terraformArgs: string[];
+  /** A `.terraform/modules/modules.json` for the one plan: adds the Modules tab. */
+  modules?: string;
+  /** The same file from a base-branch run, to compare with `modules`. */
+  baseModules?: string;
 }
 
 export class UsageError extends Error {}
@@ -63,6 +67,13 @@ Options
                          List an attribute change made identically to at least
                          this many resources once, and fold it out of their
                          cards. 0 turns it off. Default: 5
+      --modules <path>   The .terraform/modules/modules.json that \`terraform init\`
+                         wrote for the plan's root: adds a Modules tab. One plan
+                         only. Without it there is no Modules tab.
+      --base-modules <path>
+                         The same file from a run on the base branch: the
+                         Modules tab then compares versions with it. Needs
+                         --modules.
       --title <text>     Report heading. Default: Terraform plan
       --theme <name>     terraform, github or aws. Default: terraform
   -q, --quiet            Only print the output path.
@@ -81,6 +92,9 @@ Examples
 
   # Pass arguments through to terraform
   tf-diff-viz --run -C infra --open -- -var-file=dev.tfvars
+
+  # Add the Modules tab, compared with a modules.json kept from the base branch
+  tf-diff-viz tfplan --modules .terraform/modules/modules.json --base-modules base.json
 `;
 
 /** `prod=envs/prod/tfplan` -> label `prod`; a bare path is named after its directory. */
@@ -138,6 +152,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions | "help" | "ve
         "max-resources": { type: "string" },
         "max-attributes": { type: "string" },
         "repeat-threshold": { type: "string" },
+        modules: { type: "string" },
+        "base-modules": { type: "string" },
         title: { type: "string" },
         theme: { type: "string" },
         quiet: { type: "boolean", short: "q", default: false },
@@ -204,6 +220,19 @@ export function parseCliArgs(argv: readonly string[]): CliOptions | "help" | "ve
   };
   const json = values.json as string | undefined;
   if (json) options.json = json;
+
+  const modules = values.modules as string | undefined;
+  const baseModules = values["base-modules"] as string | undefined;
+  if (modules === "") throw new UsageError("--modules needs a path.");
+  if (baseModules === "") throw new UsageError("--base-modules needs a path.");
+  if (baseModules !== undefined && modules === undefined) {
+    throw new UsageError("--base-modules is compared with --modules, so it needs --modules too.");
+  }
+  if (modules !== undefined && targets.length > 1) {
+    throw new UsageError("--modules belongs to one plan's root, so it takes exactly one plan.");
+  }
+  if (modules !== undefined) options.modules = modules;
+  if (baseModules !== undefined) options.baseModules = baseModules;
 
   return options;
 }

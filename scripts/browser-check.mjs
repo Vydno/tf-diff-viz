@@ -2310,6 +2310,213 @@ try {
     return out;
   }, "cut-short");
 
+  /* ---------- modules ---------- */
+
+  // The Modules tab exists only for a workspace given a modules.json: in the
+  // preview, platform-large and platform. A deep link opens it.
+  await open(`#${BIG}/modules`);
+  await check("modules: a tab and panel only where the workspace was given a modules.json; a deep link opens it", (h, slug) => {
+    const out = [];
+    const have = h.$$(".ws").filter((s) => s.querySelector('[role="tab"][data-tab="modules"]')).map((s) => s.getAttribute("data-ws"));
+    if (have.join(",") !== "platform-large,platform") out.push(`Modules tabs in ${have.join(", ")}`);
+    for (const s of h.$$(".ws")) {
+      const tab = !!s.querySelector('[role="tab"][data-tab="modules"]');
+      const panel = !!s.querySelector('[role="tabpanel"][data-panel="modules"]');
+      if (tab !== panel) out.push(`${s.getAttribute("data-ws")}: tab ${tab}, panel ${panel}`);
+    }
+    const section = h.section(slug);
+    const tab = section.querySelector('[role="tab"][data-tab="modules"]');
+    const panel = section.querySelector('[data-panel="modules"]');
+    if (tab.getAttribute("aria-selected") !== "true") out.push("the Modules tab is not selected");
+    if (!h.shown(panel) || !h.visible(panel)) out.push("the Modules panel is not shown");
+    for (const other of h.$$('[role="tabpanel"]', section)) if (other !== panel && !other.hidden) out.push(`${other.getAttribute("data-panel")} shows too`);
+    const rows = h.$$(".mt-table tbody > tr.mr", panel);
+    const count = Number(tab.querySelector(".n").textContent.replace(/,/g, ""));
+    // The tab counts the plan's modules; a row only in the base file is listed, as removed, but counted apart.
+    const baseOnly = rows.filter((r) => h.$$(".mr-mod .mr-note", r).some((n) => n.textContent === "only in the base modules.json"));
+    if (baseOnly.length === 0) out.push("no row only in base, so the count apart is not checked");
+    if (rows.length !== count + baseOnly.length) out.push(`${rows.length} rows, the tab counts ${count}, ${baseOnly.length} only in base`);
+    if (baseOnly.some((r) => !r.querySelector(".mb-removed"))) out.push("a row only in base is not marked removed");
+    if (!panel.querySelector("h2").textContent.endsWith(`(${count.toLocaleString("en-US")})`)) out.push(`the heading says ${panel.querySelector("h2").textContent}, the tab ${count}`);
+    const sum = panel.querySelector(".mt-sum").textContent;
+    if (!sum.startsWith(`${count.toLocaleString("en-US")} modules`) || !sum.includes(`, and ${baseOnly.length} only in base`)) out.push(`the summary says ${JSON.stringify(sum)}`);
+    if (rows.some((r) => !h.visible(r))) out.push("a row is hidden on arrival");
+    if (!h.visible(panel.querySelector(".mt-major"))) out.push("no major-version banner");
+    return out;
+  }, BIG);
+
+  await check("modules: each filter shows exactly the rows it counts, presses only its button and says how many", async (h, slug) => {
+    const out = [];
+    const panel = h.section(slug).querySelector('[data-panel="modules"]');
+    const rows = h.$$(".mt-table tbody > tr.mr", panel);
+    const live = panel.querySelector(".mt-live");
+    const none = panel.querySelector(".mt-none");
+    const buttons = h.$$("[data-mf-f]", panel);
+    if (buttons.map((b) => b.getAttribute("data-mf-f")).join(",") !== "all,changed,major,unversioned") out.push(`filters ${buttons.map((b) => b.getAttribute("data-mf-f"))}`);
+    // No version is what modules.json says: no `Version` in the entry, a git ref or not.
+    const noVersion = buttons.find((b) => b.getAttribute("data-mf-f") === "unversioned");
+    if (!noVersion || noVersion.firstChild.textContent !== "No version") out.push(`the No version filter reads ${JSON.stringify(noVersion?.textContent)}`);
+    for (const r of rows.filter((r) => ` ${r.getAttribute("data-mf") ?? ""} `.includes(" unversioned "))) {
+      if (r.querySelector(".mr-v").textContent !== "no version in modules.json") out.push(`${r.querySelector(".mr-own").textContent}: its version reads ${JSON.stringify(r.querySelector(".mr-v").textContent)}`);
+    }
+    for (const button of buttons) {
+      const f = button.getAttribute("data-mf-f");
+      button.click();
+      const want = rows.filter((r) => f === "all" || ` ${r.getAttribute("data-mf") ?? ""} `.includes(` ${f} `));
+      const seen = rows.filter((r) => h.visible(r));
+      if (seen.length !== want.length || seen.some((r, i) => r !== want[i])) out.push(`${f}: ${seen.length} rows show, ${want.length} carry it`);
+      const n = Number(button.querySelector(".n").textContent.replace(/,/g, ""));
+      if (n !== want.length) out.push(`${f}: the button counts ${n}, ${want.length} rows`);
+      for (const b of buttons) if ((b.getAttribute("aria-pressed") === "true") !== (b === button)) out.push(`${f}: ${b.getAttribute("data-mf-f")} pressed ${b.getAttribute("aria-pressed")}`);
+      const said = `${want.length} ${want.length === 1 ? "module" : "modules"} shown.`;
+      if (live.textContent.trim() !== said) out.push(`${f}: the live region says ${JSON.stringify(live.textContent)}`);
+      if (none.hidden !== want.length > 0) out.push(`${f}: the empty note is ${none.hidden ? "hidden" : "shown"}`);
+      // A row whose parent row the filter hides spells out its whole address.
+      for (const r of seen) {
+        const at = r.getAttribute("data-mp");
+        const parent = at === null ? null : rows[Number(at)];
+        const orphan = !!parent && parent.hidden;
+        if (r.classList.contains("mr-up") !== orphan) out.push(`${f}: ${r.querySelector(".mr-own").textContent} mr-up ${!orphan}`);
+        const anc = r.querySelector(".mr-anc");
+        if (orphan && anc.textContent && anc.getBoundingClientRect().width < 2) out.push(`${f}: ${r.querySelector(".mr-own").textContent} hides its parent's address`);
+      }
+    }
+    panel.querySelector('[data-mf-f="all"]').click();
+    return out;
+  }, BIG);
+
+  await check("modules: a filter that hides the focused row moves focus to its button", async (h, slug) => {
+    const panel = h.section(slug).querySelector('[data-panel="modules"]');
+    const link = h.$$(".mt-table tbody > tr.mr", panel).find((r) => !` ${r.getAttribute("data-mf") ?? ""} `.includes(" major ")).querySelector("a, .mr-addr");
+    if (!link.matches("a")) link.setAttribute("tabindex", "-1");
+    link.focus();
+    const major = panel.querySelector('[data-mf-f="major"]');
+    major.click();
+    const out = document.activeElement === major ? [] : [`focus on ${document.activeElement.outerHTML.slice(0, 80)}`];
+    panel.querySelector('[data-mf-f="all"]').click();
+    if (!link.matches("a")) link.removeAttribute("tabindex");
+    return out;
+  }, BIG);
+
+  await check("modules: Tree and Flat change only how rows are drawn", async (h, slug) => {
+    const out = [];
+    const panel = h.section(slug).querySelector('[data-panel="modules"]');
+    const table = panel.querySelector(".mt-table");
+    const nested = h.$$("tr.mr-d1", table)[0];
+    if (!nested) return ["no nested row"];
+    const pad = () => parseFloat(getComputedStyle(nested.querySelector(".mr-mod")).paddingLeft);
+    const anc = () => nested.querySelector(".mr-anc").getBoundingClientRect().width;
+    const tree = panel.querySelector('[data-mv="tree"]');
+    const flat = panel.querySelector('[data-mv="flat"]');
+    const treePad = pad();
+    if (tree.getAttribute("aria-pressed") !== "true" || flat.getAttribute("aria-pressed") !== "false") out.push("Tree is not the pressed default");
+    if (anc() > 1) out.push("the tree draws the parent's address");
+    if (!h.visible(nested.querySelector(".mr-tree"))) out.push("the tree draws no branch");
+    flat.click();
+    if (!table.classList.contains("mt-flat") || flat.getAttribute("aria-pressed") !== "true" || tree.getAttribute("aria-pressed") !== "false") out.push("Flat did not press");
+    if (!(pad() < treePad)) out.push(`flat indent ${pad()}px, tree ${treePad}px`);
+    if (anc() < 2) out.push("flat hides the parent's address");
+    if (h.visible(nested.querySelector(".mr-tree"))) out.push("flat draws a branch");
+    const rowsFlat = h.$$("tr.mr", table).filter((r) => h.visible(r)).length;
+    tree.click();
+    if (table.classList.contains("mt-flat") || pad() !== treePad) out.push("Tree did not come back");
+    if (h.$$("tr.mr", table).filter((r) => h.visible(r)).length !== rowsFlat) out.push("the views show different rows");
+    // Heard in the tree too: the parent's address is read out, not drawn.
+    if (!nested.querySelector(".mr-mod").textContent.includes(nested.querySelector(".mr-anc").textContent + nested.querySelector(".mr-own").textContent)) out.push("the row's text lacks its full address");
+    return out;
+  }, BIG);
+
+  // Open in Changes, with a real click: Changes, at the module's group, and
+  // back returns to the Modules tab as it was left.
+  await open(`#${BIG}/modules`);
+  await evaluate((h, slug) => (h.section(slug).querySelector('[data-panel="modules"] [data-mv="flat"]').click(), []), BIG);
+  await clickOn((h, slug) => h.section(slug).querySelector('[data-panel="modules"] .mt-table a.js-jump'), BIG);
+  await check("modules: a module's link opens its group in Changes, and back returns to Modules", async (h, slug) => {
+    const out = [];
+    const section = h.section(slug);
+    const panel = section.querySelector('[data-panel="modules"]');
+    const link = panel.querySelector(".mt-table a.js-jump");
+    const href = link.getAttribute("href");
+    await h.waitFor(() => location.hash === href && !h.panel(slug).hidden, `Changes to show at ${href}`);
+    const group = document.getElementById(decodeURIComponent(href.split("/").pop()));
+    if (!group || !h.panel(slug).contains(group)) return [`no group ${href} in Changes`];
+    if (section.querySelector('[role="tab"][data-tab="changes"]').getAttribute("aria-selected") !== "true") out.push("Changes is not selected");
+    if (!h.shown(group) || !h.ancestorsOpen(group, h.panel(slug)) || (group.tagName === "DETAILS" && !group.open)) out.push("the group is not shown open");
+    const own = link.querySelector(".mr-own").textContent;
+    if (!group.textContent.includes(own)) out.push(`the group is not ${own}'s`);
+    const box = group.getBoundingClientRect();
+    if (box.top < 0 || box.top > innerHeight - 40) out.push(`the group is out of view (${Math.round(box.top)})`);
+    if (link.querySelector(".sr")?.textContent !== " (open in Changes)") out.push("the link's hidden text");
+    history.back();
+    await h.waitFor(() => !panel.hidden, "the Modules tab after back");
+    if (location.hash !== `#${encodeURIComponent(slug)}/modules`) out.push(`back reached ${location.hash}`);
+    if (!panel.querySelector(".mt-table").classList.contains("mt-flat")) out.push("the view changed on the way back");
+    // The banner's link goes to the same place as its row's.
+    const banner = panel.querySelector(".mt-major a.js-jump");
+    const address = panel.querySelector(".mt-major .mt-addr").textContent;
+    const row = h.$$(".mt-table tr.mr", panel).find((r) => r.querySelector(".mr-own").textContent === address.split(".").slice(-2).join("."));
+    if (!banner || !row || banner.getAttribute("href") !== row.querySelector("a.js-jump")?.getAttribute("href")) out.push("the banner's link and its row's differ");
+    const registry = panel.querySelector('.mt-major a[href^="https://registry.terraform.io/modules/"]');
+    if (registry && registry.getAttribute("rel") !== "noopener noreferrer") out.push(`registry link rel ${registry.getAttribute("rel")}`);
+    panel.querySelector('[data-mv="tree"]').click();
+    return out;
+  }, BIG);
+
+  // Shortcuts in the Modules tab: j, k, o, [, ], v and V do nothing there;
+  // n and / go to Changes, as from any tab but Outputs and Drift.
+  await open(`#${BIG}/modules`);
+  for (const k of ["j", "k", "o", "[", "]", "v"]) await press(k);
+  await press("V", 8);
+  await check("modules: j, k, o, [, ], v and Shift+V leave the Modules tab as it was", (h, slug) => {
+    const out = [];
+    const panel = h.section(slug).querySelector('[data-panel="modules"]');
+    if (panel.hidden || location.hash !== `#${encodeURIComponent(slug)}/modules`) out.push(`now at ${location.hash}`);
+    if (h.$$(".mt-table tr.mr", panel).some((r) => r.hidden)) out.push("a row was hidden");
+    if (panel.querySelector('[data-mf-f="all"]').getAttribute("aria-pressed") !== "true") out.push("the filter changed");
+    if (h.reviewed(h.panel(slug)).length > 0) out.push("a card was marked reviewed");
+    return out;
+  }, BIG);
+  await press("/");
+  await check("modules: / goes to the Changes tab's search", (h, slug) => {
+    return !h.panel(slug).hidden && document.activeElement === h.panel(slug).querySelector(".search") ? [] : [`focus on ${document.activeElement.outerHTML.slice(0, 60)}`];
+  }, BIG);
+
+  // Print: every row, filtered ones too; no filters or views.
+  await open(`#${BIG}/modules`);
+  await evaluate((h, slug) => (h.section(slug).querySelector('[data-panel="modules"] [data-mf-f="major"]').click(), []), BIG);
+  await cdp("Emulation.setEmulatedMedia", { media: "print" });
+  await check("modules: print shows every row, filtered ones too, without filters or views", (h, slug) => {
+    const out = [];
+    const panel = h.section(slug).querySelector('[data-panel="modules"]');
+    const rows = h.$$(".mt-table tbody > tr.mr", panel);
+    if (rows.some((r) => !h.visible(r))) out.push(`${rows.filter((r) => !h.visible(r)).length} rows not printed`);
+    if (h.visible(panel.querySelector(".mt-tools"))) out.push("the filters print");
+    const scroll = panel.querySelector(".mt-scroll");
+    if (scroll.scrollWidth > scroll.clientWidth + 1) out.push(`the table is cut: ${scroll.scrollWidth}px in ${scroll.clientWidth}px`);
+    return out;
+  }, BIG);
+  await cdp("Emulation.setEmulatedMedia", { media: "" });
+
+  // Without the script: every row as a tree, no filters, no dead control; the
+  // links are plain anchors.
+  await cdp("Emulation.setScriptExecutionDisabled", { value: true });
+  await open(`#${BIG}/modules`);
+  await check("modules: without the script every row shows, with no filters or views and no dead control", (h, slug) => {
+    const out = [];
+    const section = h.section(slug);
+    section.hidden = false;
+    for (const panel of h.$$('[role="tabpanel"]', section)) panel.hidden = panel.getAttribute("data-panel") !== "modules";
+    const panel = section.querySelector('[data-panel="modules"]');
+    const rows = h.$$(".mt-table tbody > tr.mr", panel);
+    if (rows.length === 0 || rows.some((r) => !h.visible(r))) out.push(`${rows.filter((r) => h.visible(r)).length} of ${rows.length} rows show`);
+    const dead = h.$$("button", panel).filter((b) => h.visible(b));
+    if (dead.length > 0) out.push(`${dead.length} buttons shown: ${dead[0].outerHTML.slice(0, 80)}`);
+    if (h.visible(panel.querySelector(".mt-none"))) out.push("the empty note shows");
+    for (const a of h.$$("a.js-jump", panel)) if (!/^#[^/]+\/changes\/./.test(a.getAttribute("href"))) out.push(`link ${a.getAttribute("href")}`);
+    return out;
+  }, BIG);
+  await cdp("Emulation.setScriptExecutionDisabled", { value: false });
+
   // Overflow, per skin and theme, at each width, with every workspace fully
   // expanded. Mobile emulation is off: it would widen the layout viewport to
   // fit whatever overflows, and the check would see no overflow at all.
@@ -2357,7 +2564,7 @@ try {
           }, BIG);
           // Filter pills, pressed or not, label and count: 4.5:1 on what is
           // behind them, alpha and opacity composited.
-          await check(`filter pills keep 4.5:1, pressed or not (${skin}, ${theme})`, async (h, slug) => {
+          await check(`filter pills and Modules text keep 4.5:1, pressed or not (${skin}, ${theme})`, async (h, slug) => {
             const parse = (c) => {
               const p = /rgba?\(([^)]+)\)/.exec(c)[1].split(/[ ,/]+/).filter(Boolean).map(Number);
               return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
@@ -2400,6 +2607,17 @@ try {
             location.hash = `#${encodeURIComponent(slug)}/drift`;
             await h.waitFor(() => h.shown(h.driftPanel(slug)), `${slug} drift to show`);
             measure("drift", h.$$(".dr-bar .pill", h.driftPanel(slug)));
+            location.hash = `#${encodeURIComponent(slug)}/modules`;
+            const modules = h.section(slug).querySelector('[data-panel="modules"]');
+            await h.waitFor(() => h.shown(modules), `${slug} modules to show`);
+            modules.querySelector('[data-mf-f="major"]').click();
+            measure("modules", h.$$(".mt-bar .pill", modules));
+            // Modules text on its own: badges, notes, the banner, the footnote.
+            for (const el of h.$$(".mb, .mr-none, .mr-form, .mr-ref, .mr-tree, .mt-sum, .mt-foot li, .mt-major li, .mt-n, .mr-tally span, [data-mv]", modules).filter((x) => h.visible(x))) {
+              const r = ratio(el);
+              if (r < 4.5) out.push(`modules ${el.className || el.tagName} "${el.textContent.slice(0, 20)}" ${r.toFixed(2)}:1`);
+            }
+            modules.querySelector('[data-mf-f="all"]').click();
             location.hash = `#${encodeURIComponent(slug)}/changes`;
             await h.waitFor(() => h.shown(h.panel(slug)), `${slug} to show`);
             const pill = h.panel(slug).querySelector(".toolbar .pill");
@@ -2511,6 +2729,64 @@ try {
           }
           return out;
         }, width);
+        // Modules: as a tree and flat, with each filter, in every workspace that has the tab.
+        await check(`Modules: no horizontal overflow, tree or flat, any filter (${skin}, ${theme}, ${width}px)`, async (h, width) => {
+          const out = [];
+          const root = document.documentElement;
+          for (const section of h.$$(".ws")) {
+            const slug = section.getAttribute("data-ws");
+            const p = section.querySelector('[data-panel="modules"]');
+            if (!p) continue;
+            location.hash = `#${encodeURIComponent(slug)}/modules`;
+            await h.waitFor(() => !p.hidden, `${slug} Modules to show`);
+            for (const view of ["tree", "flat"]) {
+              p.querySelector(`[data-mv="${view}"]`).click();
+              for (const f of h.$$("[data-mf-f]", p)) {
+                f.click();
+                await new Promise((r) => setTimeout(r, 10));
+                const wide = Math.max(root.scrollWidth, document.body.scrollWidth);
+                if (wide > width) out.push(`${slug} ${view} ${f.getAttribute("data-mf-f")}: page is ${wide}px wide in ${width}px`);
+              }
+            }
+            p.querySelector('[data-mv="tree"]').click();
+            p.querySelector('[data-mf-f="all"]').click();
+            // The table scrolls inside its own frame, which a keyboard can reach.
+            const frame = p.querySelector(".mt-scroll");
+            if (frame.scrollWidth > frame.clientWidth && frame.getAttribute("tabindex") !== "0") out.push(`${slug}: the table scrolls but its frame is not focusable`);
+          }
+          return out;
+        }, width);
+        if (shots && (width === 1440 || width === 390)) {
+          // The tab with its banner, as a tree; flat; the Major filter on.
+          const modulesShot = async (name, fn) => {
+            await evaluate(fn, BIG);
+            await new Promise((r) => setTimeout(r, 30));
+            const { data } = await cdp("Page.captureScreenshot", { format: "png" });
+            writeFileSync(join(shots, `${skin}-${theme}-${width}-modules-${name}.png`), Buffer.from(data, "base64"));
+          };
+          await modulesShot("tree", async (h, slug) => {
+            location.hash = `#${encodeURIComponent(slug)}/modules`;
+            await h.waitFor(() => !h.section(slug).querySelector('[data-panel="modules"]').hidden, "Modules");
+            window.scrollTo(0, 0);
+            return [];
+          });
+          await modulesShot("flat", (h, slug) => {
+            const p = h.section(slug).querySelector('[data-panel="modules"]');
+            p.querySelector('[data-mv="flat"]').click();
+            p.querySelector(".mt-tools").scrollIntoView({ block: "start" });
+            window.scrollBy(0, -120);
+            return [];
+          });
+          await modulesShot("major", (h, slug) => {
+            const p = h.section(slug).querySelector('[data-panel="modules"]');
+            p.querySelector('[data-mv="tree"]').click();
+            p.querySelector('[data-mf-f="major"]').click();
+            p.querySelector(".mt-tools").scrollIntoView({ block: "start" });
+            window.scrollBy(0, -120);
+            return [];
+          });
+          await evaluate((h, slug) => (h.section(slug).querySelector('[data-panel="modules"] [data-mf-f="all"]').click(), []), BIG);
+        }
         if (shots && (width === 1440 || width === 390)) {
           // The tab as it opens; a row with a line diff open; a filter on.
           const driftShot = async (name, fn) => {

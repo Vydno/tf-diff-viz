@@ -15,6 +15,7 @@ import {
 } from "../src/core/render/groups";
 import { addCounts, emptyCounts, type AggregateReport, type AttrChange, type ChangeAction, type ResourceChange, type WorkspaceReport } from "../src/core/types";
 import { generateLargePlan } from "../scripts/gen-large-plan";
+import { growth } from "./scaling";
 
 const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(join(__dirname, "..", "fixtures", name), "utf8"));
@@ -156,25 +157,33 @@ describe("layoutChanges", () => {
     // The all-module hint rides on the first group of the type only.
     expect(groups.filter((g) => g.types[0]!.typeHint !== undefined)).toHaveLength(1);
     expect(groups[0]!.types[0]!.typeHint).toBe(`most changed: path (${n}), tags (${n})`);
-
-    const plan = {
-      format_version: "1.2",
-      resource_changes: Array.from({ length: n }, (_, i) => ({
-        address: `module.acct["a${i}"].aws_iam_role.r`,
-        module_address: `module.acct["a${i}"]`,
-        mode: "managed",
-        type: "aws_iam_role",
-        name: "r",
-        provider_name: "registry.terraform.io/hashicorp/aws",
-        change: { actions: ["update"], before: { path: "/" }, after: { path: "/x/" }, after_unknown: {} },
-      })),
-    };
-    const ws = parsePlan(plan, { label: "acct", maxResources: n });
-    expect(ws.resources).toHaveLength(n);
-    const start = performance.now();
-    renderHtml(aggregate([ws]));
-    expect(performance.now() - start).toBeLessThan(2000);
   });
+
+  it("renders many module instances of one type in time linear in their number", () => {
+    const prepare = (n: number) => {
+      const plan = {
+        format_version: "1.2",
+        resource_changes: Array.from({ length: n }, (_, i) => ({
+          address: `module.acct["a${i}"].aws_iam_role.r`,
+          module_address: `module.acct["a${i}"]`,
+          mode: "managed",
+          type: "aws_iam_role",
+          name: "r",
+          provider_name: "registry.terraform.io/hashicorp/aws",
+          change: { actions: ["update"], before: { path: "/" }, after: { path: "/x/" }, after_unknown: {} },
+        })),
+      };
+      const ws = parsePlan(plan, { label: "acct", maxResources: n });
+      expect(ws.resources).toHaveLength(n);
+      const report = aggregate([ws]);
+      return () => renderHtml(report);
+    };
+    // A page of 4,000 instances takes about as long as eight pages of 500
+    // (a ratio near 1), however busy the machine. Working out the type's
+    // hint over every instance for each of them gives over 5 here.
+    const { ratio } = growth(prepare, 500, 8);
+    expect(ratio).toBeLessThan(3);
+  }, 60_000);
 
   it("gives no hint when nothing repeats or there is a single resource", () => {
     expect(hintText(mostChanged([res("aws_x.a", "update", ["tags"])]))).toBe("");
