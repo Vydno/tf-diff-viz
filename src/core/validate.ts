@@ -11,28 +11,33 @@
 
 import {
   COUNTED_ACTIONS,
+  MAX_TYPE_CHARS,
+  MAX_UNCHANGED_OUTPUTS,
+  MAX_VALUE_DEPTH,
   MAX_UNCHANGED_PATHS,
   emptyCounts,
   type AttrChange,
   type AttrKind,
   type ChangeAction,
   type Counts,
+  type JsonKind,
   type JsonValue,
   type OutputChange,
   type ProviderInstance,
   type ProviderSetting,
   type ReportMeta,
   type ResourceChange,
+  type UnchangedOutput,
   type WorkspaceReport,
 } from "./types";
+import { outputName, pruneUnknown } from "./outputs";
 import { findRepeatedChanges, normalizeRepeatThreshold } from "./repeated";
-import { safeHttpUrl, slugify } from "./util";
+import { safeHttpUrl, slugify, truncate } from "./util";
 
 const MAX_STRING = 4096;
 const MAX_RESOURCES = 20_000;
 const MAX_ATTRS = 5_000;
 const MAX_LIST = 2_000;
-const MAX_VALUE_DEPTH = 64;
 /** Longest unchanged attribute name kept. A longer one is dropped, never cut into another name. */
 const MAX_NAME = 256;
 
@@ -72,17 +77,24 @@ function strings(value: unknown): string[] {
   return list(value, MAX_LIST).filter((item): item is string => typeof item === "string").map((item) => str(item));
 }
 
-/** Deep copy of a plan value that cannot carry a prototype or run away in depth. */
-function json(value: unknown, depth = 0): JsonValue | undefined {
+/**
+ * Deep copy of a plan value that cannot carry a prototype or run away in
+ * depth: a container `MAX_VALUE_DEPTH` levels down becomes `null`, and
+ * `cut.hit` says that happened.
+ */
+function json(value: unknown, depth = 0, cut?: { hit: boolean }): JsonValue | undefined {
   if (value === undefined) return undefined;
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  if (depth >= MAX_VALUE_DEPTH) return null;
-  if (Array.isArray(value)) return value.map((item) => json(item, depth + 1) ?? null);
+  if (depth >= MAX_VALUE_DEPTH) {
+    if (cut && typeof value === "object") cut.hit = true;
+    return null;
+  }
+  if (Array.isArray(value)) return value.map((item) => json(item, depth + 1, cut) ?? null);
   if (typeof value === "object") {
     const out: Record<string, JsonValue> = Object.create(null) as Record<string, JsonValue>;
     for (const [key, item] of Object.entries(value as Bag)) {
-      out[key] = json(item, depth + 1) ?? null;
+      out[key] = json(item, depth + 1, cut) ?? null;
     }
     return { ...out };
   }
@@ -182,16 +194,81 @@ function resources(value: unknown): ResourceChange[] {
   return list(value, MAX_RESOURCES).map(resource).filter((r): r is ResourceChange => r !== undefined);
 }
 
+/** A terraform type as the model states it: text, cut like a fresh plan's. */
+function typeStr(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? truncate(value, MAX_TYPE_CHARS) : undefined;
+}
+
 function output(value: unknown): OutputChange | undefined {
   if (!isBag(value) || typeof value["name"] !== "string") return undefined;
-  return {
-    name: str(value["name"]),
+  const sensitive = value["sensitive"] === true;
+  const unknown = value["unknown"] === true;
+  const cut = { hit: false };
+  const out: OutputChange = {
+    // Cut as parse.ts cuts it, never dropped: dropping one would hide a change.
+    // Its id is the renderer's to make unique, whatever the name.
+    name: outputName(value["name"]),
     action: action(value["action"]),
-    before: json(value["before"]),
-    after: json(value["after"]),
-    sensitive: value["sensitive"] === true,
-    unknown: value["unknown"] === true,
+    // What parse.ts redacts stays out whatever the model holds: a sensitive
+    // output has no value, and an unknown one no after.
+    before: sensitive ? undefined : json(value["before"], 0, cut),
+    after: sensitive || unknown ? undefined : json(value["after"], 0, cut),
+    sensitive,
+    unknown,
   };
+  if (sensitive) return out;
+  const type = typeStr(value["type"]);
+  const priorType = typeStr(value["priorType"]);
+  if (type) out.type = type;
+  if (priorType) out.priorType = priorType;
+  // Cut here or, by the model's own account, before it was written: either
+  // way what is left is not the value, so nothing compares or measures it.
+  if (cut.hit || value["tooDeep"] === true) out.tooDeep = true;
+  if (!unknown) {
+    const partly = pruneUnknown(value["afterUnknown"]);
+    if (partly !== undefined) out.afterUnknown = partly;
+  }
+  return out;
+}
+
+const KINDS: readonly JsonKind[] = ["object", "array", "string", "number", "bool", "null"];
+
+/** A count the model states, or `undefined` for none (where `count` gives 0). */
+function optCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function unchangedOutput(value: unknown): UnchangedOutput | undefined {
+  if (!isBag(value) || typeof value["name"] !== "string") return undefined;
+  const name = outputName(value["name"]);
+  // A sensitive output keeps its name: whatever else the model says of it is dropped.
+  if (value["sensitive"] === true) return { name, sensitive: true };
+  const out: UnchangedOutput = { name, sensitive: false };
+  const type = typeStr(value["type"]);
+  if (type) out.type = type;
+  const kind = value["kind"];
+  if (KINDS.includes(kind as JsonKind)) {
+    out.kind = kind as JsonKind;
+    const n = optCount(value["count"]);
+    if ((kind === "object" || kind === "array") && n !== undefined) out.count = n;
+  }
+  const size = optCount(value["size"]);
+  if (size !== undefined) out.size = size;
+  return out;
+}
+
+/**
+ * Unchanged outputs, at most `MAX_UNCHANGED_OUTPUTS`, counted no lower than
+ * listed. `undefined` for a model without any, as one written before they
+ * were kept: its report shows changed outputs only.
+ */
+function unchangedOutputs(value: unknown): WorkspaceReport["unchangedOutputs"] {
+  if (!isBag(value) || !Array.isArray(value["outputs"])) return undefined;
+  const outputs = list(value["outputs"], MAX_UNCHANGED_OUTPUTS)
+    .map(unchangedOutput)
+    .filter((o): o is UnchangedOutput => o !== undefined);
+  if (outputs.length === 0) return undefined;
+  return { total: Math.max(count(value["total"]), outputs.length), outputs };
 }
 
 function setting(value: unknown): ProviderSetting | undefined {
@@ -268,6 +345,7 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
   // Absent from models written before data reads got their own list.
   const dataReads = resources(input["dataReads"]);
   const repeatThreshold = normalizeRepeatThreshold(input["repeatThreshold"]);
+  const unchanged = unchangedOutputs(input["unchangedOutputs"]);
 
   return {
     schema: input["schema"],
@@ -294,6 +372,7 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
     repeatThreshold,
     drift: resources(input["drift"]),
     outputs: list(input["outputs"], MAX_LIST).map(output).filter((o): o is OutputChange => o !== undefined),
+    ...(unchanged ? { unchangedOutputs: unchanged } : {}),
     providers: list(input["providers"], MAX_LIST).map(provider).filter((p): p is ProviderInstance => p !== undefined),
     ...(reportUrl ? { reportUrl } : {}),
     meta: meta(input["meta"]),

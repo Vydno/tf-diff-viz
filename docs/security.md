@@ -34,6 +34,31 @@ Two important limits:
 - **The plan file itself is not redacted.** `tfplan` and its JSON contain
   everything. Do not upload the raw plan as a public artifact.
 
+## Outputs
+
+An output is treated as sensitive if any of the plan's flags says so: a mark
+anywhere in its `before_sensitive` or `after_sensitive` tree, or `sensitive` on
+the output in `planned_values` or in `prior_state`, even when the others do not
+mark it. A sensitive output keeps only its name, its action and whether it is
+known. Its value, its type, its size and its shape (what kind of JSON value it
+is, and how many keys or items it has) are withheld while parsing, so they are
+not in `tf-diff-viz.json` either.
+
+Besides the changed outputs, the model and the report carry the outputs the
+plan leaves alone, at most 2,000 of them with a count of the rest: for each its
+name and, unless it is sensitive, its type, the kind of JSON value, the number
+of keys or items and its size as JSON, never the value itself. A sensitive one
+is listed by name only, and one whose value is not known until apply, wholly or
+in part, has no kind, count or size.
+
+Output names are cut to 256 characters, and types to 512. When a model is
+rebuilt (see below), an output it marks sensitive loses whatever value, type or
+size the model gives it, and a value nested deeper than 64 levels is cut and
+marked so that the report neither measures nor compares it. The Outputs tab
+draws from page budgets of its own, apart from the Changes tab's, so a large or
+hostile set of outputs cannot take the room the resources need; see
+[cli.md](cli.md#what-you-are-looking-at) for the numbers.
+
 ## Repository permissions
 
 Grant the narrowest set that does what you need.

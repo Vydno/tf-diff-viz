@@ -920,6 +920,14 @@ export const CLIENT_SOURCE = String.raw`
       var rv = reviewOf(section);
       if (rv && rv.hide && target.closest(".is-rv, .rv-full")) setHide(rv, false);
     }
+    // An output's detail shows only while its row is selected; beside the
+    // table, the row is what to scroll to.
+    var ot = panel && panel.getAttribute("data-panel") === "outputs" ? outputsOf(section) : null;
+    var od = ot ? target.closest(".od, tr.or") : null;
+    if (od) {
+      var row = revealOutput(ot, od);
+      if (row && !outputsStacked(ot)) target = row;
+    }
     if (target.tagName === "DETAILS") target.open = true;
     openAncestors(target, panel || section);
     var top = target.getBoundingClientRect().top + window.pageYOffset - pinnedHeight(section) - 8;
@@ -1686,6 +1694,309 @@ export const CLIENT_SOURCE = String.raw`
     }
   });
 
+  /* ---------- Outputs tab ---------- */
+
+  // One table per workspace with its detail pane beside or under it. The
+  // server draws every row and every output's detail; the script shows the
+  // rows that pass the filters, in the chosen order, and one detail at a time.
+  var outputTables = [];
+  var SORT_STATE = { size: "descending", name: "ascending", change: "other" };
+  var SORT_WORDS = { size: "size, largest first", name: "name", change: "change, most consequential first" };
+
+  function outputsOf(section) {
+    for (var i = 0; i < outputTables.length; i++) {
+      if (outputTables[i].section === section) return outputTables[i];
+    }
+    return null;
+  }
+
+  function shownRows(ot) {
+    var out = [];
+    for (var i = 0; i < ot.rows.length; i++) if (!ot.rows[i].hidden) out.push(ot.rows[i]);
+    return out;
+  }
+
+  function outputAnnounce(ot, text) {
+    if (!ot.live) return;
+    ot.live.textContent = ot.live.textContent === text ? text + " " : text;
+  }
+
+  function rowDetail(row) {
+    return document.getElementById(row.getAttribute("data-od") || "");
+  }
+
+  function rowLink(row) {
+    return row.querySelector(".or-link");
+  }
+
+  // Show one row's detail; the old one goes. Null shows none.
+  function selectOutput(ot, row) {
+    if (ot.sel === row) return;
+    if (ot.sel) {
+      ot.sel.classList.remove("sel");
+      var oldLink = rowLink(ot.sel);
+      if (oldLink) oldLink.removeAttribute("aria-current");
+      var oldDetail = rowDetail(ot.sel);
+      if (oldDetail) oldDetail.classList.remove("sel");
+    }
+    ot.sel = row;
+    var shown = row ? rowDetail(row) : null;
+    // A row with no detail (an output left alone, or one the page had no
+    // room for): a note in the pane says so.
+    if (ot.empty) ot.empty.hidden = !row || !!shown;
+    // Structure and Raw JSON switch a detail's two views; with none to
+    // switch (no detail, or one that is only a note) they are off.
+    var views = !!(shown && shown.querySelector(".od-vr"));
+    for (var i = 0; i < ot.ovButtons.length; i++) {
+      ot.ovButtons[i].disabled = !views;
+      if (views) ot.ovButtons[i].removeAttribute("aria-disabled");
+      else ot.ovButtons[i].setAttribute("aria-disabled", "true");
+    }
+    if (row) {
+      row.classList.add("sel");
+      var link = rowLink(row);
+      if (link) link.setAttribute("aria-current", "true");
+      if (shown) shown.classList.add("sel");
+    }
+    // A new detail starts at its top, where the pane scrolls on its own.
+    if (ot.pane) ot.pane.scrollTop = 0;
+  }
+
+  // The selected output in the address bar, so a copied link opens on it.
+  function writeOutputHash(ot) {
+    if (!window.history || !window.history.replaceState || !ot.sel) return;
+    window.history.replaceState(null, "", hashFor(ot.section.getAttribute("data-ws"), "outputs", ot.sel.getAttribute("data-od") || ot.sel.id));
+  }
+
+  // The table and the detail sit side by side only when the panel is wide
+  // enough; otherwise the detail is under the table.
+  function outputsStacked(ot) {
+    return window.getComputedStyle(ot.wrap).display !== "grid";
+  }
+
+  // Bring a row into view inside the page, clear of the pinned bars.
+  function showRow(ot, row) {
+    var box = row.getBoundingClientRect();
+    var top = pinnedHeight(ot.section) + 8;
+    if (box.top < top) window.scrollBy(0, box.top - top);
+    else if (box.bottom > window.innerHeight) window.scrollBy(0, box.bottom - window.innerHeight + 8);
+  }
+
+  function applyOutputFilters(ot) {
+    var sensitive = 0;
+    var i;
+    for (i = 0; i < ot.rows.length; i++) {
+      if ((ot.all || !ot.rows[i].hasAttribute("data-noop")) && ot.rows[i].hasAttribute("data-sens")) sensitive++;
+    }
+    // The count on Sensitive only is of the rows the other filter lists. At
+    // none it has nothing to narrow to, so it is off and cannot be pressed.
+    if (sensitive === 0) ot.sens = false;
+    if (ot.sensButton) {
+      setPressed(ot.sensButton, ot.sens);
+      ot.sensButton.disabled = sensitive === 0;
+      if (sensitive === 0) ot.sensButton.setAttribute("aria-disabled", "true");
+      else ot.sensButton.removeAttribute("aria-disabled");
+    }
+    if (ot.sensCount) setText(ot.sensCount, String(sensitive));
+    for (i = 0; i < ot.rows.length; i++) {
+      var row = ot.rows[i];
+      var show = (ot.all || !row.hasAttribute("data-noop")) && (!ot.sens || row.hasAttribute("data-sens"));
+      if (row.hidden === show) row.hidden = !show;
+    }
+    var shown = shownRows(ot);
+    if (ot.none) ot.none.hidden = shown.length > 0;
+    if (!ot.sel || ot.sel.hidden) selectOutput(ot, shown[0] || null);
+    return shown.length;
+  }
+
+  // What a row is called, as the table shows it.
+  function rowName(row) {
+    var name = rowLink(row) || row.querySelector(".or-nm");
+    return name ? name.textContent : "";
+  }
+
+  function setOutputFilter(ot, all, sens) {
+    var was = ot.sel;
+    ot.all = all;
+    ot.sens = sens;
+    for (var i = 0; i < ot.ofButtons.length; i++) {
+      setPressed(ot.ofButtons[i], (ot.ofButtons[i].getAttribute("data-of") === "all") === all);
+    }
+    var n = applyOutputFilters(ot);
+    var text = n === 0 ? "No output matches these filters." : plural(n, "output") + " shown.";
+    // The filter hid the selected row, so the first one shown is selected
+    // now: the address names it and the read-out says so.
+    if (ot.sel && ot.sel !== was) {
+      writeOutputHash(ot);
+      text += " Selected: " + rowName(ot.sel) + ".";
+    }
+    outputAnnounce(ot, text);
+  }
+
+  // Order the rows by one of the server's precomputed ranks.
+  function sortOutputs(ot, by) {
+    var attr = by === "name" ? "data-rn" : by === "change" ? "data-rc" : "data-rs";
+    var rows = ot.rows.slice();
+    rows.sort(function (a, b) { return Number(a.getAttribute(attr)) - Number(b.getAttribute(attr)); });
+    for (var i = 0; i < rows.length; i++) ot.body.appendChild(rows[i]);
+    ot.rows = rows;
+    ot.sort = by;
+    for (var h = 0; h < ot.heads.length; h++) {
+      var col = ot.heads[h].getAttribute("data-os-col");
+      if (col === by) ot.heads[h].setAttribute("aria-sort", SORT_STATE[col] || "other");
+      else ot.heads[h].removeAttribute("aria-sort");
+    }
+    outputAnnounce(ot, "Sorted by " + (SORT_WORDS[by] || by) + ".");
+  }
+
+  function setOutputView(ot, raw) {
+    ot.wrap.classList.toggle("ov-raw", raw);
+    for (var i = 0; i < ot.ovButtons.length; i++) {
+      setPressed(ot.ovButtons[i], (ot.ovButtons[i].getAttribute("data-ov") === "raw") === raw);
+    }
+  }
+
+  // Select the next or previous shown row. Says so at either end.
+  function stepOutput(ot, forward, focusLink) {
+    var shown = shownRows(ot);
+    if (shown.length === 0) return;
+    var at = shown.indexOf(ot.sel);
+    var next = at === -1 ? shown[0] : shown[at + (forward ? 1 : -1)];
+    if (!next) {
+      outputAnnounce(ot, forward ? "Last output." : "First output.");
+      return;
+    }
+    selectOutput(ot, next);
+    writeOutputHash(ot);
+    showRow(ot, next);
+    var link = rowLink(next);
+    if (focusLink && link) link.focus({ preventScroll: true });
+    else outputAnnounce(ot, rowName(next) + ", " + (shown.indexOf(next) + 1) + " of " + shown.length + ".");
+  }
+
+  // From the detail back to its row: focus on the row's link, or on the row
+  // itself when it has none.
+  function backToTable(ot) {
+    var row = ot.sel;
+    if (!row) {
+      ot.panel.focus();
+      return;
+    }
+    var target = rowLink(row);
+    if (!target) {
+      target = row.querySelector(".or-name");
+      target.setAttribute("tabindex", "-1");
+    }
+    target.focus({ preventScroll: true });
+    showRow(ot, row);
+  }
+
+  // A link or the keyboard reached an output: make sure no filter hides its
+  // row, then select it. The target is an output's detail, or the row of
+  // one without a detail.
+  function revealOutput(ot, target) {
+    var row = null;
+    for (var i = 0; i < ot.rows.length; i++) {
+      if (ot.rows[i] === target || ot.rows[i].getAttribute("data-od") === target.id) row = ot.rows[i];
+    }
+    if (!row) return null;
+    // Selected first, so lifting the filter keeps it rather than move on.
+    selectOutput(ot, row);
+    if (row.hidden) setOutputFilter(ot, ot.all || row.hasAttribute("data-noop"), ot.sens && row.hasAttribute("data-sens"));
+    return row;
+  }
+
+  function wireOutputs(section) {
+    var panel = section.querySelector('[role="tabpanel"][data-panel="outputs"]');
+    var wrap = panel ? panel.querySelector(".ot") : null;
+    var body = wrap ? wrap.querySelector(".ot-table tbody") : null;
+    if (!body) return;
+    var ot = {
+      section: section,
+      panel: panel,
+      wrap: wrap,
+      body: body,
+      rows: [].slice.call(body.querySelectorAll("tr.or")),
+      heads: [].slice.call(wrap.querySelectorAll("th[data-os-col]")),
+      ofButtons: [].slice.call(panel.querySelectorAll("[data-of]")),
+      ovButtons: [].slice.call(panel.querySelectorAll("[data-ov]")),
+      sensButton: panel.querySelector(".js-osens"),
+      sensCount: null,
+      none: wrap.querySelector(".ot-none"),
+      pane: wrap.querySelector(".od-pane"),
+      empty: wrap.querySelector(".od-empty"),
+      live: panel.querySelector(".ot-live"),
+      all: false,
+      sens: false,
+      sort: "size",
+      sel: null,
+    };
+    ot.sensCount = ot.sensButton ? ot.sensButton.querySelector(".n") : null;
+    // Without the Changed / All pair the table only holds changed outputs.
+    ot.all = ot.ofButtons.length === 0;
+    outputTables.push(ot);
+    wrap.classList.add("md");
+    root.classList.add("ko-on");
+    applyOutputFilters(ot);
+
+    for (var i = 0; i < ot.ofButtons.length; i++) {
+      ot.ofButtons[i].addEventListener("click", function (event) {
+        setOutputFilter(ot, event.currentTarget.getAttribute("data-of") === "all", ot.sens);
+      });
+    }
+    if (ot.sensButton) {
+      ot.sensButton.addEventListener("click", function () {
+        setOutputFilter(ot, ot.all, !ot.sens);
+      });
+    }
+    var sorts = panel.querySelectorAll("[data-os]");
+    for (var s = 0; s < sorts.length; s++) {
+      sorts[s].addEventListener("click", function (event) {
+        sortOutputs(ot, event.currentTarget.getAttribute("data-os"));
+      });
+    }
+    for (var v = 0; v < ot.ovButtons.length; v++) {
+      ot.ovButtons[v].addEventListener("click", function (event) {
+        setOutputView(ot, event.currentTarget.getAttribute("data-ov") === "raw");
+      });
+    }
+    var steps = panel.querySelectorAll(".js-ostep");
+    for (var t = 0; t < steps.length; t++) {
+      steps[t].addEventListener("click", function (event) {
+        stepOutput(ot, event.currentTarget.getAttribute("data-step") === "1", false);
+      });
+    }
+    var back = panel.querySelector(".js-oback");
+    if (back) {
+      back.addEventListener("click", function () {
+        backToTable(ot);
+      });
+    }
+    // A click anywhere on a row selects it; its link also keeps the address.
+    body.addEventListener("click", function (event) {
+      var row = event.target.closest ? event.target.closest("tr.or") : null;
+      if (!row || row.parentNode !== body) return;
+      var link = event.target.closest("a");
+      if (link && (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0)) return;
+      if (link) event.preventDefault();
+      selectOutput(ot, row);
+      writeOutputHash(ot);
+      var detail = link ? rowDetail(row) : null;
+      if (!detail) return;
+      // Followed, the link takes focus to the detail's heading, as an
+      // anchor would: the keyboard reaches it without passing every row.
+      var heading = detail.querySelector(".od-name");
+      if (heading) heading.focus({ preventScroll: true });
+      // Under the table, the detail is out of sight: take the reader there.
+      if (outputsStacked(ot)) {
+        var top = detail.getBoundingClientRect().top + window.pageYOffset - pinnedHeight(section) - 8;
+        window.scrollTo(0, Math.max(0, top));
+      }
+    });
+  }
+
+  for (var o = 0; o < sections.length; o++) wireOutputs(sections[o]);
+
   /* ---------- keyboard ---------- */
 
   // Single keys, so they can be turned off (and are remembered off), and
@@ -1794,9 +2105,17 @@ export const CLIENT_SOURCE = String.raw`
     var key = shortcutOf(event);
     if (key === "") return;
     var section = visibleSection();
+    var lower = key.toLowerCase();
+    // In the Outputs tab, j and k step through its table.
+    var ot = section ? outputsOf(section) : null;
+    if (ot && !ot.panel.hidden && (lower === "j" || lower === "k")) {
+      event.preventDefault();
+      root.classList.add("kb-used");
+      stepOutput(ot, lower === "j", true);
+      return;
+    }
     var rv = section ? reviewOf(section) : null;
     if (!rv) return;
-    var lower = key.toLowerCase();
     if (!changesShown(rv)) {
       // Only these reach for the Changes tab from another one.
       if (lower !== "n" && key !== "/") return;

@@ -150,6 +150,15 @@ the shortcut legend turns them off. Marks stay in the browser for that commit an
 workspace, and a mark lapses when the resource's change reads differently in a
 later run.
 
+*Outputs* is a table of the root's outputs, one row each with its type,
+change, size as JSON and a one-line summary, sorted largest first, by name or
+by change. A changed output opens a detail that takes the value apart per
+top-level key or list position, drawn with a card's rows, or shows the whole
+value as a line diff of formatted JSON. The type is terraform's own when the
+plan states one, and lists are compared position by position. *All* adds the
+outputs the plan leaves alone, without their values, and a sensitive output
+shows no type, size or value.
+
 *Providers* answers a question the directory name cannot: what does this root
 actually talk to? A terraform root is not bound to a cloud or a region — it can
 configure several providers at once, aliased or not, across different clouds and

@@ -173,6 +173,60 @@ export interface OutputChange {
   after: JsonValue | undefined;
   sensitive: boolean;
   unknown: boolean;
+  /**
+   * Terraform's type of the planned value, from `planned_values.outputs`
+   * (terraform 1.2 and later, and only for a value known in full), in
+   * terraform's notation, cut at `MAX_TYPE_CHARS`. Never kept for a sensitive
+   * output. Absent in older models.
+   */
+  type?: string;
+  /** The same for the value before the change, from `prior_state`. */
+  priorType?: string;
+  /**
+   * Which parts of `after` are known only after apply when some, but not all,
+   * of it is: `after_unknown` with only its `true` leaves kept (outputs.ts).
+   * Terraform leaves those parts out of `after`. Absent otherwise.
+   */
+  afterUnknown?: JsonValue;
+  /**
+   * `true` when `before` or `after` nests containers deeper than
+   * `MAX_VALUE_DEPTH` levels. A model keeps no deeper value (validate.ts
+   * writes `null` there), so such a value is neither measured nor compared.
+   * Absent otherwise.
+   */
+  tooDeep?: true;
+}
+
+/** Longest terraform type kept for an output; a longer one is cut and ends in "…". */
+export const MAX_TYPE_CHARS = 512;
+
+/** Longest output name kept; a longer one is cut and ends in "…", which no terraform name holds. */
+export const MAX_OUTPUT_NAME = 256;
+
+/** Levels of objects and arrays a model keeps in a value; deeper ones become `null` (validate.ts). */
+export const MAX_VALUE_DEPTH = 64;
+
+/** Unchanged outputs a report lists by name; the rest are only counted. */
+export const MAX_UNCHANGED_OUTPUTS = 2_000;
+
+/** What a JSON value is, as JSON tells it: no terraform type can be read off it. */
+export type JsonKind = "object" | "array" | "string" | "number" | "bool" | "null";
+
+/**
+ * An output this plan leaves as it is. What it is, never its value: the
+ * report has nothing to compare for it, and a value nobody changed can be
+ * large. A sensitive one keeps its name only.
+ */
+export interface UnchangedOutput {
+  name: string;
+  sensitive: boolean;
+  /** Terraform's type, as for `OutputChange.type`. */
+  type?: string;
+  /** The value's JSON kind and, for an object or array, its keys or items. */
+  kind?: JsonKind;
+  count?: number;
+  /** UTF-8 bytes of the value written as compact JSON (outputs.ts `jsonBytes`). */
+  size?: number;
 }
 
 /** Provenance of the run, used for report headers and comment links. */
@@ -227,7 +281,15 @@ export interface WorkspaceReport {
   repeatThreshold: number;
   /** Out-of-band changes terraform detected during refresh. */
   drift: ResourceChange[];
+  /** Outputs the plan changes. Every count of outputs counts these. */
   outputs: OutputChange[];
+  /**
+   * Outputs the plan leaves as they are, by name, at most
+   * `MAX_UNCHANGED_OUTPUTS` of them; `total` counts them all. Only the HTML
+   * report shows them. Absent when there are none, and in models written
+   * before they were kept.
+   */
+  unchangedOutputs?: { total: number; outputs: UnchangedOutput[] };
   /** Providers this root actually uses, read from the plan configuration. */
   providers: ProviderInstance[];
   /** Absolute URL of the published HTML report, when one was published. */

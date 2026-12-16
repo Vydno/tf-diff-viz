@@ -49,11 +49,14 @@ const page = readFileSync(join(ROOT, ".preview", "index.html"));
 // The same commit planned again, with the two resources it changed.
 const rerun = readFileSync(join(ROOT, ".preview", "rerun.html"));
 const RERUN_CHANGED = JSON.parse(readFileSync(join(ROOT, ".preview", "rerun.json"), "utf8"));
+// One workspace of 121 outputs, for the keyboard path through a long table.
+const manyOutputs = readFileSync(join(ROOT, ".preview", "outputs.html"));
 
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? "/", "http://x").pathname;
   if (path === "/" || path === "/index.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page);
   else if (path === "/rerun.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(rerun);
+  else if (path === "/outputs.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(manyOutputs);
   else res.writeHead(404).end();
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -157,8 +160,12 @@ await cdp("Page.addScriptToEvaluateOnNewDocument", {
   source: `document.addEventListener("securitypolicyviolation", (e) => console.error("CSP violation: " + e.violatedDirective));`,
 });
 
-async function viewport(width) {
-  await cdp("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
+/**
+ * `mobile` widens the layout viewport to fit what overflows, as a phone does,
+ * which hides a page wider than the screen: overflow checks turn it off.
+ */
+async function viewport(width, mobile = width < 600) {
+  await cdp("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile });
 }
 
 let loads = 0;
@@ -762,10 +769,17 @@ try {
     const out = [];
     const root = document.documentElement;
     if (!root.classList.contains("rv-on")) out.push("rv-on not set");
-    const sample = [h.panel(slug).querySelector(".rvl"), h.$$(".rv-box").find((b) => !b.hidden), h.section(slug).querySelector(".rv-head"), document.querySelector(".keys")];
-    if (sample.some((el) => !el || !h.visible(el))) out.push("a review control is not shown with the script");
+    const sample = [h.panel(slug).querySelector(".rvl"), h.$$(".rv-box").find((b) => !b.hidden), h.section(slug).querySelector(".rv-head")];
+    const legend = document.querySelector(".keys");
+    if ([...sample, legend].some((el) => !el || !h.visible(el))) out.push("a review control is not shown with the script");
     root.classList.remove("rv-on");
     if (sample.some((el) => h.visible(el))) out.push("a review control shows without rv-on");
+    // The shortcut legend also serves the Outputs tab, and goes only with both.
+    if (!h.visible(legend)) out.push("the legend went with rv-on while an Outputs table is wired");
+    const ko = root.classList.contains("ko-on");
+    root.classList.remove("ko-on");
+    if (h.visible(legend)) out.push("the legend shows with neither rv-on nor ko-on");
+    if (ko) root.classList.add("ko-on");
     root.classList.add("rv-on");
     if (Object.keys(localStorage).some((k) => k.startsWith("tf-diff-viz:review:"))) out.push("storage not empty on arrival");
     return out;
@@ -1488,20 +1502,42 @@ try {
   await check("card: every Copy button in the report gives back its value exactly", async (h, copies) => {
     const out = [];
     const keyOf = (button) => {
+      // An output's Raw JSON buttons are described by its heading and have no text of their own.
+      const path = button.querySelector(".sr")?.textContent.replace(/^ of /, "") ?? "";
+      const detail = button.closest(".od");
+      if (detail) {
+        const ws = detail.closest(".ws").getAttribute("data-ws");
+        const name = detail.querySelector(".od-name").lastChild.textContent;
+        return `${ws} output ${name} ${button.closest(".od-vr") ? "raw" : path}`;
+      }
       const card = button.closest(".res");
-      const path = button.querySelector(".sr").textContent.replace(/^ of /, "");
       return `${card.closest(".ws").getAttribute("data-ws")} ${card.querySelector(".addr").textContent} ${path}`;
     };
+    // JSON compared as values, keys in any order.
+    const canon = (v) =>
+      Array.isArray(v) ? `[${v.map(canon).join(",")}]`
+      : v !== null && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(",")}}`
+      : JSON.stringify(v);
     const buttons = h.$$(".js-lv-copy");
+    let outputs = 0;
     for (const button of buttons) {
       window.copied = [];
       button.click();
       await Promise.resolve();
       const key = keyOf(button);
       if (!(key in copies)) out.push(`no plan value for ${key}`);
-      else if (window.copied[0] !== copies[key]) out.push(`${key}: copied ${JSON.stringify(window.copied[0]).slice(0, 80)}`);
+      else if (key.endsWith(" raw") && button.closest(".od-vr")) {
+        outputs++;
+        let same = false;
+        try { same = canon(JSON.parse(window.copied[0])) === canon(JSON.parse(copies[key])); } catch { /* not JSON */ }
+        if (!same) out.push(`${key}: copied ${JSON.stringify(window.copied[0]).slice(0, 80)}`);
+      } else {
+        if (button.closest(".od")) outputs++;
+        if (window.copied[0] !== copies[key]) out.push(`${key}: copied ${JSON.stringify(window.copied[0]).slice(0, 80)}`);
+      }
     }
-    if (buttons.length < 60) out.push(`only ${buttons.length} Copy buttons`);
+    if (buttons.length - outputs < 60) out.push(`only ${buttons.length - outputs} Copy buttons on cards`);
+    if (outputs < 40) out.push(`only ${outputs} Copy buttons on outputs`);
     return out;
   }, COPIES);
 
@@ -1625,11 +1661,330 @@ try {
     return out;
   }, { id: POLICY, afterJ });
 
-  // Overflow, per skin and theme, at both widths, with every workspace fully expanded.
+  /* ---------- Outputs tab ---------- */
+
+  const outputId = (name) => `${BIG}--output-${name}`;
+
+  await open(`#${BIG}/outputs`);
+  await check("outputs: Changed lists the 40 changed, All adds the 3 left alone, Sensitive only narrows either", (h, slug) => {
+    const out = [];
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    if (p.hidden) out.push("the Outputs tab is not shown");
+    // A changed output's name links to its detail; one left alone has no detail, and no link.
+    const names = () => h.$$("tr.or", p).filter((r) => !r.hidden).map((r) => r.querySelector(".or-link, .or-nm").textContent);
+    const sens = p.querySelector(".js-osens");
+    const count = () => sens.querySelector(".n").textContent;
+    const selected = () => {
+      const sel = h.$$("tr.or.sel", p);
+      const details = h.$$(".od", p).filter((d) => h.visible(d));
+      if (sel.length !== 1 || sel[0].hidden) return `${sel.length} rows selected`;
+      const note = h.visible(p.querySelector(".od-empty"));
+      // A row without a detail: none shows, and a note says why.
+      if (!sel[0].hasAttribute("data-od")) return details.length === 0 && note ? "" : `${details.length} details shown, note ${note ? "shown" : "hidden"}`;
+      if (details.length !== 1 || details[0].id !== sel[0].getAttribute("data-od") || note) return `${details.length} details shown`;
+      return "";
+    };
+    if (names().length !== 40) out.push(`Changed shows ${names().length} rows`);
+    if (h.$$("tr.or[data-noop]", p).some((r) => !r.hidden)) out.push("Changed shows an unchanged output");
+    if (selected()) out.push(`on arrival: ${selected()}`);
+    p.querySelector('[data-of="all"]').click();
+    if (names().length !== 43) out.push(`All shows ${names().length} rows`);
+    sens.click();
+    if (names().sort().join(",") !== "admin_token,db_password") out.push(`All, Sensitive only: ${names().join(",")}`);
+    if (count() !== "2") out.push(`Sensitive only counts ${count()} with All`);
+    if (selected()) out.push(`All, Sensitive only: ${selected()}`);
+    p.querySelector('[data-of="changed"]').click();
+    if (names().join(",") !== "db_password") out.push(`Changed, Sensitive only: ${names().join(",")}`);
+    if (count() !== "1") out.push(`Sensitive only counts ${count()} with Changed`);
+    if (selected()) out.push(`Changed, Sensitive only: ${selected()}`);
+    if (!p.querySelector(".ot-none").hidden) out.push("says nothing matches while a row shows");
+    sens.click();
+    if (names().length !== 40) out.push("Sensitive only did not turn off");
+    const pressed = h.$$("[data-of], .js-osens", p).map((b) => `${b.textContent.trim().split(" ")[0]}=${b.getAttribute("aria-pressed")}`).join(" ");
+    if (pressed !== "Changed=true All=false Sensitive=false") out.push(`buttons read ${pressed}`);
+    return out;
+  }, BIG);
+
+  await open(`#${BIG}/outputs`);
+  await check("outputs: Size, Output and Change sort the rows, and the header says which", (h, slug) => {
+    const out = [];
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    const rows = () => h.$$("tr.or", p).filter((r) => !r.hidden);
+    const names = () => rows().map((r) => r.querySelector(".or-link, .or-nm").textContent);
+    const sorted = () => h.$$("th[aria-sort]", p).map((th) => `${th.getAttribute("data-os-col")}=${th.getAttribute("aria-sort")}`).join(" ");
+    const bySize = names();
+    if (bySize[0] !== "dns_records") out.push(`by size, ${bySize[0]} is first`);
+    if (sorted() !== "size=descending") out.push(`on arrival the header says ${sorted()}`);
+    p.querySelector('[data-os="name"]').click();
+    const byName = names();
+    if (byName.some((n, i) => i > 0 && byName[i - 1].toLowerCase() > n.toLowerCase())) out.push(`by name: ${byName.slice(0, 5).join(",")}…`);
+    if (sorted() !== "name=ascending") out.push(`by name the header says ${sorted()}`);
+    p.querySelector('[data-os="change"]').click();
+    const rank = { delete: 0, replace: 1, update: 2, create: 3, "no-op": 4 };
+    const actions = rows().map((r) => rank[/tag-([a-z-]+)/.exec(r.querySelector(".or-act .tag").className)[1]]);
+    if (actions.some((a, i) => i > 0 && actions[i - 1] > a)) out.push(`by change: ${actions.join("")}`);
+    if (sorted() !== "change=other") out.push(`by change the header says ${sorted()}`);
+    p.querySelector('[data-os="size"]').click();
+    if (names().join() !== bySize.join()) out.push("back to size, the order differs from arrival");
+    // The live region names the order.
+    if (!/size/.test(p.querySelector(".ot-live").textContent)) out.push(`read out: ${p.querySelector(".ot-live").textContent}`);
+    return out;
+  }, BIG);
+
+  await open(`#${BIG}/outputs`);
+  await clickOn((h, id) => document.querySelector(`tr.or[data-od="${id}"] .or-link`), outputId("node_groups"));
+  await check("outputs: a row's link selects it, its detail shows alone, and the address names it", (h, id) => {
+    const out = [];
+    const slug = id.split("--output-")[0];
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    const sel = h.$$("tr.or.sel", p);
+    if (sel.length !== 1 || sel[0].getAttribute("data-od") !== id) return ["node_groups is not the one selected row"];
+    if (sel[0].querySelector(".or-link").getAttribute("aria-current") !== "true") out.push("the link lacks aria-current");
+    const shown = h.$$(".od", p).filter((d) => h.visible(d));
+    if (shown.length !== 1 || shown[0].id !== id) out.push(`${shown.length} details shown`);
+    if (location.hash !== `#${encodeURIComponent(slug)}/outputs/${encodeURIComponent(id)}`) out.push(`address ${location.hash}`);
+    const d = document.getElementById(id);
+    const type = d.querySelector(".od-ty").textContent;
+    if (type !== "map(string)") out.push(`type reads ${type}`);
+    // Structure: each key that differs as its row, or in a fold of its own, open, when it is several; the rest on one line.
+    const vs = d.querySelector(".od-vs");
+    const keys = [
+      ...h.$$(":scope > .dl", vs).map((r) => `${r.querySelector(".dl-g").textContent}${r.querySelector(".dl-p").textContent}`),
+      ...h.$$(".os-k", vs).map((k) => `${k.querySelector(".os-g").textContent}${k.querySelector(".nb-name").textContent}${k.open ? "" : " closed"}`),
+    ];
+    if (keys.slice().sort().join(",") !== "+arm,-batch,~gpu,~system") out.push(`keys ${keys.join(",")}`);
+    const same = d.querySelector(".os-un");
+    if (!same || same.textContent !== "2 unchanged: ingress, spot") out.push(`unchanged line: ${same?.textContent}`);
+    const views = () => [".od-vs", ".od-vr"].map((v) => (h.visible(d.querySelector(v)) ? "1" : "0")).join("");
+    if (views() !== "10") out.push(`Structure: views shown ${views()}`);
+    p.querySelector('[data-ov="raw"]').click();
+    if (views() !== "01") out.push(`Raw JSON: views shown ${views()}`);
+    const raw = d.querySelector(".od-vr").textContent;
+    if (!raw.includes('"arm": "AL2023_ARM_64_STANDARD"') || !raw.includes('"batch": "AL2_x86_64"')) out.push("Raw JSON lacks the added or removed key");
+    // The view goes with the table, whichever output is selected next.
+    document.querySelector(`tr.or[data-od="${slug}--output-subnet_ids"]`).click();
+    if (h.visible(document.getElementById(`${slug}--output-subnet_ids`).querySelector(".od-vs"))) out.push("the next output opened in Structure");
+    p.querySelector('[data-ov="structure"]').click();
+    return out;
+  }, outputId("node_groups"));
+
+  await open(`#${BIG}/outputs`);
+  await press("j");
+  await press("j");
+  await press("k");
+  await check("outputs: j and k step through the shown rows, and focus follows", (h, slug) => {
+    const out = [];
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    if (p.hidden) return ["j or k left the Outputs tab"];
+    const rows = h.$$("tr.or", p).filter((r) => !r.hidden);
+    const sel = p.querySelector("tr.or.sel");
+    if (sel !== rows[1]) out.push(`selected ${sel?.querySelector(".or-link").textContent}, not the second row`);
+    if (document.activeElement !== rows[1].querySelector(".or-link")) out.push(`focus on ${document.activeElement.outerHTML.slice(0, 80)}`);
+    if (!h.visible(document.getElementById(rows[1].getAttribute("data-od")))) out.push("its detail is not shown");
+    return out;
+  }, BIG);
+  await press("k");
+  await press("k");
+  await check("outputs: k on the first row stays there and says so", (h, slug) => {
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    const first = h.$$("tr.or", p).find((r) => !r.hidden);
+    const out = [];
+    if (!first.classList.contains("sel")) out.push("the first row is not selected");
+    if (p.querySelector(".ot-live").textContent.trim() !== "First output.") out.push(`read out: ${p.querySelector(".ot-live").textContent}`);
+    return out;
+  }, BIG);
+
+  await open(`#${BIG}/outputs/${encodeURIComponent(outputId("account_id"))}`);
+  await check("outputs: a link to an output left alone turns on All and selects it", (h, id) => {
+    const out = [];
+    const p = h.section(id.split("--output-")[0]).querySelector('[data-panel="outputs"]');
+    if (p.hidden) return ["the Outputs tab is not shown"];
+    if (p.querySelector('[data-of="all"]').getAttribute("aria-pressed") !== "true") out.push("All is not on");
+    const row = document.getElementById(id);
+    if (row?.tagName !== "TR" || p.querySelector("tr.or.sel") !== row) out.push("account_id is not selected");
+    if (!h.visible(row)) out.push("its row does not show");
+    // It has no detail: the row holds all the report keeps of it, and a note in the pane says so.
+    if (h.$$(".od", p).some((d) => h.visible(d))) out.push("a detail shows");
+    if (!h.visible(p.querySelector(".od-empty"))) out.push("the note does not show");
+    return out;
+  }, outputId("account_id"));
+
+  await open(`#${BIG}/outputs/${encodeURIComponent(outputId("account_id"))}`);
+  await check("outputs: Structure and Raw JSON are off while the selected output has no views to switch", (h, slug) => {
+    const out = [];
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    const views = h.$$("[data-ov]", p);
+    const state = () => views.map((b) => `${b.disabled ? "off" : "on"}/${b.getAttribute("aria-disabled")}`).join(" ");
+    if (state() !== "off/true off/true") out.push(`an output left alone: ${state()}`);
+    document.querySelector(`tr.or[data-od="${slug}--output-node_groups"]`).click();
+    if (state() !== "on/null on/null") out.push(`node_groups: ${state()}`);
+    // A sensitive output's detail is a note, with no views either.
+    document.querySelector(`tr.or[data-od="${slug}--output-db_password"]`).click();
+    if (state() !== "off/true off/true") out.push(`db_password: ${state()}`);
+    return out;
+  }, BIG);
+
+  // Beside the table the pane scrolls on its own; the next output's detail
+  // starts at its top, and j leaves focus in the table.
+  await open(`#${BIG}/outputs`);
+  const scrolled = await evaluate((h, slug) => {
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    const pane = p.querySelector(".od-pane");
+    if (getComputedStyle(p.querySelector(".ot")).display !== "grid") return ["the detail is not beside the table at 1440px"];
+    pane.scrollTop = 300;
+    return pane.scrollTop > 0 ? [] : [`the pane does not scroll: ${pane.scrollHeight}px in ${pane.clientHeight}px`];
+  }, BIG);
+  await press("j");
+  await check("outputs: beside the table, j shows the next output's detail from its top", (h, { slug, scrolled }) => {
+    const out = [...scrolled];
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    const pane = p.querySelector(".od-pane");
+    const rows = h.$$("tr.or", p).filter((r) => !r.hidden);
+    if (p.querySelector("tr.or.sel") !== rows[1]) return [...out, "j did not select the second row"];
+    if (pane.scrollTop !== 0) out.push(`the pane is scrolled ${pane.scrollTop}px`);
+    const heading = document.getElementById(rows[1].getAttribute("data-od")).querySelector(".od-name").getBoundingClientRect();
+    const box = pane.getBoundingClientRect();
+    if (heading.top < box.top || heading.bottom > Math.min(box.bottom, innerHeight)) out.push("its heading is out of view");
+    if (pane.contains(document.activeElement)) out.push("j moved focus into the pane");
+    return out;
+  }, { slug: BIG, scrolled });
+
+  // A table of 121 outputs, under its detail at 899px: Enter on a row's link
+  // takes focus to the detail's heading, past every row after it; Back to
+  // table brings it back; j and k keep it in the table.
+  const MANY = "many-outputs";
+  await viewport(899);
+  await open(`#${MANY}/outputs`, "outputs.html");
+  const focused = await evaluate((h, slug) => {
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    const rows = h.$$("tr.or", p).filter((r) => !r.hidden);
+    if (rows.length !== 120) return [`${rows.length} rows shown`];
+    rows[99].querySelector(".or-link").focus();
+    return [];
+  }, MANY);
+  await key("Enter", "Enter", 13, "\r");
+  await check("outputs: Enter on the 100th row's link takes focus to its detail's heading, under the table", (h, { slug, focused }) => {
+    const out = [...focused];
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    const rows = h.$$("tr.or", p).filter((r) => !r.hidden);
+    if (getComputedStyle(p.querySelector(".ot")).display === "grid") out.push("the detail is beside the table at 899px");
+    if (p.querySelector("tr.or.sel") !== rows[99]) return [...out, "the 100th row is not selected"];
+    const heading = document.getElementById(rows[99].getAttribute("data-od")).querySelector(".od-name");
+    if (document.activeElement !== heading) out.push(`focus on ${document.activeElement?.outerHTML.slice(0, 80)}`);
+    if (heading.getAttribute("tabindex") !== "-1") out.push("the heading is in the tab order");
+    const box = heading.getBoundingClientRect();
+    if (box.top < 0 || box.bottom > innerHeight) out.push("the heading is out of view");
+    if (location.hash !== `#${encodeURIComponent(slug)}/outputs/${encodeURIComponent(rows[99].getAttribute("data-od"))}`) out.push(`address ${location.hash}`);
+    return out;
+  }, { slug: MANY, focused });
+  await key("Tab", "Tab", 9, "", 8);
+  const back = await evaluate(() => (document.activeElement?.classList.contains("js-oback") ? [] : [`Shift+Tab from the heading reached ${document.activeElement?.outerHTML.slice(0, 80)}`]));
+  await key("Enter", "Enter", 13, "\r");
+  await check("outputs: Back to table, one Shift+Tab from the heading, returns focus to the selected row's link", (h, { slug, back }) => {
+    const out = [...back];
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    const sel = p.querySelector("tr.or.sel");
+    if (document.activeElement !== sel?.querySelector(".or-link")) out.push(`focus on ${document.activeElement?.outerHTML.slice(0, 80)}`);
+    const box = sel.getBoundingClientRect();
+    if (box.top < 0 || box.bottom > innerHeight) out.push("the row is out of view");
+    return out;
+  }, { slug: MANY, back });
+  await press("j");
+  await press("k");
+  await press("j");
+  await check("outputs: j and k move the selection with focus in the table, never into the detail", (h, slug) => {
+    const out = [];
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    const rows = h.$$("tr.or", p).filter((r) => !r.hidden);
+    if (p.querySelector("tr.or.sel") !== rows[100]) out.push("the 101st row is not selected");
+    if (document.activeElement !== rows[100].querySelector(".or-link")) out.push(`focus on ${document.activeElement?.outerHTML.slice(0, 80)}`);
+    if (p.querySelector(".od-pane").contains(document.activeElement)) out.push("focus is in the detail");
+    return out;
+  }, MANY);
+  await viewport(1440);
+
+  await open(`#${MANY}/outputs`, "outputs.html");
+  await check("outputs: a filter that hides the selected row selects the first one shown, names it in the address and says so", (h, slug) => {
+    const out = [];
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    const sens = p.querySelector(".js-osens");
+    const state = () => `${sens.disabled ? "off" : "on"}/${sens.getAttribute("aria-disabled")} ${sens.querySelector(".n").textContent} pressed=${sens.getAttribute("aria-pressed")}`;
+    const address = (row) => `#${encodeURIComponent(slug)}/outputs/${encodeURIComponent(row.getAttribute("data-od") ?? row.id)}`;
+    const said = () => p.querySelector(".ot-live").textContent.trim();
+    // The one sensitive output is left alone, so Changed has none to narrow to.
+    if (state() !== "off/true 0 pressed=false") out.push(`under Changed, Sensitive only is ${state()}`);
+    p.querySelector('[data-of="all"]').click();
+    if (state() !== "on/null 1 pressed=false") out.push(`under All, Sensitive only is ${state()}`);
+    sens.click();
+    const token = document.getElementById(`${slug}--output-token`);
+    if (p.querySelector("tr.or.sel") !== token) out.push("Sensitive only did not select the one row it shows");
+    if (location.hash !== address(token)) out.push(`address ${location.hash} after Sensitive only`);
+    if (said() !== "1 output shown. Selected: token.") out.push(`read out: ${said()}`);
+    p.querySelector('[data-of="changed"]').click();
+    const rows = h.$$("tr.or", p).filter((r) => !r.hidden);
+    if (state() !== "off/true 0 pressed=false") out.push(`back under Changed, Sensitive only is ${state()}`);
+    if (rows.length !== 120) out.push(`${rows.length} rows shown under Changed`);
+    if (p.querySelector("tr.or.sel") !== rows[0]) return [...out, "the first row shown is not selected"];
+    if (location.hash !== address(rows[0])) out.push(`address ${location.hash}`);
+    if (said() !== `120 outputs shown. Selected: ${rows[0].querySelector(".or-link").textContent}.`) out.push(`read out: ${said()}`);
+    // A filter that keeps the selected row leaves it, and the address, alone.
+    rows[5].click();
+    p.querySelector('[data-of="all"]').click();
+    if (p.querySelector("tr.or.sel") !== rows[5] || location.hash !== address(rows[5])) out.push("All moved the selection");
+    if (said() !== "121 outputs shown.") out.push(`read out: ${said()}`);
+    return out;
+  }, MANY);
+
+  await cdp("Emulation.setScriptExecutionDisabled", { value: true });
+  await open(`#${BIG}/outputs`);
+  await check("outputs: without the script every row and every detail shows, both views, no dead control", (h, slug) => {
+    const out = [];
+    const section = h.section(slug);
+    section.hidden = false;
+    for (const panel of h.$$('[role="tabpanel"]', section)) panel.hidden = panel.getAttribute("data-panel") !== "outputs";
+    const p = section.querySelector('[data-panel="outputs"]');
+    const rows = h.$$("tr.or", p);
+    if (rows.length !== 43 || rows.some((r) => !h.visible(r))) out.push(`${rows.filter((r) => h.visible(r)).length} of 43 rows show`);
+    const details = h.$$(".od", p);
+    // Each changed output has a detail; the three left alone have none.
+    if (details.length !== 40 || details.some((d) => !h.visible(d))) out.push(`${details.filter((d) => h.visible(d)).length} of 40 details show`);
+    if (h.visible(p.querySelector(".od-empty"))) out.push("the note on a row without a detail shows");
+    const d = document.getElementById(`${slug}--output-node_groups`);
+    if (!h.visible(d.querySelector(".od-vs")) || !h.visible(d.querySelector(".od-vr"))) out.push("a view is missing");
+    if (h.$$(".od-vh", d).filter((v) => h.visible(v)).length !== 2) out.push("the views are not headed");
+    const dead = h.$$("button", p).filter((b) => h.visible(b));
+    if (dead.length > 0) out.push(`${dead.length} buttons shown: ${dead[0].outerHTML.slice(0, 80)}`);
+    if (h.$$(".ot-nojs", p).filter((el) => h.visible(el)).length !== 3) out.push("the column heads are not plain text");
+    // A row's link still reaches its detail, as a plain anchor.
+    const href = rows[0].querySelector(".or-link").getAttribute("href");
+    if (!href.endsWith(`/outputs/${encodeURIComponent(rows[0].getAttribute("data-od"))}`)) out.push(`link ${href}`);
+    return out;
+  }, BIG);
+  await cdp("Emulation.setScriptExecutionDisabled", { value: false });
+
+  await open(`#${BIG}/outputs`);
+  await cdp("Emulation.setEmulatedMedia", { media: "print" });
+  await check("outputs: print lists every row and every detail with both views, and no control", (h, slug) => {
+    const out = [];
+    const p = h.section(slug).querySelector('[data-panel="outputs"]');
+    window.dispatchEvent(new Event("beforeprint"));
+    const rows = h.$$("tr.or", p);
+    if (rows.some((r) => !h.visible(r))) out.push(`${rows.filter((r) => !h.visible(r)).length} rows not printed`);
+    const views = h.$$(".od-vs, .od-vr, .od-vn", p);
+    if (views.some((v) => !h.visible(v))) out.push(`${views.filter((v) => !h.visible(v)).length} views not printed`);
+    for (const sel of [".ot-bar", ".od-bar"]) if (h.$$(sel, p).some((el) => h.visible(el))) out.push(`${sel} printed`);
+    window.dispatchEvent(new Event("afterprint"));
+    return out;
+  }, BIG);
+  await cdp("Emulation.setEmulatedMedia", { media: "" });
+
+  // Overflow, per skin and theme, at each width, with every workspace fully
+  // expanded. Mobile emulation is off: it would widen the layout viewport to
+  // fit whatever overflows, and the check would see no overflow at all.
   const shots = process.env.BROWSER_CHECK_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
-  for (const width of [1440, 390]) {
-    await viewport(width);
+  for (const width of [1440, 1280, 1024, 899, 390]) {
+    await viewport(width, false);
     for (const skin of ["terraform", "github", "aws"]) {
       for (const theme of ["light", "dark"]) {
         await open();
@@ -1667,10 +2022,11 @@ try {
             return rows <= 2 ? [] : [`${rows} rows, ${Math.round(bar.getBoundingClientRect().height)}px tall`];
           }, BIG);
         }
-        await check(`no horizontal overflow (${skin}, ${theme}, ${width}px)`, async (h, { skin, theme }) => {
+        await check(`no horizontal overflow (${skin}, ${theme}, ${width}px)`, async (h, { skin, theme, width }) => {
           const out = [];
           const root = document.documentElement;
           if (root.getAttribute("data-skin") !== skin || root.getAttribute("data-theme") !== theme) out.push("skin or theme not applied");
+          if (innerWidth !== width) out.push(`the window is ${innerWidth}px wide, not ${width}px`);
           for (const section of h.$$(".ws")) {
             location.hash = `#${encodeURIComponent(section.getAttribute("data-ws"))}/changes`;
             await h.waitFor(() => h.shown(section), `${section.getAttribute("data-ws")} to show`);
@@ -1679,10 +2035,75 @@ try {
             for (const fold of h.$$(".lf > details", section)) fold.open = true;
             await new Promise((r) => setTimeout(r, 30));
             const wide = Math.max(root.scrollWidth, document.body.scrollWidth);
-            if (wide > innerWidth) out.push(`${section.getAttribute("data-ws")}: page is ${wide}px wide in ${innerWidth}px`);
+            if (wide > width) out.push(`${section.getAttribute("data-ws")}: page is ${wide}px wide in ${width}px`);
           }
           return out;
+        }, { skin, theme, width });
+
+        // Outputs: All on, a changed map in each view, then a sensitive output.
+        // Beside the table on a wide screen, under it on a narrow one.
+        const outputShot = async (name, view) => {
+          await evaluate(async (h, { id, view }) => {
+            const slug = id.split("--output-")[0];
+            location.hash = `#${encodeURIComponent(slug)}/outputs/${encodeURIComponent(id)}`;
+            const p = h.section(slug).querySelector('[data-panel="outputs"]');
+            await h.waitFor(() => !p.hidden && document.getElementById(id).classList.contains("sel"), `${id} to be selected`);
+            p.querySelector('[data-of="all"]').click();
+            p.querySelector(`[data-ov="${view}"]`).click();
+            const detail = document.getElementById(id);
+            if (getComputedStyle(p.querySelector(".ot")).display === "grid") window.scrollTo(0, 0);
+            else detail.scrollIntoView({ block: "start" });
+            await new Promise((r) => setTimeout(r, 30));
+            return [];
+          }, { id: outputId(name), view });
+          if (shots) {
+            const { data } = await cdp("Page.captureScreenshot", { format: "png" });
+            writeFileSync(join(shots, `${skin}-${theme}-${width}-outputs-${name}-${view}.png`), Buffer.from(data, "base64"));
+          }
+        };
+        await open();
+        await evaluate((h, { skin, theme }) => {
+          const select = document.getElementById("skin-select");
+          select.value = skin;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          if (document.documentElement.getAttribute("data-theme") !== theme) document.getElementById("theme-toggle").click();
+          return [];
         }, { skin, theme });
+        await outputShot("node_groups", "structure");
+        await outputShot("node_groups", "raw");
+        await outputShot("db_password", "structure");
+        // Beside the table only where both fit: never under 900px, always at
+        // 1440px; between, whichever the panel's width allows.
+        const layout = width >= 1440 ? "beside" : width < 900 ? "under" : "";
+        await check(`Outputs: no horizontal overflow, detail ${layout || "beside or under"} the table (${skin}, ${theme}, ${width}px)`, async (h, { layout, width }) => {
+          const out = [];
+          const root = document.documentElement;
+          for (const section of h.$$(".ws")) {
+            const p = section.querySelector('[data-panel="outputs"]');
+            if (!p) continue;
+            location.hash = `#${encodeURIComponent(section.getAttribute("data-ws"))}/outputs`;
+            await h.waitFor(() => !p.hidden, `${section.getAttribute("data-ws")} Outputs to show`);
+            p.querySelector('[data-of="all"]')?.click();
+            for (const row of h.$$("tr.or", p)) {
+              row.click();
+              // A row without a detail carries the output's id itself.
+              const id = row.getAttribute("data-od") ?? row.id;
+              for (const view of ["structure", "raw"]) {
+                p.querySelector(`[data-ov="${view}"]`).click();
+                for (const fold of h.$$(".lf > details", document.getElementById(id))) fold.open = true;
+                const wide = Math.max(root.scrollWidth, document.body.scrollWidth);
+                if (wide > width) out.push(`${id} (${view}): page is ${wide}px wide in ${width}px`);
+              }
+            }
+            const grid = getComputedStyle(p.querySelector(".ot")).display === "grid";
+            const slug = section.getAttribute("data-ws");
+            if (layout && grid !== (layout === "beside")) out.push(`${slug}: detail ${grid ? "beside" : "under"} the table`);
+            // Beside the detail, the table still has the width it needs.
+            const frame = p.querySelector(".ot-scroll");
+            if (grid && frame.scrollWidth > frame.clientWidth) out.push(`${slug}: the table is ${frame.scrollWidth}px wide in a ${frame.clientWidth}px frame`);
+          }
+          return out.slice(0, 6);
+        }, { layout, width });
       }
     }
   }

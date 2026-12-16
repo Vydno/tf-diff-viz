@@ -221,6 +221,48 @@ function plan(): unknown {
         before_sensitive: false,
         after_sensitive: false,
       },
+      // The Outputs tab's Structure view: one key changed, one added, one
+      // removed and one left alone, each name and value hostile.
+      map_keys: {
+        actions: ["update"],
+        before: {
+          [short("output.map-changed-key")]: short("output.map-before"),
+          [short("output.map-removed-key")]: "gone",
+          [short("output.map-same-key")]: "same",
+        },
+        after: {
+          [short("output.map-changed-key")]: short("output.map-after"),
+          [short("output.map-added-key")]: short("output.map-added"),
+          [short("output.map-same-key")]: "same",
+        },
+        after_unknown: false,
+        before_sensitive: false,
+        after_sensitive: false,
+      },
+      // Short enough on both sides for the table's summary to quote them.
+      summary: {
+        actions: ["update"],
+        before: short("o.sum-b"),
+        after: short("o.sum-a"),
+        after_unknown: false,
+        before_sensitive: false,
+        after_sensitive: false,
+      },
+      // Listed with All, by name, type and size only.
+      [hostile("output.unchanged-name")]: {
+        actions: ["no-op"],
+        before: "x",
+        after: "x",
+        after_unknown: false,
+        before_sensitive: false,
+        after_sensitive: false,
+      },
+    },
+    planned_values: {
+      outputs: {
+        // A terraform type whose attribute name has to be quoted.
+        map_keys: { sensitive: false, value: {}, type: ["object", { [short("output.type-attr")]: "string" }] },
+      },
     },
     configuration: {
       provider_config: {
@@ -269,6 +311,14 @@ function buildReport(): { report: AggregateReport; title: string; version: strin
   model["label"] = hostile("model.label");
   model["slug"] = hostile("model.slug");
   model["reportUrl"] = `javascript:alert(${JSON.stringify(hostile("model.reportUrl"))})`;
+  // A model carries the output type as free text, never parsed again.
+  const outputs = model["outputs"] as Record<string, unknown>[];
+  outputs[0]!["type"] = short("model.output.type");
+  outputs[0]!["priorType"] = short("model.output.prior-type");
+  model["unchangedOutputs"] = {
+    total: 1,
+    outputs: [{ name: hostile("model.unchanged-name"), sensitive: false, kind: "string", size: 3, type: short("model.unchanged-type") }],
+  };
   const aggregated = sanitizeWorkspaceReport(model);
 
   const workspaces = [direct, aggregated];
@@ -294,6 +344,8 @@ const ALLOWED_TAGS = new Set([
   "html", "head", "meta", "title", "link", "style", "body", "header", "div", "span", "a", "select",
   "option", "button", "main", "aside", "nav", "h1", "h2", "h3", "section", "details", "summary",
   "p", "code", "strong", "b", "pre", "input", "label", "footer", "script", "ul", "li", "progress",
+  // The Outputs table.
+  "table", "caption", "thead", "tbody", "tr", "th", "td",
 ]);
 
 /** The only `<input>` types the template writes. */
@@ -393,6 +445,22 @@ function check(html: string): { failures: string[]; tags: number; attributes: nu
   return { failures, tags, attributes };
 }
 
+/**
+ * A second page, whose outputs run past the page's budget for them: the
+ * smallest, drawn last, keeps its row and says it has no detail.
+ */
+function budgetReport(): AggregateReport {
+  const side = (c: string) =>
+    Object.fromEntries(
+      Array.from({ length: 100 }, (_, k) => [`k${k}`, Object.fromEntries(Array.from({ length: 5 }, (_, f) => [`f${f}`, `${c.repeat(80)}${k}${f}`]))]),
+    );
+  const change = (before: unknown, after: unknown) => ({ actions: ["update"], before, after, after_unknown: false, before_sensitive: false, after_sensitive: false });
+  const outputs: Record<string, unknown> = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`big${i}`, change(side("a"), side("b"))]));
+  outputs[hostile("output.no-detail-name")] = change(short("o.nd-b"), short("o.nd-a"));
+  const ws = parsePlan({ format_version: "1.2", terraform_version: "1.9.8", resource_changes: [], output_changes: outputs }, { label: "budget" });
+  return { schema: ws.schema, generatedAt: "2026-01-01T00:00:00Z", workspaces: [ws], counts: ws.counts, meta: {} };
+}
+
 /* ------------------------------------------------------------------ *
  * main
  * ------------------------------------------------------------------ */
@@ -400,12 +468,16 @@ function check(html: string): { failures: string[]; tags: number; attributes: nu
 const { report, title, version } = buildReport();
 const html = renderHtml(report, { title, version });
 const { failures, tags, attributes } = check(html);
+const budgetHtml = renderHtml(budgetReport(), { title, version });
+const budgetChecked = check(budgetHtml);
+failures.push(...budgetChecked.failures.map((f) => `budget page: ${f}`));
+const pages = [html, budgetHtml];
 
 // A check that never saw the payload proves nothing: every surface that is
 // rendered at all must have reached the page, escaped.
-const missing = [...surfaces].filter((s) => !NOT_RENDERED_VERBATIM.has(s) && !html.includes(`XSS[${s}]`));
+const missing = [...surfaces].filter((s) => !NOT_RENDERED_VERBATIM.has(s) && !pages.some((page) => page.includes(`XSS[${s}]`)));
 for (const s of missing) failures.push(`surface "${s}" never reached the page, so it was not tested`);
-const reached = [...surfaces].filter((s) => html.includes(`XSS[${s}]`)).length;
+const reached = [...surfaces].filter((s) => pages.some((page) => page.includes(`XSS[${s}]`))).length;
 
 // The repeated change also shows in the resource cards, so reaching the page
 // does not prove the Repeated changes card drew it: look inside each card,
@@ -453,6 +525,29 @@ inCard("attr.unchanged-name", `<div class="un-list">[&quot;XSS[attr.unchanged-na
 inCard("resource.replace-reason", `<span class="rsum-v"><code class="rcode">XSS[resource.replace-reason]`);
 inCard("attr.json-key", `<pre class="lv-orig">\n{&quot;XSS[attr.json-key]`);
 
+// The Outputs tab: each surface in the place it is drawn.
+const inOutputs = (s: string, needle: RegExp, page = html) => {
+  if (!needle.test(page)) failures.push(`surface "${s}" never reached ${needle.source.slice(0, 60)}`);
+};
+inOutputs("output.name", /<a class="or-link" href="[^"]*">XSS\[output\.name\]/);
+inOutputs("output.name", /<h3 class="od-name" id="[^"]*" tabindex="-1"><span class="sr">Output <\/span>XSS\[output\.name\]/);
+inOutputs("output.unchanged-name", /<span class="or-nm">XSS\[output\.unchanged-name\]/);
+inOutputs("model.unchanged-name", /<span class="or-nm">XSS\[model\.unchanged-name\]/);
+inOutputs("output.type-attr", /<span class="od-ty"><code class="ty">object\(\{ &quot;XSS\[output\.type-attr\]/);
+inOutputs("model.output.type", /<span class="or-ty">(?:<code class="ty">[^<]*<\/code> → )?<code class="ty">XSS\[model\.output\.type\]/);
+inOutputs("model.output.prior-type", /<span class="od-ty"><code class="ty">XSS\[model\.output\.prior-type\]/);
+inOutputs("model.unchanged-type", /<span class="or-ty"><code class="ty">XSS\[model\.unchanged-type\]/);
+inOutputs("output.key", /<span class="dl-p">\[&quot;XSS\[output\.key\]/);
+inOutputs("output.map-same-key", /<p class="os-un">1 unchanged: \[&quot;XSS\[output\.map-same-key\]/);
+inOutputs("o.sum-b", /<td class="or-sum">&quot;XSS\[o\.sum-b\]/);
+inOutputs("output.no-detail-name", /<span class="or-nm">XSS\[output\.no-detail-name\][^<]*<\/span>(?:<span class="or-ty">[^<]*<\/span>)?<\/th>(?:(?!<\/tr>).)*<span class="or-nd">No detail: /, budgetHtml);
+// Names, and keys on a Structure row, are cut: never drawn whole past their caps.
+const unescape = (text: string) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+const linked = /<a class="or-link" href="[^"]*">(XSS\[output\.name\][^<]*)<\/a>/.exec(html)?.[1];
+if (linked === undefined || unescape(linked).length !== 256 || !linked.endsWith("…")) failures.push(`output.name is not cut to 256 characters: ${linked?.length}`);
+const keyed = /<span class="dl-p">(\[&quot;XSS\[output\.key\][^<]*)<\/span>/.exec(html)?.[1];
+if (keyed === undefined || unescape(keyed).length !== 200 || !keyed.endsWith("…")) failures.push(`output.key is not cut to 200 characters: ${keyed?.length}`);
+
 if (failures.length > 0) {
   console.error(`xss-check: FAIL (${failures.length} problem${failures.length === 1 ? "" : "s"})`);
   for (const failure of failures) console.error(`  - ${failure}`);
@@ -460,6 +555,6 @@ if (failures.length > 0) {
 } else {
   console.log(
     `xss-check: PASS — ${surfaces.size} hostile surfaces planted, ${reached} rendered verbatim and escaped, ` +
-      `${tags} tags / ${attributes} attributes inspected, CSP hashes match.`,
+      `${tags + budgetChecked.tags} tags / ${attributes + budgetChecked.attributes} attributes inspected on two pages, CSP hashes match.`,
   );
 }

@@ -139,6 +139,83 @@ function print(node: Node, indent: string, prefix: string, suffix: string, out: 
 }
 
 /**
+ * A number as JSON: what JavaScript writes for the double `JSON.parse` gave,
+ * which reads back as the same double. A negative zero stays `-0`, where
+ * `JSON.stringify` would drop its sign; a number JSON cannot hold is `null`.
+ */
+export function numberJson(n: number): string {
+  if (!Number.isFinite(n)) return "null";
+  return Object.is(n, -0) ? "-0" : String(n);
+}
+
+/** How many lines, and characters on them, `formatValueLines` may write. */
+export interface FormatLimits {
+  lines: number;
+  chars: number;
+}
+
+class TooLong extends Error {}
+
+/**
+ * The lines of a value that is already parsed, such as an output's, laid out
+ * as `formatJsonLines` lays out a document: two spaces a level, the keys of
+ * every object sorted. The plan's own text is gone by then, so strings and
+ * keys are written as `JSON.stringify` writes them and numbers as
+ * `numberJson` does: nothing is lost beyond what `JSON.parse` already lost.
+ * `undefined` when the value is nested deeper than `JSON_MAX_DEPTH` or would
+ * take more than `limits`.
+ */
+export function formatValueLines(value: unknown, limits: FormatLimits): string[] | undefined {
+  const out: string[] = [];
+  let chars = 0;
+  const push = (line: string) => {
+    out.push(line);
+    chars += line.length;
+    if (out.length > limits.lines || chars > limits.chars) throw new TooLong();
+  };
+  const scalar = (v: unknown): string => (typeof v === "number" ? numberJson(v) : v === null || v === undefined ? "null" : JSON.stringify(v));
+  const write = (v: unknown, indent: string, prefix: string, suffix: string, depth: number): void => {
+    if (v === null || typeof v !== "object") {
+      push(`${indent}${prefix}${scalar(v)}${suffix}`);
+      return;
+    }
+    // Containers only: validate.ts keeps 64 levels of them, and a value at the
+    // bottom one still has its scalars.
+    if (depth > JSON_MAX_DEPTH) throw new TooDeep();
+    const inner = `${indent}  `;
+    if (Array.isArray(v)) {
+      if (v.length === 0) {
+        push(`${indent}${prefix}[]${suffix}`);
+        return;
+      }
+      push(`${indent}${prefix}[`);
+      for (let i = 0; i < v.length; i++) write(v[i], inner, "", i < v.length - 1 ? "," : "", depth + 1);
+      push(`${indent}]${suffix}`);
+      return;
+    }
+    const keys = Object.keys(v).sort(compare);
+    if (keys.length === 0) {
+      push(`${indent}${prefix}{}${suffix}`);
+      return;
+    }
+    push(`${indent}${prefix}{`);
+    const record = v as Record<string, unknown>;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!;
+      write(record[key], inner, `${JSON.stringify(key)}: `, i < keys.length - 1 ? "," : "", depth + 1);
+    }
+    push(`${indent}}${suffix}`);
+  };
+  try {
+    write(value, "", "", "", 1);
+  } catch (error) {
+    if (error instanceof TooDeep || error instanceof TooLong || error instanceof RangeError) return undefined;
+    throw error;
+  }
+  return out;
+}
+
+/**
  * The lines of `text` formatted with sorted keys, or `undefined` when it is
  * not a JSON object or array (or is nested too deeply to format).
  */

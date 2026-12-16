@@ -138,11 +138,11 @@ describe("review markup", () => {
 
   it("draws the shortcut legend and its switch once, after every workspace", () => {
     const html = renderHtml(aggregate([mixed("a"), mixed("b")]));
-    expect(count(html, '<details class="keys rv-ui" open>')).toBe(1);
+    expect(count(html, '<details class="keys kb-ui" open>')).toBe(1);
     expect(count(html, 'class="js-keys"')).toBe(1);
     expect(count(html, 'role="status"></div>')).toBeGreaterThanOrEqual(1);
-    expect(html.indexOf('class="keys rv-ui"')).toBeGreaterThan(html.lastIndexOf('<section class="ws"'));
-    expect(html.indexOf('class="keys rv-ui"')).toBeLessThan(html.indexOf("</main>"));
+    expect(html.indexOf('class="keys kb-ui"')).toBeGreaterThan(html.lastIndexOf('<section class="ws"'));
+    expect(html.indexOf('class="keys kb-ui"')).toBeLessThan(html.indexOf("</main>"));
   });
 
   it("keys each workspace on its own, and on the plan when the metadata cannot say which", () => {

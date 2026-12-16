@@ -2,8 +2,8 @@
  * A synthetic `terraform show -json` plan the size of a real platform repo:
  * about 300 resources across six modules and the root, a spread of types and
  * actions with a few destroys and replaces, long values (YAML, JSON policies,
- * dashboards, scripts), 40 outputs of which some are over 10 KB, data source
- * reads and drift.
+ * dashboards, scripts), 40 changed outputs of which some are over 10 KB and
+ * three left alone, data source reads and drift.
  *
  * Used by `scripts/preview-entry.ts` and the test suite, never committed as
  * JSON. Deterministic: a seeded generator and no clock, so the same options
@@ -642,8 +642,39 @@ function outputs(rnd: () => number): Obj {
     Array.from({ length: 20 }, (_, i) => policy(i, ["s3:GetObject"])),
     Array.from({ length: 20 }, (_, i) => policy(i, ["s3:GetObject", "s3:PutObject"])),
   );
-  out["node_groups"] = change({ system: "AL2_x86_64", gpu: "AL2_x86_64" }, { system: "AL2023_x86_64_STANDARD", gpu: "AL2023_x86_64_STANDARD" });
+  // A map with a key of each kind: changed, added, removed and left alone.
+  out["node_groups"] = change(
+    { system: "AL2_x86_64", gpu: "AL2_x86_64_GPU", batch: "AL2_x86_64", spot: "AL2_x86_64", ingress: "BOTTLEROCKET_x86_64" },
+    { system: "AL2023_x86_64_STANDARD", gpu: "AL2023_x86_64_NVIDIA", arm: "AL2023_ARM_64_STANDARD", spot: "AL2_x86_64", ingress: "BOTTLEROCKET_x86_64" },
+  );
   out["region"] = change(null, REGION);
+  // Left alone by this plan: listed only with All.
+  const same = (value: Json, extra: Obj = {}): Obj => ({ ...change(value, value, extra), actions: ["no-op"] });
+  out["account_id"] = same(ACCOUNT);
+  out["default_tags"] = same({ environment: "production", owner: "platform", "cost-center": "1234" });
+  out["admin_token"] = same("placeholder", { before_sensitive: true, after_sensitive: true });
+  return out;
+}
+
+/** Terraform's types of the outputs, as `planned_values` states them; a few have none. */
+function plannedOutputs(): Obj {
+  const typed = (type: Json, sensitive = false): Obj => ({ sensitive, type });
+  const out: Obj = {};
+  for (let i = 0; i < 30; i++) out[`service_${String(i).padStart(2, "0")}_endpoint`] = typed("string");
+  out["vpc_id"] = typed("string");
+  out["cluster_endpoint"] = typed("string");
+  out["db_password"] = typed("string", true);
+  out["subnet_ids"] = typed(["list", "string"]);
+  out["service_catalog"] = typed([
+    "map",
+    ["object", { url: "string", port: "number", version: "string", owners: ["list", "string"], weight: "number" }],
+  ]);
+  out["dns_records"] = typed(["list", ["object", { name: "string", type: "string", ttl: "number", value: "string" }]]);
+  out["node_groups"] = typed(["map", "string"]);
+  out["region"] = typed("string");
+  out["account_id"] = typed("string");
+  out["default_tags"] = typed(["map", "string"]);
+  out["admin_token"] = typed("string", true);
   return out;
 }
 
@@ -657,6 +688,7 @@ export function generateLargePlan(options: LargePlanOptions = {}): Obj {
     resource_changes: [...resourceChanges(rnd, scale), ...dataReads()],
     resource_drift: drift(),
     output_changes: outputs(rnd),
+    planned_values: { outputs: plannedOutputs() },
     configuration: {
       provider_config: {
         aws: { name: "aws", full_name: "registry.terraform.io/hashicorp/aws", version_constraint: "~> 5.60", expressions: { region: { constant_value: REGION } } },
