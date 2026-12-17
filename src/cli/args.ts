@@ -75,7 +75,7 @@ Options
                          Modules tab then compares versions with it. Needs
                          --modules.
       --title <text>     Report heading. Default: Terraform plan
-      --theme <name>     terraform, github or aws. Default: terraform
+      --theme <name>     github, terraform or aws. Default: github
   -q, --quiet            Only print the output path.
   -h, --help             Show this help.
   -V, --version          Show the version.

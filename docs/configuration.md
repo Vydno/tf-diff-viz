@@ -23,7 +23,7 @@ Three actions, used together or separately:
 | `out-dir` | `tf-diff-viz-report` | Where `index.html` and `tf-diff-viz.json` are written. |
 | `report-url` | | Public URL of this report, used as the check run target. |
 | `title` | `Terraform plan` | Report and job summary heading. |
-| `theme` | `terraform` | Colour theme the HTML report opens with: `terraform`, `github` or `aws`. The reader can switch in the page. |
+| `theme` | `github` | Colour theme the HTML report opens with: `github`, `terraform` or `aws`. The reader can switch in the page. |
 | `check` | `true` | Publish a check run. Needs `checks: write`. |
 | `check-name` | `terraform plan (<label>)` | Check run name. Use this in branch protection rules. |
 | `fail-on` | `error` | `none`, `error`, `destroy` or `changes`. See [security.md](security.md). |
@@ -64,7 +64,7 @@ Three actions, used together or separately:
 | `out-dir` | `tf-diff-viz-site` | Where the combined report is written. |
 | `base-url` | | Public URL of the published directory. |
 | `title` | `Terraform plan` | Heading. |
-| `theme` | `terraform` | Colour theme the HTML report opens with: `terraform`, `github` or `aws`. |
+| `theme` | `github` | Colour theme the HTML report opens with: `github`, `terraform` or `aws`. |
 | `comment` | `upsert` | `upsert` edits one sticky comment, `recreate` re-posts it at the bottom, `new` always adds one, `none` disables it. |
 | `marker` | `tf-diff-viz` | Hidden marker identifying the sticky comment. Change it to run two independent reports on one pull request. |
 | `expected-workspaces` | | Newline or comma separated names that must report. Missing ones are called out and fail the check. |

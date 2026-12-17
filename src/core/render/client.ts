@@ -158,8 +158,8 @@ export const CLIENT_SOURCE = String.raw`
     return out.length === 0 ? "all" : out.join(" ");
   }
 
-  // A pill adds its action to the filter or takes it out again; with none
-  // left, everything shows.
+  // An action's count adds the action to the filter or takes it out again;
+  // with none left, everything shows.
   function toggleFilter(filter, action) {
     var list = !filter || filter === "all" ? [] : filter.split(" ");
     var out = [];
@@ -244,11 +244,13 @@ export const CLIENT_SOURCE = String.raw`
   function setFilter(section, filter) {
     section.setAttribute("data-filter", filter);
     var panel = changesPanel(section);
-    var pills = panel ? panel.querySelectorAll(".pill") : [];
+    // The action filters are the counts under the workspace title: pressed
+    // for the actions the filter shows, whichever tab is open.
+    var chips = section.querySelectorAll(".stats button[data-filter]");
     var i;
-    for (i = 0; i < pills.length; i++) {
-      var on = hasToken(filter, pills[i].getAttribute("data-filter"));
-      pills[i].setAttribute("aria-pressed", on ? "true" : "false");
+    for (i = 0; i < chips.length; i++) {
+      var on = hasToken(filter, chips[i].getAttribute("data-filter"));
+      chips[i].setAttribute("aria-pressed", on ? "true" : "false");
     }
     // The List button of the repeated change being listed stays pressed, and
     // the toolbar names that change in the words of its row.
@@ -522,16 +524,12 @@ export const CLIENT_SOURCE = String.raw`
   function setLevel(st, level) {
     st.level = level;
     pressOnly(st.panel, "data-level", level);
-    var expand = st.panel.querySelector(".js-expand");
-    if (expand) {
-      var all = level === "attributes";
-      expand.setAttribute("data-state", all ? "open" : "closed");
-      expand.textContent = all ? "Collapse all" : "Expand all";
-    }
   }
 
   // Expand to: every fold of the current grouping, filtered or not, so the
-  // level still holds once the filter is cleared.
+  // level still holds once the filter is cleared. Attributes opens every
+  // fold and nested block; Modules closes every fold and puts the nested
+  // blocks back as they arrived.
   function applyLevel(section, level) {
     var st = stateOf(section);
     var root = st.alt || st.tree;
@@ -557,17 +555,6 @@ export const CLIENT_SOURCE = String.raw`
       var open = all || !blocks[i].classList.contains("nb-c");
       if (blocks[i].open !== open) blocks[i].open = open;
     }
-  }
-
-  // Expand all / Collapse all: the extremes of Expand to, for what is visible.
-  function expandAll(section, open) {
-    var st = stateOf(section);
-    var root = st.alt || st.tree;
-    if (!root) return;
-    var items = root.querySelectorAll(".grp:not([hidden]), .res:not([hidden])");
-    for (var i = 0; i < items.length; i++) items[i].open = open;
-    setBlocks(root.querySelectorAll(".res:not([hidden]) details.nb"), open);
-    setLevel(st, open ? "attributes" : "modules");
   }
 
   /* ---------- section tabs ---------- */
@@ -674,6 +661,71 @@ export const CLIENT_SOURCE = String.raw`
     tabs[next].click();
   }
 
+  /* ---------- the counts under the workspace title ---------- */
+
+  // The page draws the counts as text and marks those that can act: an
+  // action the Changes list holds, and reads when the Data reads tab exists.
+  // Those become buttons here, so a page without the script shows text and
+  // no control that does nothing.
+  function statButton(stat, name) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = stat.className;
+    var keys = ["data-filter", "data-open-tab"];
+    for (var i = 0; i < keys.length; i++) {
+      if (stat.hasAttribute(keys[i])) button.setAttribute(keys[i], stat.getAttribute(keys[i]));
+    }
+    while (stat.firstChild) button.appendChild(stat.firstChild);
+    // The parts sit apart by layout alone, and the glyph reads as noise: the
+    // name spells out the count, the verb and what a click does.
+    button.setAttribute("aria-label", name);
+    stat.parentNode.replaceChild(button, stat);
+    return button;
+  }
+
+  // "32 to add": the count and its verb, as the page shows them.
+  function statText(stat) {
+    var count = stat.querySelector("b");
+    var verb = count ? count.nextElementSibling : null;
+    return (count ? count.textContent : "") + " " + (verb ? verb.textContent : "");
+  }
+
+  // An action's count toggles that action in the Changes filter, with the
+  // tokens toggleFilter keeps, so it combines with search, List, Show only
+  // these and the other counts. From another tab it opens
+  // Changes filtered to the action, leaving it in if it already was.
+  // "to read" opens the Data reads tab.
+  function wireStats(section) {
+    var stats = section.querySelectorAll(".stats .stat[data-filter], .stats .stat[data-open-tab]");
+    for (var i = 0; i < stats.length; i++) {
+      var tabName = stats[i].getAttribute("data-open-tab");
+      if (tabName) {
+        var tab = findTab(section, tabName);
+        if (!tab) continue;
+        var label = tab.firstChild && tab.firstChild.nodeType === 3 ? tab.firstChild.nodeValue : tabName;
+        var opener = statButton(stats[i], statText(stats[i]) + ": open the " + label + " tab");
+        opener.addEventListener("click", function (event) {
+          selectTab(section, event.currentTarget.getAttribute("data-open-tab"));
+          writeHash(section);
+        });
+        continue;
+      }
+      var chip = statButton(stats[i], statText(stats[i]) + ": show only these");
+      var on = hasToken(section.getAttribute("data-filter"), chip.getAttribute("data-filter"));
+      chip.setAttribute("aria-pressed", on ? "true" : "false");
+      chip.addEventListener("click", function (event) {
+        var value = event.currentTarget.getAttribute("data-filter");
+        var filter = section.getAttribute("data-filter") || "all";
+        if (currentTab(section) !== "changes") {
+          selectTab(section, "changes");
+          writeHash(section);
+          if (hasToken(filter, value)) return;
+        }
+        setFilter(section, toggleFilter(filter, value));
+      });
+    }
+  }
+
   function wireSection(section) {
     var panel = changesPanel(section);
     var input = panel ? panel.querySelector(".search") : null;
@@ -684,13 +736,7 @@ export const CLIENT_SOURCE = String.raw`
       });
     }
 
-    var pills = panel ? panel.querySelectorAll(".pill") : [];
-    for (var i = 0; i < pills.length; i++) {
-      pills[i].addEventListener("click", function (event) {
-        var value = event.currentTarget.getAttribute("data-filter");
-        setFilter(section, toggleFilter(section.getAttribute("data-filter") || "all", value));
-      });
-    }
+    wireStats(section);
 
     var modes = panel ? panel.querySelectorAll("[data-group]") : [];
     for (var m = 0; m < modes.length; m++) {
@@ -713,13 +759,6 @@ export const CLIENT_SOURCE = String.raw`
         writeHash(section);
       });
       tabs[t].addEventListener("keydown", function (event) { onTabKey(section, event); });
-    }
-
-    var expand = panel ? panel.querySelector(".js-expand") : null;
-    if (expand) {
-      expand.addEventListener("click", function () {
-        expandAll(section, expand.getAttribute("data-state") !== "open");
-      });
     }
 
     // Fold repeated changes: one class on the panel hides every marked row

@@ -83,7 +83,7 @@ tf-diff-viz --run --bin tofu --open
 | `--base-modules <path>` | | The same file from a run on the base branch, to compare versions with. Needs `--modules` |
 | `--repeat-threshold <n>` | `5` | An attribute change made identically to at least this many updated or replaced resources is listed once under Repeated changes and folded out of the cards of updates; `0` turns it off |
 | `--title <text>` | `Terraform plan` | Report heading |
-| `--theme <name>` | `terraform` | Colour theme the report opens with: `terraform`, `github` or `aws` |
+| `--theme <name>` | `github` | Colour theme the report opens with: `github`, `terraform` or `aws` |
 | `-q, --quiet` | off | Print only the output path, for scripting |
 
 ```bash
@@ -191,14 +191,19 @@ is always there. A link of the form `#<workspace>/<tab>` opens that tab.
 
 **Changes** is the plan itself, folded by module, then resource type, then
 resource. *Group by* regroups it by type, by action or not at all; *Expand to*
-opens every fold down to modules, types, resources or attributes. The sidebar
+opens every fold down to modules, types, resources or attributes, and
+*Modules* closes them all. The sidebar
 outlines the workspace's modules and types, with counts of destroys and replaces
 on those that have them; it is shown even when there is only one workspace. A
 banner above the changes links the first three destroys and replaces by address
 and has a *Show only these* button that filters the view down to them. Destroys
 and replaces are open on arrival when there are at most 10 of them; with more,
-their cards start closed. Search covers addresses and attribute values, and
-filters work per action. Short values show inline; embedded JSON documents such
+their cards start closed. Search covers addresses and attribute values. The
+counts under the workspace title (*2 to add*, *1 to destroy*, …) are the
+action filters: a click shows only that action, more clicks add actions, and a
+second click on one takes it out again; from another tab a click opens
+*Changes* filtered to it. *N to read* opens *Data reads*, and a count of 0 does
+nothing. Without the script the counts are plain text. Short values show inline; embedded JSON documents such
 as IAM policies are pretty printed, and shell scripts keep their line breaks
 instead of showing `\n`.
 
@@ -253,7 +258,7 @@ Review state is for keeping your place in a long plan. Each card has a
 *Reviewed* box at the end of its row; each module has *Mark module reviewed*;
 the line under the workspace title counts what is done and has *Mark plan
 reviewed*. Marking a module or the plan asks to confirm when it would mark a
-destroy or replace that is not reviewed yet. While a search, pill, *List* or
+destroy or replace that is not reviewed yet. While a search, action count, *List* or
 *Show only these* filter is on, both mark only the cards it shows, and the
 button says so (*Mark 3 shown reviewed*); a module turns *✓ Reviewed* only
 once all its cards are, and clicking that clears the whole module. A repeated
