@@ -391,17 +391,28 @@ ${K.text()}
     return parts.join(" ");
   }
 
+  // The counts under the workspace title say what the reader is looking at:
+  // an action is pressed while the Changes tab shows it, and a count that
+  // opens a tab is pressed while that tab is open. Only one of the two can
+  // hold, so a filter left behind on Changes does not read as the view.
+  function syncStats(section) {
+    var tab = currentTab(section);
+    var filter = section.getAttribute("data-filter") || "all";
+    var stats = section.querySelectorAll(".stats button.stat");
+    for (var i = 0; i < stats.length; i++) {
+      var opens = stats[i].getAttribute("data-open-tab");
+      var on = opens
+        ? tab === opens
+        : tab === DEFAULT_TAB && hasToken(filter, stats[i].getAttribute("data-filter"));
+      stats[i].setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  }
+
   function setFilter(section, filter) {
     section.setAttribute("data-filter", filter);
     var panel = changesPanel(section);
-    // The action filters are the counts under the workspace title: pressed
-    // for the actions the filter shows, whichever tab is open.
-    var chips = section.querySelectorAll(".stats button[data-filter]");
     var i;
-    for (i = 0; i < chips.length; i++) {
-      var on = hasToken(filter, chips[i].getAttribute("data-filter"));
-      chips[i].setAttribute("aria-pressed", on ? "true" : "false");
-    }
+    syncStats(section);
     // The List button of the repeated change being listed stays pressed, and
     // the toolbar names that change in the words of its row.
     var rep = filterRep(filter);
@@ -756,6 +767,7 @@ ${K.text()}
       panels[i].hidden = panels[i].getAttribute("data-panel") !== wanted;
     }
     revealTab(chosen);
+    syncStats(section);
     return wanted;
   }
 
@@ -861,8 +873,6 @@ ${K.text()}
         continue;
       }
       var chip = statButton(stats[i], statText(stats[i]) + ": show only these");
-      var on = hasToken(section.getAttribute("data-filter"), chip.getAttribute("data-filter"));
-      chip.setAttribute("aria-pressed", on ? "true" : "false");
       chip.addEventListener("click", function (event) {
         var value = event.currentTarget.getAttribute("data-filter");
         var filter = section.getAttribute("data-filter") || "all";
@@ -874,6 +884,7 @@ ${K.text()}
         setFilter(section, toggleFilter(filter, value));
       });
     }
+    syncStats(section);
   }
 
   function wireSection(section) {
