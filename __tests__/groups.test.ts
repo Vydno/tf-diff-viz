@@ -413,11 +413,12 @@ describe("rendered counts agree", () => {
     expect(leaves).toHaveLength(chunks(panel, '<details class="grp grp-type"').length);
     expect(sum(leaves)).toBe(cardTotal);
 
-    const pills: ActionCounts = {};
-    for (const [, action, n] of panel.matchAll(/class="pill" data-filter="(\w+)"[^>]*>[^<]*<span class="n">(\d+)</g)) {
-      pills[action ?? ""] = Number(n);
+    // The counts under the title that filter Changes: one per action it lists.
+    const chips: ActionCounts = {};
+    for (const [, action, n] of html.matchAll(/<div class="stat stat-\w+" data-filter="(\w+)"><span class="glyph">[^<]*<\/span><b>(\d+)</g)) {
+      chips[action ?? ""] = Number(n);
     }
-    expect(pills).toEqual(cards);
+    expect(chips).toEqual(cards);
   });
 });
 

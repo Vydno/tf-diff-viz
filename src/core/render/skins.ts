@@ -9,7 +9,7 @@
 
 export const SKINS = ["terraform", "github", "aws"] as const;
 export type Skin = (typeof SKINS)[number];
-export const DEFAULT_SKIN: Skin = "terraform";
+export const DEFAULT_SKIN: Skin = "github";
 
 export const SKIN_LABELS: Record<Skin, string> = {
   terraform: "Terraform",
@@ -67,6 +67,8 @@ const TERRAFORM_LIGHT: Palette = {
   "replace-bg": "#f9f2ff",
   "read-bg": "#f2f8ff",
   "forget-bg": "#f1f2f3",
+  "rep-bg": "#fafafa",
+  "rep-border": "#b1b2b7",
   "topbar-bg": "#0c0c0e",
   "topbar-text": "#efeff1",
   "topbar-muted": "#b2b6bd",
@@ -110,6 +112,8 @@ const TERRAFORM_DARK: Palette = {
   "replace-bg": "rgba(193, 139, 255, 0.12)",
   "read-bg": "rgba(106, 169, 255, 0.12)",
   "forget-bg": "rgba(140, 144, 156, 0.16)",
+  "rep-bg": "#0d0e12",
+  "rep-border": "#656a76",
   "topbar-bg": "#000000",
   "topbar-border": "#373a42",
   "topbar-link": "#6aa9ff",
@@ -147,6 +151,8 @@ const GITHUB_LIGHT: Palette = {
   "replace-bg": "#fbefff",
   "read-bg": "#ddf4ff",
   "forget-bg": "#f6f8fa",
+  "rep-bg": "#f6f8fa",
+  "rep-border": "#afb8c1",
   "topbar-bg": "#f6f8fa",
   "topbar-text": "#1f2328",
   "topbar-muted": "#59636e",
@@ -187,6 +193,8 @@ const GITHUB_DARK: Palette = {
   "replace-bg": "rgba(171, 125, 248, 0.15)",
   "read-bg": "rgba(56, 139, 253, 0.15)",
   "forget-bg": "rgba(101, 108, 118, 0.2)",
+  "rep-bg": "#010409",
+  "rep-border": "#3d444d",
   "topbar-bg": "#010409",
   "topbar-text": "#f0f6fc",
   "topbar-muted": "#9198a1",
@@ -227,6 +235,8 @@ const AWS_LIGHT: Palette = {
   "replace-bg": "#f7f0ff",
   "read-bg": "#f0fbff",
   "forget-bg": "#f3f3f7",
+  "rep-bg": "#f6f6f9",
+  "rep-border": "#b4b4bb",
   "topbar-bg": "#161d26",
   "topbar-text": "#dedee3",
   "topbar-muted": "#a4a4ad",
@@ -269,6 +279,8 @@ const AWS_DARK: Palette = {
   "replace-bg": "rgba(191, 128, 255, 0.12)",
   "read-bg": "rgba(66, 180, 255, 0.12)",
   "forget-bg": "rgba(164, 164, 173, 0.12)",
+  "rep-bg": "#0f141a",
+  "rep-border": "#656871",
   "topbar-bg": "#0f141a",
 };
 
@@ -326,6 +338,7 @@ const GITHUB_LAYOUT = String.raw`
 [data-skin="github"] .pill, [data-skin="github"] .icon-btn { border-radius: 6px; background: var(--surface-alt); color: var(--text); font-weight: 500; }
 [data-skin="github"] .pill:hover, [data-skin="github"] .icon-btn:hover { border-color: var(--border-strong); }
 [data-skin="github"] .pill[aria-pressed="true"] { background: var(--read-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+[data-skin="github"] button.stat[aria-pressed="true"] { background: var(--read-bg); color: var(--accent); }
 /* Faint text on a row measures 4.27:1 in the light theme here; muted keeps 4.5:1. */
 [data-skin="github"] .res .kind { color: var(--text-muted); }
 [data-skin="github"] .banner { border-left-width: 1px; border-color: rgba(212, 167, 44, 0.4); }
@@ -337,8 +350,12 @@ const GITHUB_LAYOUT = String.raw`
 [data-skin="github"] .ws-link.active { background: rgba(129, 139, 152, 0.1); border-color: transparent; box-shadow: none; }
 [data-skin="github"] .ws-link.active::before { content: ""; position: absolute; left: -1px; top: 8px; bottom: 8px; width: 4px; border-radius: 6px; background: var(--accent); }
 [data-skin="github"] .module > h3 { font-family: var(--font-ui); font-size: 14px; color: var(--text); border-bottom: 1px solid var(--border); }
-[data-skin="github"] .grp > summary, [data-skin="github"] .grp > summary:hover,
-[data-skin="github"] .rep-card > summary, [data-skin="github"] .rep-card > summary:hover { background: var(--surface-alt); }
+[data-skin="github"] .grp > summary, [data-skin="github"] .grp > summary:hover { background: var(--surface-alt); }
+[data-skin="github"] .rep-card > summary:hover { background: rgba(129, 139, 152, 0.12); }
+/* On the card's grey ground faint text falls under 4.5:1 in the light theme, and an action
+   colour on its tinted gutter does in both; GitHub draws a diff marker in the text colour. */
+[data-skin="github"] .rep-card { --text-faint: var(--text-muted); }
+[data-skin="github"] .rep-card .dl-g { color: var(--text); }
 [data-skin="github"] .badge { border: none; background: rgba(129, 139, 152, 0.12); color: var(--text); font-weight: 500; border-radius: 2em; }
 [data-skin="github"] .seg { border-radius: 6px; background: var(--surface-alt); }
 [data-skin="github"] .seg button { color: var(--text); font-weight: 500; }
@@ -397,8 +414,11 @@ function block(selector: string, palette: Palette): string {
 /** The custom-property blocks for every theme, light and dark. */
 export function skinStylesheet(): string {
   const blocks: string[] = [];
-  for (const skin of SKINS) {
-    // The default theme is also the fallback for a document with no attribute.
+  // The default theme is also the fallback for a document with no attribute.
+  // `:root` and `[data-skin]` weigh the same, so its block has to come first:
+  // placed after another theme's block, it would override that theme too.
+  const order = [DEFAULT_SKIN, ...SKINS.filter((skin) => skin !== DEFAULT_SKIN)];
+  for (const skin of order) {
     const light = skin === DEFAULT_SKIN ? `:root, [data-skin="${skin}"]` : `[data-skin="${skin}"]`;
     blocks.push(block(light, PALETTES[skin].light));
     blocks.push(block(`[data-skin="${skin}"][data-theme="dark"]`, PALETTES[skin].dark));

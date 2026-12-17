@@ -14,11 +14,30 @@ function aggregate(): AggregateReport {
 }
 
 describe("skins", () => {
-  it("defaults to the terraform theme", () => {
-    expect(DEFAULT_SKIN).toBe("terraform");
-    expect(parseSkin(undefined)).toBe("terraform");
-    expect(parseSkin("")).toBe("terraform");
+  it("defaults to the github theme", () => {
+    expect(DEFAULT_SKIN).toBe("github");
+    expect(parseSkin(undefined)).toBe("github");
+    expect(parseSkin("")).toBe("github");
+    expect(parseSkin(" Terraform ")).toBe("terraform");
     expect(parseSkin(" GitHub ")).toBe("github");
+  });
+
+  it("opens a report with no theme in the github theme", () => {
+    const html = renderHtml(aggregate());
+    expect(html).toMatch(/<html[^>]*data-skin="github"/);
+    expect(html).toContain('<option value="github" selected>GitHub</option>');
+    expect(html).not.toContain('<option value="terraform" selected>');
+  });
+
+  it("makes the github palette the fallback and puts it before the others", () => {
+    const style = /<style>([\s\S]*?)<\/style>/.exec(renderHtml(aggregate(), { theme: "terraform" }))![1]!;
+    expect(style).toContain(':root, [data-skin="github"] {');
+    expect(style).not.toContain(':root, [data-skin="terraform"]');
+    // `:root` weighs as much as `[data-skin="…"]`: the fallback block has to
+    // come first, or it would override the theme blocks before it.
+    const fallback = style.indexOf(':root, [data-skin="github"] {');
+    expect(fallback).toBeLessThan(style.indexOf('[data-skin="terraform"] {'));
+    expect(fallback).toBeLessThan(style.indexOf('[data-skin="aws"] {'));
   });
 
   it("rejects unknown themes", () => {

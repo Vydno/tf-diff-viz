@@ -111,13 +111,15 @@ destroy something cannot be merged until a human agrees.
 **A self-contained HTML report** with a tab per section. *Changes* holds the plan itself,
 folded by module, then resource type, then resource. *Group by* regroups it by
 type, by action or not at all, and *Expand to* opens every fold down to modules,
-types, resources or attributes. A sidebar lists the workspaces and outlines the
+types, resources or attributes (*Modules* closes them all). A sidebar lists the workspaces and outlines the
 current one's modules and types, marking those that destroy or replace; the
 outline is there even for a single workspace. A banner links the first three
 destroys and replaces by address, and *Show only these* narrows the view to them.
 Destroys and replaces are open on arrival when there are at most 10 of them.
-Live search covers addresses and attribute values, alongside filters per
-action, deep links and a light/dark theme. Inside a card, the rows that force
+Live search covers addresses and attribute values, and the counts under the
+workspace title (*2 to add*, *1 to destroy*, …) filter *Changes* by action from
+any tab; *1 to read* opens *Data reads*. There are deep links, three colour
+themes (GitHub, the default, Terraform and AWS) and a light/dark mode. Inside a card, the rows that force
 a replacement come first and values known only after apply come last. A
 replacement states why and in what order, with terraform's reason code and
 this tool's reading of it, and nested blocks fold under their own names. A long value (a
@@ -138,7 +140,7 @@ tab of their own.
 *Review state* keeps track of what you have read. Every card in *Changes* has a
 *Reviewed* box, each module a *Mark module reviewed* button, and the workspace
 a *Mark plan reviewed* one, which asks first while a destroy or replace is still
-unreviewed, as the module button does. With a search, pill or *List* filter on,
+unreviewed, as the module button does. With a search, action or *List* filter on,
 these mark only the cards it shows and say how many (*Mark 3 shown
 reviewed*). A repeated change's *Mark reviewed* covers the resources whose
 every change is that repeated one. Counts show per group, in the outline and in
