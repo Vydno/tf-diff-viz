@@ -350,6 +350,18 @@ describe("Repeated changes card", () => {
     expect(html).toContain(`data-rep-list="0"`);
   });
 
+  it("labels itself a summary of the plan and says what it holds, with the threshold", () => {
+    expect(html).toContain(
+      `<summary class="rep-sum"><span class="chev">▶</span><span class="rep-kicker">Summary</span><span class="rep-title">Repeated changes</span>`,
+    );
+    expect(html).toContain(
+      `<span class="hint rep-hint">Attribute changes made the same way to 5 or more updated or replaced resources, shown once. ` +
+        `The resources stay in the plan below; while Fold repeated changes is on, the cards of updates leave these rows out.</span></summary>`,
+    );
+    const two = render(workspace(tagged(2), 2));
+    expect(two).toContain(`<span class="hint rep-hint">Attribute changes made the same way to 2 or more updated or replaced resources, shown once.`);
+  });
+
   it("agrees with the cards: as many carry the change as the card counts", () => {
     const n = Number(/<span class="rep-n"><b>(\d+)<\/b>/.exec(html)?.[1]);
     expect(count(html, ` data-rep="0"`)).toBe(n);

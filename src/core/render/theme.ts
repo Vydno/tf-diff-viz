@@ -277,6 +277,29 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 .stat-replace .glyph, .stat-replace b { color: var(--replace); }
 .stat-read .glyph, .stat-read b { color: var(--read); }
 .stat-forget .glyph, .stat-forget b { color: var(--forget); }
+/* The counts that can act become buttons once the script runs (wireStats):
+   an action's count filters Changes, "to read" opens Data reads. They look
+   as the text does until hovered or pressed. */
+button.stat {
+  font-family: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: inherit;
+  margin: 0;
+  cursor: pointer;
+}
+button.stat:hover { border-color: var(--border-strong); }
+/* Pressed as a filter pill is: the accent behind the contrast colour, which
+   every part takes, a second ring and a heavier verb. */
+button.stat[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent-contrast);
+}
+button.stat[aria-pressed="true"] .glyph, button.stat[aria-pressed="true"] b { color: inherit; }
+button.stat[aria-pressed="true"] span { font-weight: 600; }
 
 .banner {
   border: 1px solid var(--border);
@@ -563,11 +586,13 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 
 /* ---------- repeated changes ---------- */
 
+/* A view of the plan, not a part of it: a recessed panel with a dashed
+   edge and no header bar, set apart from the solid groups and cards below. */
 .rep-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--rep-bg);
+  border: 1px dashed var(--rep-border);
   border-radius: var(--radius);
-  margin-bottom: 14px;
+  margin-bottom: 24px;
   overflow: hidden;
 }
 .rep-card > summary {
@@ -585,6 +610,13 @@ main { padding: 24px var(--main-pad) 96px; max-width: 1180px; min-width: 0; }
 .rep-card > summary:focus-visible { outline-offset: -2px; }
 .rep-card[open] > summary { border-bottom: 1px solid var(--border); }
 .rep-card[open] > summary > .chev { transform: rotate(90deg); }
+.rep-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
 .rep-title { font-weight: 600; font-size: 13.5px; }
 .rep-cap { margin: 0; padding: 8px 14px; font-size: 12px; color: var(--text-muted); }
 .rep-row {
@@ -1284,8 +1316,8 @@ ${SKIN_LAYOUTS}
      of the screen. Nothing below is sticky here either, so let it scroll away. */
   .topbar { position: static; padding: 10px 14px; gap: 10px; }
   main { padding-top: 16px; }
-  /* The search box plus the filter pills wrap to three rows here; pinning that
-     would permanently cost a quarter of a phone screen. */
+  /* The search box plus Group by and Expand to wrap to several rows here;
+     pinning that would permanently cost a quarter of a phone screen. */
   .toolbar { position: static; margin-bottom: 12px; }
   .ws-head h1 { font-size: 19px; }
   .stat { padding: 6px 11px; font-size: 12px; }

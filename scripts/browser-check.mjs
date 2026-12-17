@@ -320,7 +320,11 @@ function helpers() {
   // The Drift tab of a workspace, and its rows in order.
   const driftPanel = (slug) => section(slug).querySelector('[role="tabpanel"][data-panel="drift"]');
   const driftRows = (slug) => $$(".dr-row", driftPanel(slug));
-  return { $$, section, panel, shown, risky, input, escape, waitFor, ancestorsOpen, emptyGroupsHidden, reviewed, stored, visible, reviewCounts, partlyShown, focusShown, driftPanel, driftRows };
+  // The counts under a workspace's title that filter its Changes: every one,
+  // or one action's.
+  const chips = (slug) => $$(".stats button[data-filter]", section(slug));
+  const chip = (slug, action) => section(slug).querySelector(`.stats button[data-filter="${action}"]`);
+  return { $$, section, panel, shown, risky, input, escape, waitFor, ancestorsOpen, emptyGroupsHidden, reviewed, stored, visible, reviewCounts, partlyShown, focusShown, driftPanel, driftRows, chips, chip };
 }
 
 /** Run `fn(h, arg)` in the page; it returns a list of failures. */
@@ -444,33 +448,36 @@ try {
         if (h.$$("details.nb", root).some((b) => b.open !== (level === "attributes" || !b.classList.contains("nb-c")))) out.push(`${mode}/${level}: nested blocks`);
       }
     }
+    // Expand to stands in for the Expand all / Collapse all button the
+    // toolbar had: Attributes opens every fold, Modules closes every one.
+    if (panel.querySelector(".js-expand") || h.$$(".toolbar button", panel).some((b) => /(Expand|Collapse) all/.test(b.textContent))) out.push("the toolbar still has Expand all");
     panel.querySelector('[data-group="module"]').click();
-    const expand = panel.querySelector(".js-expand");
-    if (expand.textContent !== "Collapse all") out.push(`expand button reads ${expand.textContent} at attributes level`);
-    expand.click();
-    if (h.$$(".grp, .res", panel).some((d) => d.open)) out.push("Collapse all left a fold open");
+    panel.querySelector('[data-level="attributes"]').click();
+    if (h.$$(".grp, .res, details.nb", panel).some((d) => !d.open)) out.push("Attributes left a fold closed");
+    panel.querySelector('[data-level="modules"]').click();
+    if (h.$$(".grp, .res", panel).some((d) => d.open)) out.push("Modules left a fold open");
+    if (panel.querySelector('[data-level="modules"]').getAttribute("aria-pressed") !== "true") out.push("Modules not pressed");
     return out;
   }, BIG);
 
   await open(`#long-values/changes`);
-  await check("Expand all opens nested blocks of any size, and Collapse all closes them back as they arrived", (h, slug) => {
+  await check("Expand to: Attributes opens nested blocks of any size, and Modules puts them back as they arrived", (h, slug) => {
     const out = [];
     const panel = h.panel(slug);
     const blocks = h.$$("details.nb", panel);
     const closed = blocks.filter((b) => b.classList.contains("nb-c"));
     if (closed.length === 0) out.push("no block arrives closed");
     if (closed.some((b) => b.open) || blocks.some((b) => !b.open && !b.classList.contains("nb-c"))) out.push("blocks did not arrive as marked");
-    const expand = panel.querySelector(".js-expand");
-    expand.click();
-    if (blocks.some((b) => !b.open)) out.push(`Expand all left ${blocks.filter((b) => !b.open).length} blocks closed`);
-    expand.click();
-    if (closed.some((b) => b.open)) out.push("Collapse all left a block open that arrived closed");
-    if (blocks.some((b) => !b.open && !b.classList.contains("nb-c"))) out.push("Collapse all closed a block that arrived open");
+    panel.querySelector('[data-level="attributes"]').click();
+    if (blocks.some((b) => !b.open)) out.push(`Attributes left ${blocks.filter((b) => !b.open).length} blocks closed`);
+    panel.querySelector('[data-level="modules"]').click();
+    if (closed.some((b) => b.open)) out.push("Modules left a block open that arrived closed");
+    if (blocks.some((b) => !b.open && !b.classList.contains("nb-c"))) out.push("Modules closed a block that arrived open");
     return out;
   }, "long-values");
 
   await open();
-  await check("search and pills hide empty groups", (h, slug) => {
+  await check("search and the action counts hide empty groups, and combine", (h, slug) => {
     const out = [];
     const panel = h.panel(slug);
     const search = panel.querySelector(".search");
@@ -488,19 +495,31 @@ try {
     if (getComputedStyle(panel.querySelector(".no-results")).display === "none") out.push("search: no 'no results' message");
     h.escape(search);
     if (search.value !== "" || visible().length !== cards.length) out.push("Escape did not clear the search");
+    if (h.chips(slug).length < 4) out.push(`${h.chips(slug).length} counts filter Changes`);
     for (const mode of ["module", "type"]) {
       panel.querySelector(`[data-group="${mode}"]`).click();
-      for (const pill of h.$$(".pill", panel)) {
-        const action = pill.getAttribute("data-filter");
-        pill.click();
-        const n = Number(pill.querySelector(".n").textContent);
-        if (pill.getAttribute("aria-pressed") !== "true") out.push(`${mode}/${action}: pill not pressed`);
-        if (visible().length !== n || visible().some((c) => c.getAttribute("data-action") !== action)) out.push(`${mode}/${action}: ${visible().length} shown, pill says ${n}`);
+      for (const chip of h.chips(slug)) {
+        const action = chip.getAttribute("data-filter");
+        chip.click();
+        const n = Number(chip.querySelector("b").textContent);
+        if (chip.getAttribute("aria-pressed") !== "true") out.push(`${mode}/${action}: count not pressed`);
+        if (h.chips(slug).filter((c) => c.getAttribute("aria-pressed") === "true").length !== 1) out.push(`${mode}/${action}: another count pressed`);
+        if (visible().length !== n || visible().some((c) => c.getAttribute("data-action") !== action)) out.push(`${mode}/${action}: ${visible().length} shown, count says ${n}`);
         if (!h.emptyGroupsHidden(panel)) out.push(`${mode}/${action}: group visibility`);
-        pill.click();
+        chip.click();
       }
-      if (visible().length !== cards.length) out.push(`${mode}: pills did not reset`);
+      if (visible().length !== cards.length || h.chips(slug).some((c) => c.getAttribute("aria-pressed") !== "false")) out.push(`${mode}: counts did not reset`);
     }
+    // Search and a count combine: both have to pass.
+    const action = h.chips(slug)[0].getAttribute("data-filter");
+    const word = cards.find((c) => c.getAttribute("data-action") === action).querySelector(".addr").textContent.split(".")[0].toLowerCase();
+    h.input(search, word);
+    h.chip(slug, action).click();
+    const both = cards.filter((c) => c.getAttribute("data-action") === action && (c.getAttribute("data-search") ?? "").includes(word));
+    if (visible().length !== both.length || both.length === 0) out.push(`search and ${action}: ${visible().length} shown, ${both.length} pass both`);
+    h.escape(search);
+    if (visible().length !== cards.filter((c) => c.getAttribute("data-action") === action).length) out.push(`Escape took ${action} off too`);
+    h.chip(slug, action).click();
     return out;
   }, BIG);
 
@@ -518,6 +537,9 @@ try {
     if (section.getAttribute("data-filter") !== "delete replace") out.push(`filter ${section.getAttribute("data-filter")}`);
     if (panel.querySelector(".search").value !== "") out.push("search not cleared");
     if (!h.emptyGroupsHidden(panel)) out.push("group visibility");
+    // The counts show the filter it set.
+    const pressed = h.chips(slug).filter((c) => c.getAttribute("aria-pressed") === "true").map((c) => c.getAttribute("data-filter"));
+    if (pressed.join(" ") !== "replace delete") out.push(`counts pressed: ${pressed.join(" ")}`);
     for (const link of h.$$(".risk-link", section)) {
       const card = document.getElementById(decodeURIComponent(link.getAttribute("href").split("/").pop()));
       link.click();
@@ -526,6 +548,87 @@ try {
     }
     return out;
   }, BIG);
+
+  /* ---------- the counts under the title: Changes filters ---------- */
+
+  await open(`#${BIG}/outputs`);
+  await check("counts: buttons that act, named and pressed with the filter; zeros stay text", (h, slug) => {
+    const out = [];
+    const section = h.section(slug);
+    const stats = section.querySelector(".stats");
+    const tabs = section.querySelector(".tabs");
+    for (const chip of h.chips(slug)) {
+      const n = chip.querySelector("b").textContent;
+      const verb = chip.querySelector("b").nextElementSibling.textContent;
+      if (chip.type !== "button" || chip.getAttribute("aria-label") !== `${n} ${verb}: show only these`) out.push(`${chip.getAttribute("data-filter")}: "${chip.getAttribute("aria-label")}"`);
+      if (chip.getAttribute("aria-pressed") !== "false") out.push(`${chip.getAttribute("data-filter")} pressed on arrival`);
+    }
+    // Every count of a listed action is a control; a zero is not one.
+    for (const stat of h.$$(".stat", stats)) {
+      const zero = stat.querySelector("b").textContent === "0";
+      if (zero && (stat.tagName === "BUTTON" || stat.tabIndex >= 0 || stat.hasAttribute("data-filter"))) out.push(`${stat.className}: a zero acts`);
+      if (!zero && !stat.classList.contains("stat-read") && stat.tagName !== "BUTTON") out.push(`${stat.className}: not a button`);
+    }
+    if (!h.$$(".stat.is-zero", document).length) out.push("no zero count on the page to check");
+    // Before the tabs in the tab order.
+    if (!(stats.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING)) out.push("the counts come after the tabs");
+    return out;
+  }, BIG);
+  await check("counts: from another tab, one opens Changes filtered to it", (h, slug) => {
+    const out = [];
+    const section = h.section(slug);
+    const panel = h.panel(slug);
+    if (!h.shown(section.querySelector('[data-panel="outputs"]')) || h.shown(panel)) out.push("Outputs not the open tab");
+    const chip = h.chip(slug, "delete");
+    chip.click();
+    const shown = h.$$(".res", panel).filter((c) => !c.hidden);
+    if (!h.shown(panel) || section.querySelector('[role="tab"][aria-selected="true"]').getAttribute("data-tab") !== "changes") out.push("Changes not opened");
+    if (location.hash !== `#${encodeURIComponent(slug)}/changes`) out.push(`hash ${location.hash}`);
+    if (section.getAttribute("data-filter") !== "delete" || chip.getAttribute("aria-pressed") !== "true") out.push(`filter ${section.getAttribute("data-filter")}`);
+    if (shown.length !== Number(chip.querySelector("b").textContent) || shown.some((c) => c.getAttribute("data-action") !== "delete")) out.push(`${shown.length} shown`);
+    // From another tab again, a count already on stays on.
+    section.querySelector('[role="tab"][data-tab="outputs"]').click();
+    chip.click();
+    if (!h.shown(panel) || section.getAttribute("data-filter") !== "delete" || chip.getAttribute("aria-pressed") !== "true") out.push(`second visit: ${section.getAttribute("data-filter")}`);
+    // On Changes it toggles, as a pill did.
+    h.chip(slug, "replace").click();
+    if (section.getAttribute("data-filter") !== "delete replace") out.push(`with replace: ${section.getAttribute("data-filter")}`);
+    chip.click();
+    h.chip(slug, "replace").click();
+    if (section.getAttribute("data-filter") !== "all" || h.chips(slug).some((c) => c.getAttribute("aria-pressed") !== "false")) out.push(`toggled off: ${section.getAttribute("data-filter")}`);
+    return out;
+  }, BIG);
+  // With real input: a mouse click, then the keyboard.
+  await clickOn((h, slug) => h.chip(slug, "create"), BIG);
+  await check("counts: a real click presses one", (h, slug) => (h.chip(slug, "create").getAttribute("aria-pressed") === "true" ? [] : ["not pressed"]), BIG);
+  await evaluate((h, slug) => {
+    h.chip(slug, "create").focus();
+    return [];
+  }, BIG);
+  await key("Enter", "Enter", 13, "\r");
+  await check("counts: Enter on a focused one lets it go, focus stays on it", (h, slug) => {
+    const chip = h.chip(slug, "create");
+    const out = chip.getAttribute("aria-pressed") === "false" ? [] : ["still pressed"];
+    if (document.activeElement !== chip) out.push("focus moved");
+    return out;
+  }, BIG);
+
+  await open(`#${SMALL}/changes`);
+  await check("counts: to read opens the Data reads tab", (h, slug) => {
+    const out = [];
+    const section = h.section(slug);
+    const read = section.querySelector(".stats .stat-read");
+    if (!read || read.tagName !== "BUTTON" || read.hasAttribute("aria-pressed")) return ["to read is not a plain button"];
+    const n = read.querySelector("b").textContent;
+    if (read.getAttribute("aria-label") !== `${n} to read: open the Data reads tab`) out.push(`named "${read.getAttribute("aria-label")}"`);
+    const tab = section.querySelector('[role="tab"][data-tab="data-reads"]');
+    if (tab.querySelector(".n").textContent !== n) out.push(`tab counts ${tab.querySelector(".n").textContent}, the count ${n}`);
+    read.click();
+    if (tab.getAttribute("aria-selected") !== "true" || !h.shown(section.querySelector('[data-panel="data-reads"]'))) out.push("Data reads not opened");
+    if (location.hash !== `#${encodeURIComponent(slug)}/data-reads`) out.push(`hash ${location.hash}`);
+    if (section.getAttribute("data-filter") !== "all") out.push(`filter ${section.getAttribute("data-filter")}`);
+    return out;
+  }, SMALL);
 
   await open();
   await check("outline: a click opens and shows its group, from any view", (h, slug) => {
@@ -545,12 +648,13 @@ try {
     panel.querySelector('[data-group="type"]').click();
     follow(links[1], "type view");
     if (panel.querySelector(".tree-alt")) out.push("type view: not regrouped by module");
-    const pill = h.$$(".pill", panel).find((p) => !h.$$(".res", document.getElementById(links[0].getAttribute("data-target"))).some((c) => c.getAttribute("data-action") === p.getAttribute("data-filter")));
-    if (pill) {
-      pill.click();
-      follow(links[0], "filtered view");
-      if (h.section(slug).getAttribute("data-filter") !== "all") out.push("filtered view: filter kept while it hides the target");
-    }
+    const chip = h.chips(slug).find((p) => !h.$$(".res", document.getElementById(links[0].getAttribute("data-target"))).some((c) => c.getAttribute("data-action") === p.getAttribute("data-filter")));
+    if (!chip) return [...out, "no count that hides the first group"];
+    chip.click();
+    follow(links[0], "filtered view");
+    if (h.section(slug).getAttribute("data-filter") !== "all") out.push("filtered view: filter kept while it hides the target");
+    // Clearing the filter lets go of the count that set it.
+    if (chip.getAttribute("aria-pressed") !== "false") out.push("filtered view: the count stays pressed once the filter is cleared");
     return out;
   }, BIG);
 
@@ -598,7 +702,7 @@ try {
   }, BIG);
 
   await open();
-  await check("repeated changes: fold toggle, List, pills and Clear", (h, slug) => {
+  await check("repeated changes: fold toggle, List, action counts and Clear", (h, slug) => {
     const out = [];
     const section = h.section(slug);
     const panel = h.panel(slug);
@@ -644,17 +748,24 @@ try {
         const label = active.querySelector(".rep-active-what");
         if (active.hidden || bare(label) !== bare(row.querySelector(".rep-line .dl-body"))) out.push(`${where}: active label "${label.textContent}"`);
 
-        // A pill narrows the listed resources by action and keeps the list.
+        // An action's count narrows the listed resources and keeps the list.
         const action = visible()[0].getAttribute("data-action");
-        const pill = panel.querySelector(`.pill[data-filter="${action}"]`);
-        pill.click();
+        const chip = h.chip(slug, action);
+        chip.click();
         const both = cards.filter((c) => has(c) && c.getAttribute("data-action") === action).length;
-        if (visible().length !== both || active.hidden) out.push(`${where}: pill ${action} shows ${visible().length}, want ${both}`);
-        // List again takes the change out and keeps the pill.
+        if (visible().length !== both || active.hidden) out.push(`${where}: count ${action} shows ${visible().length}, want ${both}`);
+        // List again takes the change out and keeps the count.
         list.click();
         if (section.getAttribute("data-filter") !== action || !active.hidden || list.getAttribute("aria-pressed") !== "false") out.push(`${where}: second List click left ${section.getAttribute("data-filter")}`);
-        pill.click();
-        // Clear, from the toolbar, drops the list alone.
+        // List replaces the filter, as Show only these does: the count lets go.
+        list.click();
+        if (section.getAttribute("data-filter") !== `rep:${rep}` || chip.getAttribute("aria-pressed") !== "false") out.push(`${where}: List over a count left ${section.getAttribute("data-filter")}`);
+        // Clear, from the toolbar, drops the list alone: the count stays pressed.
+        chip.click();
+        panel.querySelector(".js-rep-clear").click();
+        if (section.getAttribute("data-filter") !== action || !active.hidden || chip.getAttribute("aria-pressed") !== "true") out.push(`${where}: Clear left ${section.getAttribute("data-filter")}, count pressed ${chip.getAttribute("aria-pressed")}`);
+        chip.click();
+        // And with no count pressed, Clear leaves everything shown.
         list.click();
         panel.querySelector(".js-rep-clear").click();
         if (section.getAttribute("data-filter") !== "all" || !active.hidden || visible().length !== cards.length) out.push(`${where}: Clear left ${section.getAttribute("data-filter")}, ${visible().length} shown`);
@@ -1139,10 +1250,10 @@ try {
     const asked = [];
     let answer = false;
     window.confirm = (text) => { asked.push(text); return answer; };
-    const pill = p.querySelector('.pill[data-filter="delete"]');
-    pill.click();
+    const chip = h.chip(slug, "delete");
+    chip.click();
     const mod = h.partlyShown(p);
-    if (!mod) return ["the destroy pill leaves no module partly shown"];
+    if (!mod) return ["the destroy count leaves no module partly shown"];
     const cards = h.$$(".res", mod);
     const shown = cards.filter((c) => !c.hidden);
     const btn = mod.querySelector(":scope > summary .rv-mod");
@@ -1170,14 +1281,14 @@ try {
     if (got.some((c) => c.hidden)) out.push("plan marked a card the filter hides");
     out.push(...h.reviewCounts(slug).map((f) => `after plan: ${f}`));
     // Clearing a fully reviewed module clears all of it, filter or not.
-    pill.click();
+    chip.click();
     btn.click();
     if (btn.getAttribute("aria-pressed") !== "true") out.push("module not full once marked without a filter");
-    pill.click();
+    chip.click();
     btn.click();
     if (cards.some((c) => c.classList.contains("is-rv"))) out.push("clearing left marks on cards the filter hides");
     out.push(...h.reviewCounts(slug).map((f) => `after clearing: ${f}`));
-    pill.click();
+    chip.click();
     h.section(slug).querySelector(".js-rv-reset").click();
     delete window.confirm;
     return out;
@@ -1188,7 +1299,7 @@ try {
     const p = h.panel(slug);
     window.asked = [];
     window.confirm = (text) => { window.asked.push(text); return false; };
-    p.querySelector('.pill[data-filter="delete"]').click();
+    h.chip(slug, "delete").click();
     const mod = h.partlyShown(p);
     mod.setAttribute("data-probe-v", "1");
     mod.querySelector(":scope > summary").focus();
@@ -1212,7 +1323,7 @@ try {
     const got = h.reviewed(p);
     if (got.length !== shown.length || shown.some((c) => !got.includes(c))) out.push(`${got.length} marked, want the ${shown.length} shown`);
     out.push(...h.reviewCounts(slug));
-    p.querySelector('.pill[data-filter="delete"]').click();
+    h.chip(slug, "delete").click();
     h.section(slug).querySelector(".js-rv-reset").click();
     delete window.confirm;
     return out;
@@ -1647,6 +1758,9 @@ try {
     if (h.$$(".ct").length > 0) out.push("a card bar was drawn");
     const dead = h.$$(".dv-js").filter((el) => getComputedStyle(el).display !== "none");
     if (dead.length > 0) out.push(`${dead.length} script-only controls shown`);
+    // The counts under a title are text: the script makes the buttons.
+    if (h.$$(".stats button, .stats [tabindex], .stats [aria-pressed]").length > 0) out.push("a count is a control without the script");
+    if (h.$$(".stats .stat[data-filter]").length === 0) out.push("no count marked as a filter");
     // Nothing unhides a workspace without the script; show one by hand.
     const section = h.section("long-values");
     section.hidden = false;
@@ -2621,8 +2735,8 @@ try {
           const { data } = await cdp("Page.captureScreenshot", { format: "png" });
           writeFileSync(join(shots, `${skin}-${theme}-${width}.png`), Buffer.from(data, "base64"));
         }
-        // The sticky toolbar keeps to the two rows it had before review
-        // state joined it: search and pills, then the views.
+        // The sticky toolbar keeps to two rows: the search box, then the
+        // views. The action filters are the counts above the tabs.
         if (width === 1440) {
           await check(`toolbar keeps to two rows (${skin}, ${theme})`, async (h, slug) => {
             location.hash = `#${encodeURIComponent(slug)}/changes`;
@@ -2641,11 +2755,14 @@ try {
                 start = y;
               }
             }
-            return rows <= 2 ? [] : [`${rows} rows, ${Math.round(bar.getBoundingClientRect().height)}px tall`];
+            const out = rows <= 2 ? [] : [`${rows} rows, ${Math.round(bar.getBoundingClientRect().height)}px tall`];
+            if (h.$$(".pill, .js-expand", bar).length > 0) out.push("pills or Expand all in the toolbar");
+            return out;
           }, BIG);
-          // Filter pills, pressed or not, label and count: 4.5:1 on what is
+          // Filter pills and the counts that filter Changes, pressed or not,
+          // every part of them: 4.5:1 on what is
           // behind them, alpha and opacity composited.
-          await check(`filter pills and Modules text keep 4.5:1, pressed or not (${skin}, ${theme})`, async (h, slug) => {
+          await check(`filter pills, action counts and Modules text keep 4.5:1, pressed or not (${skin}, ${theme})`, async (h, slug) => {
             const parse = (c) => {
               const p = /rgba?\(([^)]+)\)/.exec(c)[1].split(/[ ,/]+/).filter(Boolean).map(Number);
               return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
@@ -2701,10 +2818,18 @@ try {
             modules.querySelector('[data-mf-f="all"]').click();
             location.hash = `#${encodeURIComponent(slug)}/changes`;
             await h.waitFor(() => h.shown(h.panel(slug)), `${slug} to show`);
-            const pill = h.panel(slug).querySelector(".toolbar .pill");
-            pill.click();
-            measure("changes", h.$$(".toolbar .pill", h.panel(slug)));
-            pill.click();
+            // The counts: glyph, number and verb, one pressed and the rest
+            // not, "to read" among them where the plan reads.
+            const chip = h.chips(slug)[0];
+            chip.click();
+            for (const stat of h.$$(".stats button.stat", h.section(slug))) {
+              const state = stat.getAttribute("aria-pressed") === "true" ? "pressed" : "not pressed";
+              for (const el of stat.querySelectorAll(".glyph, b, span:not(.glyph)")) {
+                const r = ratio(el);
+                if (r < 4.5) out.push(`count ${stat.getAttribute("data-filter") ?? "read"} ${state} "${el.textContent}" ${r.toFixed(2)}:1`);
+              }
+            }
+            chip.click();
             return [...new Set(out)];
           }, BIG);
         }

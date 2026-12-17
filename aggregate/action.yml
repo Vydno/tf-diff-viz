@@ -32,11 +32,11 @@ inputs:
 
   theme:
     description: >-
-      Colour theme the HTML report opens with: `terraform` (HCP Terraform
-      look, the default), `github` or `aws`. All three ship in the file and the
-      reader can switch between them in the page.
+      Colour theme the HTML report opens with: `github` (GitHub look, the
+      default), `terraform` (HCP Terraform look) or `aws`. All three ship in
+      the file and the reader can switch between them in the page.
     required: false
-    default: "terraform"
+    default: "github"
 
   comment:
     description: >-

@@ -461,14 +461,37 @@ describe("section tabs", () => {
     expect(panelOf(html, "data-reads")).toContain("data.aws_ami.ubuntu");
   });
 
-  it("offers no Read filter on the Changes toolbar, since reads have their own tab", () => {
+  it("makes the counts under the title the action filters, and to read the way to Data reads", () => {
     const ws = mixed();
     expect(ws.counts.read).toBeGreaterThan(0);
-    const changes = panelOf(renderHtml(aggregate([ws])), "changes");
-    const filters = [...changes.matchAll(/class="pill" data-filter="([^"]+)"/g)].map((m) => m[1]);
-    expect(filters).toEqual(expect.arrayContaining(["create", "update", "replace", "delete"]));
-    expect(filters).not.toContain("read");
-    expect(changes).not.toContain('data-filter="read"');
+    const html = renderHtml(aggregate([ws]));
+    // Plain text as served: the client makes buttons of the marked ones.
+    expect(html).toContain(
+      `<div class="stats">` +
+        `<div class="stat stat-create" data-filter="create"><span class="glyph">+</span><b>2</b><span>to add</span></div>` +
+        `<div class="stat stat-update" data-filter="update"><span class="glyph">~</span><b>2</b><span>to change</span></div>` +
+        `<div class="stat stat-replace" data-filter="replace"><span class="glyph">±</span><b>1</b><span>to replace</span></div>` +
+        `<div class="stat stat-delete" data-filter="delete"><span class="glyph">-</span><b>1</b><span>to destroy</span></div>` +
+        `<div class="stat stat-forget is-zero"><span class="glyph">⊘</span><b>0</b><span>to forget</span></div>` +
+        `<div class="stat stat-read" data-open-tab="data-reads"><span class="glyph">&lt;=</span><b>1</b><span>to read</span></div>` +
+        `</div>`,
+    );
+    expect(html).not.toContain('data-filter="read"');
+    // The toolbar keeps search and the views: no pills, no Expand all.
+    const changes = panelOf(html, "changes");
+    expect(changes).toContain(`<div class="toolbar"><input type="search" class="search"`);
+    expect(changes).not.toMatch(/class="pills?"|js-expand|Expand all/);
+  });
+
+  it("leaves a count as text when it has nothing to act on", () => {
+    // Reads with no list (a model from before the tab), and creates cut by max-resources.
+    const ws = mixed();
+    const noReads = renderHtml(aggregate([{ ...ws, dataReads: [] }]));
+    expect(noReads).toContain(`<div class="stat stat-read"><span class="glyph">&lt;=</span><b>1</b><span>to read</span></div>`);
+    expect(noReads).not.toContain('data-open-tab="');
+    const cut = renderHtml(aggregate([{ ...ws, resources: ws.resources.filter((r) => r.action !== "create") }]));
+    expect(cut).toContain(`<div class="stat stat-create"><span class="glyph">+</span><b>2</b><span>to add</span></div>`);
+    expect(cut).toContain(`<div class="stat stat-update" data-filter="update">`);
   });
 
   it("gives tabs and panels ids that no resource anchor can take", () => {

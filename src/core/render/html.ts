@@ -3,7 +3,7 @@ import {
   totalChanges,
   type AggregateReport,
   type AttrChange,
-  type Counts,
+  type CountedAction,
   type ProviderInstance,
   type ProviderSetting,
   type RepeatedChange,
@@ -288,11 +288,27 @@ function renderProvidersPanel(ws: WorkspaceReport): string {
   return note + providers.map(renderProvider).join("");
 }
 
-function renderStats(counts: Counts): string {
+/**
+ * The counts under the workspace title, which double as the Changes tab's
+ * action filters. A count the Changes list holds cards for carries the filter
+ * it toggles; "to read" carries the tab that lists reads, when there is one.
+ * The client turns those into buttons, so a page without the script shows
+ * plain text and no dead control. A zero, reads with no tab and an action
+ * whose cards were all cut by `max-resources` stay text either way.
+ */
+function renderStats(ws: WorkspaceReport, readsTab: boolean): string {
+  const counts = ws.counts;
+  // Data source reads never sit among the changes: their count opens their tab.
+  const listed = new Set(ws.resources.map((res) => res.action));
+  const control = (action: CountedAction): string => {
+    if (counts[action] === 0) return "";
+    if (action === "read") return readsTab ? ` data-open-tab="data-reads"` : "";
+    return listed.has(action) ? ` data-filter="${action}"` : "";
+  };
   const items = COUNTED_ACTIONS.filter((action) => action !== "read" || counts.read > 0).map((action) => {
     const n = counts[action];
     return [
-      `<div class="stat stat-${action}${n === 0 ? " is-zero" : ""}">`,
+      `<div class="stat stat-${action}${n === 0 ? " is-zero" : ""}"${control(action)}>`,
       `<span class="glyph">${e(ACTION_GLYPH[action])}</span>`,
       `<b>${n}</b>`,
       `<span>${e(ACTION_VERB[action])}</span>`,
@@ -341,22 +357,12 @@ function renderSegmented(label: string, attr: string, options: readonly (readonl
  */
 const FOLD_REPEATED_BY_DEFAULT = true;
 
-function renderToolbar(counts: Counts, resources: ResourceChange[], repeated: boolean): string {
-  // Only actions the list below actually holds: data source reads have their
-  // own tab, so a "Read" pill here would filter down to nothing.
-  const listed = new Set(resources.map((res) => res.action));
-  const pills = COUNTED_ACTIONS.filter((action) => counts[action] > 0 && listed.has(action))
-    .map(
-      (action) =>
-        `<button type="button" class="pill" data-filter="${action}" aria-pressed="false">${e(ACTION_TITLE[action])}<span class="n">${counts[action]}</span></button>`,
-    )
-    .join("");
-
+function renderToolbar(repeated: boolean): string {
+  // The action filters are the counts under the workspace title (renderStats),
+  // and Expand to's Attributes and Modules open and close every fold.
   return [
     `<div class="toolbar">`,
     `<input type="search" class="search" placeholder="Filter by address, type or attribute…" aria-label="Filter resources">`,
-    `<div class="pills">${pills}</div>`,
-    `<button type="button" class="icon-btn js-expand" data-state="closed">Expand all</button>`,
     `<div class="views">`,
     renderSegmented("Group by", "data-group", GROUP_MODES, "module"),
     // The page opens in the default fold, which is none of these levels.
@@ -477,7 +483,7 @@ function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout, page: 
     return `<div class="empty"><div class="big">✓</div><div>${e(message)}</div></div>`;
   }
   return (
-    renderToolbar(ws.counts, ws.resources, layout.repeat.patterns.length > 0) +
+    renderToolbar(layout.repeat.patterns.length > 0) +
     renderRepeatedCard(ws, layout.repeat) +
     `<div class="tree">${layout.groups.map((group) => renderModuleGroup(group, layout.repeat, page)).join("")}</div>` +
     `<div class="no-results">No resources match the current filter.</div>` +
@@ -600,6 +606,19 @@ function renderRepeatRow(
   ].join("");
 }
 
+/**
+ * What the Repeated changes card is, in the terms repeated.ts matches on: an
+ * attribute change on at least `threshold` updates or replaces (creates and
+ * destroys never join), each listed once. The resources keep their cards in
+ * the plan below; only updates fold the rows out (a replace never does).
+ */
+function repeatedCardSentence(threshold: number): string {
+  return (
+    `Attribute changes made the same way to ${e(String(threshold))} or more updated or replaced resources, shown once. ` +
+    `The resources stay in the plan below; while Fold repeated changes is on, the cards of updates leave these rows out.`
+  );
+}
+
 /** The card at the top of Changes listing each repeated change once; nothing when there are none. */
 function renderRepeatedCard(ws: WorkspaceReport, repeat: RepeatMatch): string {
   const n = repeat.patterns.length;
@@ -622,13 +641,16 @@ function renderRepeatedCard(ws: WorkspaceReport, repeat: RepeatMatch): string {
   const capped = ws.resourcesTruncated
     ? `<p class="rep-cap">Counted over the ${ws.resources.length} resources listed here, of ${ws.resourcesTruncated.total} in the plan.</p>`
     : "";
+  // A view of the plan rather than a part of it: the label says so in words,
+  // and the stylesheet draws the card apart from the groups below.
   return [
     `<details class="rep-card" open>`,
     `<summary class="rep-sum">`,
     `<span class="chev">▶</span>`,
+    `<span class="rep-kicker">Summary</span>`,
     `<span class="rep-title">Repeated changes</span>`,
     `<span class="badge">${n}${sr(n === 1 ? " change" : " changes")}</span>`,
-    `<span class="hint">Identical attribute changes, shown once. While Fold repeated changes is on, the cards of updates below leave them out.</span>`,
+    `<span class="hint rep-hint">${repeatedCardSentence(ws.repeatThreshold)}</span>`,
     `</summary>`,
     `<div class="rep-body">${capped}${rows.slice(0, shown).join("")}`,
     shown < rows.length
@@ -963,7 +985,7 @@ function renderWorkspace(
   return [
     `<section class="ws" data-ws="${e(ws.slug)}" data-filter="all"${key} hidden>`,
     `<div class="ws-head"><h1>${e(ws.label)}</h1>${reviewable ? renderReviewHead(layout.changes.length, risky) : ""}<div class="sub">${sub.join("")}</div></div>`,
-    renderStats(ws.counts),
+    renderStats(ws, shown.includes("data-reads")),
     banners.join(""),
     `<div class="tabs" role="tablist" aria-label="Plan sections">${tabs}</div>`,
     panels,
