@@ -59,7 +59,7 @@ const STATUS_LABEL: Record<ModuleStatus, string> = {
   removed: "removed",
 };
 
-const BUMP_LABEL: Record<VersionBump, string> = {
+export const BUMP_LABEL: Record<VersionBump, string> = {
   major: "major",
   minor: "minor",
   patch: "patch",
@@ -68,7 +68,7 @@ const BUMP_LABEL: Record<VersionBump, string> = {
   "patch-down": "patch down",
 };
 
-const isMajor = (row: ModuleRow) => row.bump === "major" || row.bump === "major-down";
+export const isMajor = (row: ModuleRow): boolean => row.bump === "major" || row.bump === "major-down";
 
 /**
  * The filter tokens of a row: changed (a status other than same), major (a
