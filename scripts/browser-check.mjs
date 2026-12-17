@@ -1080,6 +1080,23 @@ try {
     out.push(...h.reviewCounts(slug));
     btn.click();
     if (h.reviewed(p).length !== 0) out.push("second press did not clear");
+    // While another repeated change is listed its cards are hidden; the row
+    // is not, so its mark still names the action and takes them all.
+    const other = h.$$(".js-rep-list", p).find((b) => b.getAttribute("data-rep-list") !== i);
+    if (!other) return out.concat("no second repeated change to list");
+    other.click();
+    const listed = "rep:" + other.getAttribute("data-rep-list");
+    if (h.section(slug).getAttribute("data-filter") !== listed) out.push("the other change is not listed");
+    const label = btn.querySelector(".rv-bl").textContent;
+    if (/shown/.test(label)) out.push("reads '" + label + "' while another change is listed");
+    btn.click();
+    const under = h.reviewed(p);
+    if (under.length !== want.length || want.some((c) => !under.includes(c))) out.push(under.length + " marked under another listing, want " + want.length);
+    if (btn.getAttribute("aria-pressed") !== "true") out.push("not pressed under another listing");
+    out.push(...h.reviewCounts(slug));
+    btn.click();
+    if (h.reviewed(p).length !== 0) out.push("did not clear under another listing");
+    other.click();
     return out;
   }, BIG);
 
