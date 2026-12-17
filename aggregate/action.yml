@@ -25,6 +25,16 @@ inputs:
       the comment and check run link to `<base-url>/index.html`. Report links
       stored in the collected models are always ignored.
     required: false
+  workspace-url:
+    description: >-
+      Template for the URL of each workspace's own page, such as a page the
+      report action wrote under `site-dir`:
+      `https://plans.example.com/runs/pr-12/<sha>/<run>/{slug}/index.html`.
+      `{slug}` is the only placeholder and must be outside the host; it becomes
+      each workspace's slug, URL-encoded. When set, per-workspace links in the
+      comment, job summary and check run use it; `base-url` still names the
+      combined page. An unusable template is ignored with a warning.
+    required: false
   title:
     description: "Heading used in the report, the comment and the job summary."
     required: false

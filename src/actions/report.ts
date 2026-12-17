@@ -1,11 +1,11 @@
 import * as core from "../gh/core";
 import { createClient } from "../gh/api";
 import { mkdir, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import type { ModulesInput } from "../core/modules";
 import { readManifest } from "../core/modules-file";
-import { parsePlan } from "../core/parse";
+import { parsePlan, type ParseOptions } from "../core/parse";
 import { parseRepeatThreshold } from "../core/repeated";
 import { decide, parseFailOn } from "../core/policy";
 import { renderHtml } from "../core/render/html";
@@ -23,9 +23,10 @@ import {
   type AggregateReport,
   type WorkspaceReport,
 } from "../core/types";
+import { branchName, runRecord, siteFiles, siteLocation, type SiteLocation } from "../core/site";
 import { slugify } from "../core/util";
 import { upsertCheckRun } from "../gh/checks";
-import { resolveRunContext } from "../gh/context";
+import { resolveRunContext, type RunContext } from "../gh/context";
 import { booleanInput, describeError, numberInput, stringInput, tokenInput } from "./inputs";
 import { loadPlan } from "./plan-input";
 import { writeJobSummary } from "./summary";
@@ -59,6 +60,36 @@ function exportOutputs(report: WorkspaceReport, outDir: string): void {
   core.setOutput("has-changes", totalChanges(counts) > 0);
   core.setOutput("errored", report.errored);
   core.setOutput("summary", changeSentence(counts));
+}
+
+/**
+ * Write one workspace's run into the `site-dir` tree (core/site.ts): its
+ * page, and a record of the run that holds no plan values.
+ */
+async function writeSite(
+  siteDir: string,
+  location: SiteLocation,
+  report: WorkspaceReport,
+  runContext: RunContext,
+  html: string,
+  sensitive: boolean,
+): Promise<void> {
+  const record = runRecord(location, {
+    workspace: report.label,
+    ref: branchName(runContext.ref),
+    actor: runContext.actor ?? "",
+    repository: runContext.slug,
+    runUrl: runContext.runUrl ?? "",
+    createdAt: report.generatedAt,
+    counts: report.counts,
+    sensitive,
+  });
+  for (const file of siteFiles(location, record, html)) {
+    const path = join(siteDir, ...file.path.split("/"));
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, file.content, "utf8");
+  }
+  core.info(`Wrote ${join(siteDir, ...location.prefix.split("/"))} for the site.`);
 }
 
 /**
@@ -96,6 +127,34 @@ async function run(): Promise<void> {
     stringInput("workspace") ||
     workingDirectory ||
     basename(process.cwd());
+  const slug = stringInput("slug") || slugify(label);
+
+  // Where the site tree goes, worked out before the plan is read, so a run
+  // that cannot name its own path fails before terraform runs.
+  const siteInput = stringInput("site-dir");
+  const siteDir = siteInput ? resolve(siteInput) : undefined;
+  const site = siteDir
+    ? siteLocation({
+        prNumber: runContext.prNumber,
+        headSha: runContext.headSha,
+        runId: runContext.runId,
+        runAttempt: runContext.runAttempt,
+        // The aggregate action rebuilds every model's slug through slugify
+        // and fills `workspace-url` with that, so the tree has to use the same
+        // form or a `slug` input like "Prod_EU" would be linked where it is not.
+        slug: slugify(slug),
+      })
+    : undefined;
+
+  const showSensitive = booleanInput("show-sensitive", false);
+  if (showSensitive) {
+    const where = [outDir, ...(siteDir ? [siteDir] : [])].join(" and ");
+    core.warning(
+      `show-sensitive is on: the HTML report in ${where} shows the values terraform marked sensitive, secrets among them. ` +
+        "Never upload it as a workflow artifact or to public hosting; publish it only where everyone who can read it may see those secrets. " +
+        `${MODEL_FILENAME}, the job summary, the check run, the pull request comment and these logs stay masked.`,
+    );
+  }
 
   // Read before the plan, so a wrong path fails before terraform runs.
   const modules = await modulesInput();
@@ -106,9 +165,13 @@ async function run(): Promise<void> {
     terraformBin: stringInput("terraform-bin") || undefined,
   });
 
-  const report = parsePlan(plan, {
+  // Both parses below share one clock, so the masked model and the page
+  // drawn with values shown say the same time.
+  const generatedAt = new Date();
+  const parseOptions: ParseOptions = {
     label,
-    slug: stringInput("slug") || slugify(label),
+    slug,
+    now: () => generatedAt,
     directory: workingDirectory || undefined,
     workspace: stringInput("workspace") || undefined,
     includeDataSources: booleanInput("include-data-sources", false),
@@ -126,10 +189,18 @@ async function run(): Promise<void> {
       ...(runContext.runUrl ? { runUrl: runContext.runUrl } : {}),
       ...(runContext.actor ? { actor: runContext.actor } : {}),
     },
-  });
+  };
+  // Everything but the HTML report is drawn from the masked model. With
+  // `show-sensitive` the plan is parsed a second time, keeping sensitive
+  // values, for `renderHtml` alone; that model is never written or logged.
+  const report = parsePlan(plan, parseOptions);
+  const shown = showSensitive ? parsePlan(plan, { ...parseOptions, showSensitive: true }) : report;
 
   const reportUrl = stringInput("report-url");
-  if (reportUrl) report.reportUrl = reportUrl;
+  if (reportUrl) {
+    report.reportUrl = reportUrl;
+    shown.reportUrl = reportUrl;
+  }
 
   core.info(`${report.label}: ${changeSentence(report.counts)}.`);
 
@@ -144,14 +215,21 @@ async function run(): Promise<void> {
   const title = stringInput("title", "Terraform plan");
   const theme = parseSkin(stringInput("theme"));
 
+  const html = renderHtml(shown === report ? aggregate : { ...aggregate, workspaces: [shown] }, {
+    title: `${title} — ${report.label}`,
+    theme,
+  });
+
   await mkdir(outDir, { recursive: true });
   await writeFile(join(outDir, MODEL_FILENAME), `${JSON.stringify(report, null, 2)}\n`, "utf8");
-  await writeFile(
-    join(outDir, REPORT_FILENAME),
-    renderHtml(aggregate, { title: `${title} — ${report.label}`, theme }),
-    "utf8",
-  );
+  await writeFile(join(outDir, REPORT_FILENAME), html, "utf8");
   core.info(`Wrote ${join(outDir, REPORT_FILENAME)}`);
+
+  if (siteDir && site) {
+    await writeSite(siteDir, site, report, runContext, html, showSensitive);
+    core.setOutput("site-dir", siteDir);
+    core.setOutput("site-path", site.prefix);
+  }
 
   if (booleanInput("job-summary", true)) {
     await writeJobSummary(

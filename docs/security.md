@@ -34,6 +34,10 @@ Two important limits:
 - **The plan file itself is not redacted.** `tfplan` and its JSON contain
   everything. Do not upload the raw plan as a public artifact.
 
+The one exception is the HTML report of a run with `show-sensitive` turned on;
+see [Showing sensitive values](#showing-sensitive-values-show-sensitive). The
+model file and every other output stay redacted even then.
+
 ## Outputs
 
 An output is treated as sensitive if any of the plan's flags says so: a mark
@@ -58,6 +62,76 @@ marked so that the report neither measures nor compares it. The Outputs tab
 draws from page budgets of its own, apart from the Changes tab's, so a large or
 hostile set of outputs cannot take the room the resources need; see
 [cli.md](cli.md#what-you-are-looking-at) for the numbers.
+
+## Showing sensitive values (`show-sensitive`)
+
+The report action's `show-sensitive` input (`--show-sensitive` on the CLI) is
+off by default. Leave it off unless the HTML report will only ever be stored
+where everyone who can open it may see your secrets, such as a private bucket
+behind an identity-aware proxy:
+[R2 behind Cloudflare Access](hosting.md#cloudflare-r2-behind-access-with-sensitive-values-shown).
+
+**What it unmasks.** With the flag on, the plan is parsed twice. The usual,
+redacted parse feeds everything that exists without the flag. A second parse
+keeps the values terraform marked sensitive and is used for the HTML report
+alone, in `out-dir`, in `site-dir` and in the CLI's output file. In that page,
+sensitive attributes, including ones nested in maps, lists and blocks, and
+sensitive outputs show their values: value, type, size and shape. Only values
+the plan JSON holds can be shown. A value terraform does not know until apply
+still reads `(known after apply)`, and a secret that did not change is still
+dropped from the diff. Every value terraform marked carries a `sensitive`
+badge, so a reader knows which ones are secrets.
+
+The page also says what it is. A banner at the top, in every skin and theme,
+reads "This report shows sensitive values unmasked". The footer repeats it,
+and the root element carries `data-sensitive="unmasked"` for tools. On a wide
+screen the banner sits in the pinned top bar. Below 620px the top bar scrolls
+away as it always does, and the badges remain. Shown secrets still get no Copy
+button. They never go into the review marks' fingerprints in `localStorage`,
+and like every other plan string they are escaped and run under the same
+Content-Security-Policy.
+
+**What stays masked, whatever the flag says:**
+
+- `tf-diff-viz.json` (the CLI's `--json`)
+- the pull request comment, the job summary and the check run
+- the action's outputs and its log lines
+- `run.json` and the `index/` entries in `site-dir`, which hold metadata only
+- the aggregate action's page
+
+That last one holds because a model is
+[rebuilt, not trusted](#models-are-rebuilt-not-trusted): the rebuild drops any
+value a model marks sensitive, and the unmasked flag with it. So even a
+hand-edited artifact cannot make the aggregate page or comment show a secret.
+
+When the flag is on, the action logs a warning naming the directories that
+hold unmasked HTML. The CLI prints a warning to stderr, even with `--quiet`:
+stdout still carries only the path, and the warning concerns where the file
+may go.
+
+**What it cannot protect against.** Once the HTML holds secrets, anyone who
+can read it can read them:
+
+- **Everyone with access to the storage:** read access to the bucket, a token
+  or presigned URL for it, the right to change the Access policy, and
+  administrators of the account that holds it. Treat those rights exactly like
+  read access to the secrets themselves.
+- **Anyone a copy reaches.** A downloaded or forwarded HTML file sits outside
+  any access control, and so does a screenshot.
+- **Workflow artifacts.** They can be read by everyone with read access to
+  the repository (on a public repository, by everyone) for as long as they are
+  kept. With the flag on, **never upload `out-dir` or `site-dir` as an
+  artifact**, and never publish them to GitHub Pages or any public host. Upload
+  `tf-diff-viz.json` on its own; it is masked.
+- **Pull requests from forks.** Never turn the flag on for a run that plans a
+  fork's code. That code decides what the plan contains, and the artifacts of
+  the untrusted run are exactly what the
+  [fork-safe split](#pull-requests-from-forks) hands to a trusted workflow.
+  Gate the step, for example with
+  `show-sensitive: ${{ github.event.pull_request.head.repo.full_name == github.repository }}`.
+
+The flag cannot show more than terraform hands over: a value that no provider
+or variable marks sensitive was never masked in the first place.
 
 ## Repository permissions
 
@@ -268,7 +342,13 @@ link.
 Report links are never taken from a model. The aggregate action builds every
 "open the report" link from its own `base-url` input, and omits the links when
 `base-url` is not set, so a pull request cannot make the comment or the check
-run point reviewers at a page of its choosing.
+run point reviewers at a page of its choosing. Its `workspace-url` input, a
+template for each workspace's own page, is held to the same rule. It must be
+an `http(s)` URL without credentials, and `{slug}` is its only placeholder,
+allowed only in the path, query or fragment, never in the host. The slug that
+fills it is the rebuilt one, percent-encoded, so even a slug of `../../x` or
+`a/b?c#d` stays one path segment on your host. A template that breaks any of
+this is ignored with a warning, and the links fall back to `base-url`.
 
 ## Supply chain
 

@@ -22,7 +22,7 @@ import { driftPageBudget, renderDriftPanels } from "./drift";
 import { moduleCount, modulesPageBudget, renderModulesPanels } from "./modules";
 import { type Budget, pageBudget } from "./longvalue";
 import { type OutputEntry, type OutputsBudget, layoutOutputs, outputsPageBudget, renderOutputsPanel } from "./outputs";
-import { INLINE_VALUE_BUDGET, attrLine, renderAddress, renderAttrRow, renderChips, sr } from "./rows";
+import { INLINE_VALUE_BUDGET, SENSITIVE_MARK, attrLine, renderAddress, renderAttrRow, renderChips, sr } from "./rows";
 import { changeSentence } from "./markdown";
 import { CLIENT_SCRIPT, CLIENT_SCRIPT_MODULES } from "./client";
 import {
@@ -38,7 +38,7 @@ import {
   type Tally,
   type TypeGroup,
 } from "./groups";
-import { MODULES_STYLESHEET, STYLESHEET } from "./theme";
+import { MODULES_STYLESHEET, STYLESHEET, UNMASKED_STYLESHEET } from "./theme";
 
 export interface HtmlOptions {
   /** Document title; defaults to "Terraform plan". */
@@ -64,6 +64,16 @@ const FAVICON = encodeURIComponent(
 
 const e = escapeHtml;
 
+/**
+ * What a report drawn with sensitive values shown says before anything else:
+ * a row of the top bar, which stays in view while the page scrolls, saying
+ * what it holds, how each such value is marked and who may read it.
+ */
+const UNMASKED_BANNER =
+  `<div class="unmasked" role="note"><strong>This report shows sensitive values unmasked.</strong> ` +
+  `Values terraform marked sensitive are shown as they are, each marked ${SENSITIVE_MARK}. ` +
+  `Keep it where only the people allowed to see those secrets can open it: never in a workflow artifact, a pull request or public hosting.</div>`;
+
 /* ------------------------------------------------------------------ *
  * resources
  * ------------------------------------------------------------------ */
@@ -73,7 +83,9 @@ function searchIndex(res: ResourceChange): string {
   const parts: string[] = [res.address, res.type, res.name, res.module, res.provider, res.action];
   for (const attr of res.attrs.slice(0, 80)) {
     parts.push(attr.path);
-    for (const value of [attr.before, attr.after]) {
+    // A sensitive value an unmasked report shows is drawn in its row only,
+    // never copied into an attribute.
+    for (const value of [attr.beforeSensitive ? undefined : attr.before, attr.afterSensitive ? undefined : attr.after]) {
       if (typeof value === "string" && value.length <= 60) parts.push(value);
       else if (typeof value === "number" || typeof value === "boolean") parts.push(String(value));
     }
@@ -1188,6 +1200,16 @@ const CONTENT_SECURITY_POLICY = contentSecurityPolicy(CLIENT_SCRIPT, STYLESHEET)
 const MODULES_STYLE = STYLESHEET + MODULES_STYLESHEET;
 const MODULES_CSP = contentSecurityPolicy(CLIENT_SCRIPT_MODULES, MODULES_STYLE);
 
+/**
+ * A report drawn with sensitive values shown carries the rules of its banner
+ * and marks as well, with or without a Modules tab; any other report's
+ * stylesheet, and so its policy, stays as it was.
+ */
+const UNMASKED_STYLE = STYLESHEET + UNMASKED_STYLESHEET;
+const UNMASKED_CSP = contentSecurityPolicy(CLIENT_SCRIPT, UNMASKED_STYLE);
+const MODULES_UNMASKED_STYLE = MODULES_STYLE + UNMASKED_STYLESHEET;
+const MODULES_UNMASKED_CSP = contentSecurityPolicy(CLIENT_SCRIPT_MODULES, MODULES_UNMASKED_STYLE);
+
 export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): string {
   const title = options.title ?? "Terraform plan";
   const multi = report.workspaces.length > 1;
@@ -1222,13 +1244,18 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
   const anyChanges = layouts.some((layout) => layout.changes.length > 0);
   const anyOutputs = outputPanels > 0;
   const anyDrift = layouts.some((layout) => layout.drift.length > 0);
+  // Parsed with sensitive values kept (`show-sensitive`): the page says so
+  // in its top bar and its footer, and marks its root for anything that reads it.
+  const unmasked = report.workspaces.some((ws) => ws.unmasked === true);
+  const style = anyModules ? (unmasked ? MODULES_UNMASKED_STYLE : MODULES_STYLE) : unmasked ? UNMASKED_STYLE : STYLESHEET;
+  const policy = anyModules ? (unmasked ? MODULES_UNMASKED_CSP : MODULES_CSP) : unmasked ? UNMASKED_CSP : CONTENT_SECURITY_POLICY;
 
   return [
     `<!doctype html>`,
-    `<html lang="en" data-theme="light" data-skin="${e(skin)}">`,
+    `<html lang="en" data-theme="light" data-skin="${e(skin)}"${unmasked ? ` data-sensitive="unmasked"` : ""}>`,
     `<head>`,
     `<meta charset="utf-8">`,
-    `<meta http-equiv="Content-Security-Policy" content="${e(anyModules ? MODULES_CSP : CONTENT_SECURITY_POLICY)}">`,
+    `<meta http-equiv="Content-Security-Policy" content="${e(policy)}">`,
     `<meta name="referrer" content="no-referrer">`,
     `<meta name="viewport" content="width=device-width, initial-scale=1">`,
     `<meta name="robots" content="noindex, nofollow">`,
@@ -1236,7 +1263,7 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     // Inline favicon: reports are often opened from disk or a bare bucket,
     // where a /favicon.ico request would just 404 in the console.
     `<link rel="icon" href="data:image/svg+xml,${FAVICON}">`,
-    `<style>${anyModules ? MODULES_STYLE : STYLESHEET}</style>`,
+    `<style>${style}</style>`,
     `</head>`,
     `<body>`,
     // Before the sidebar, which can hold thousands of tab stops.
@@ -1248,7 +1275,8 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     `<div class="controls">`,
     `<select class="icon-btn" id="skin-select" aria-label="Colour theme">${skinOptions}</select>`,
     `<button type="button" class="icon-btn" id="theme-toggle">☾ Dark</button>`,
-    `</div>`,
+    // Joined onto the line before, so a masked report stays byte for byte what it was.
+    `</div>${unmasked ? `\n${UNMASKED_BANNER}` : ""}`,
     `</header>`,
     `<div class="app">`,
     renderSidebar(report.workspaces, layouts),
@@ -1256,7 +1284,7 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
       `${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!, outputs[i]!, report.meta ?? {}, page, outputsBudget, driftPanels[i]!, modulesPanels[i]!)).join("")}` +
       `${anyChanges || anyOutputs || anyDrift ? renderKeys(anyChanges, anyOutputs, anyDrift) : ""}</main>`,
     `</div>`,
-    `<footer>Generated by <strong>tf-diff-viz</strong>${options.version ? ` ${e(options.version)}` : ""} · ${e(report.generatedAt)} · sensitive values are redacted before this file is written.</footer>`,
+    `<footer>Generated by <strong>tf-diff-viz</strong>${options.version ? ` ${e(options.version)}` : ""} · ${e(report.generatedAt)} · ${unmasked ? "sensitive values are shown unmasked in this file." : "sensitive values are redacted before this file is written."}</footer>`,
     `<script>${anyModules ? CLIENT_SCRIPT_MODULES : CLIENT_SCRIPT}</script>`,
     `</body>`,
     `</html>`,

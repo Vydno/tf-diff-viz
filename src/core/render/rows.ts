@@ -52,6 +52,27 @@ export function valueSpan(text: string, cls: string, special: boolean): string {
   return `<span class="val ${special ? "val-special" : cls}">${e(text)}</span>`;
 }
 
+/**
+ * Whether a side of the row stands in as `(sensitive value)`: terraform marked
+ * it sensitive and the report does not show such values. Only the HTML report
+ * asks: markdown reads the marks alone (format.ts), so it never shows one.
+ */
+export function hidesBefore(attr: AttrChange): boolean {
+  return attr.beforeSensitive && attr.unmasked !== true;
+}
+
+export function hidesAfter(attr: AttrChange): boolean {
+  return attr.afterSensitive && attr.unmasked !== true;
+}
+
+/** What marks a value shown although terraform marked it sensitive. */
+export const SENSITIVE_MARK = `<span class="sens">sensitive</span>`;
+
+/** The mark for a row whose sensitive values the report shows, or nothing. */
+export function sensitiveMark(attr: AttrChange): string {
+  return attr.unmasked === true && (attr.beforeSensitive || attr.afterSensitive) ? SENSITIVE_MARK : "";
+}
+
 export function kindClassOf(attr: AttrChange): string {
   return attr.kind === "add" ? "dl-add" : attr.kind === "remove" ? "dl-remove" : "dl-update";
 }
@@ -62,13 +83,13 @@ export function kindClassOf(attr: AttrChange): string {
  * path as markup, replaces the escaped path.
  */
 export function attrLine(attr: AttrChange, before: string, after: string, cls: string, pathHtml?: string, note = ""): string {
-  const beforeSpecial = attr.beforeSensitive;
-  const afterSpecial = attr.unknown || attr.afterSensitive;
+  const beforeSpecial = hidesBefore(attr);
+  const afterSpecial = attr.unknown || hidesAfter(attr);
   const forces = attr.forcesReplacement
     ? `<span class="forces"># forces replacement</span>`
     : "";
   const glyph = `<span class="dl-g">${e(attrGlyph(attr))}</span>`;
-  const path = `<span class="dl-p">${pathHtml ?? e(attr.path)}</span>`;
+  const path = `<span class="dl-p">${pathHtml ?? e(attr.path)}</span>${sensitiveMark(attr)}`;
 
   let values: string;
   if (attr.kind === "add") {
@@ -107,16 +128,16 @@ export function renderAttrRow(
   options: RowOptions = {},
 ): string {
   const cls = repeated ? " dl-rep" : "";
-  const beforeSpecial = attr.beforeSensitive;
-  const afterSpecial = attr.unknown || attr.afterSensitive;
+  const beforeSpecial = hidesBefore(attr);
+  const afterSpecial = attr.unknown || hidesAfter(attr);
 
   const render = (expand: boolean): { before: string; after: string } => ({
-    before: attr.beforeSensitive
+    before: beforeSpecial
       ? SENSITIVE_TEXT
       : formatValue(attr.before, { pretty: true, expand, maxLength }),
     after: attr.unknown
       ? UNKNOWN_TEXT
-      : attr.afterSensitive
+      : afterSpecial
         ? SENSITIVE_TEXT
         : formatValue(attr.after, { pretty: true, expand, maxLength }),
   });
@@ -134,7 +155,7 @@ export function renderAttrRow(
     ? `<span class="forces"># forces replacement</span>`
     : "";
   const glyph = `<span class="dl-g">${e(attrGlyph(attr))}</span>`;
-  const path = `<span class="dl-p">${pathHtml ?? e(attr.path)}</span>`;
+  const path = `<span class="dl-p">${pathHtml ?? e(attr.path)}</span>${sensitiveMark(attr)}`;
 
   // Block form: one line per side, with embedded JSON and shell scripts
   // unwrapped so an IAM policy reads as a policy and not a wall of escaped

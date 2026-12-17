@@ -69,6 +69,13 @@ export interface AttrChange {
   partlyUnknown?: boolean;
   /** This attribute is listed in `change.replace_paths`. */
   forcesReplacement: boolean;
+  /**
+   * Only on a sensitive row of a report parsed with `showSensitive`, for an
+   * HTML report that shows such values: `before` and `after` hold them, and
+   * the sensitive marks stay set. Never in a model file: validate.ts drops
+   * it, and the values with it. Absent means false.
+   */
+  unmasked?: boolean;
 }
 
 export interface ResourceChange {
@@ -220,6 +227,12 @@ export interface OutputChange {
    * Absent otherwise.
    */
   tooDeep?: true;
+  /**
+   * Only on a sensitive output of a report parsed with `showSensitive`: its
+   * values, type and depth are kept as for any other output, for the HTML
+   * report alone. Never in a model file, as on `AttrChange`.
+   */
+  unmasked?: boolean;
 }
 
 /** Longest terraform type kept for an output; a longer one is cut and ends in "…". */
@@ -258,6 +271,11 @@ export interface UnchangedOutput {
   count?: number;
   /** UTF-8 bytes of the value written as compact JSON (outputs.ts `jsonBytes`). */
   size?: number;
+  /**
+   * Only on a sensitive output of a report parsed with `showSensitive`: it
+   * keeps its type, kind and size like any other. Never in a model file.
+   */
+  unmasked?: boolean;
 }
 
 /**
@@ -434,6 +452,13 @@ export interface WorkspaceReport {
    * Absent without one, and in models written before modules were read.
    */
   modules?: ModulesReport;
+  /**
+   * The plan was parsed with `showSensitive`: the HTML report says so on
+   * every page of it, and its sensitive rows and outputs carry `unmasked`.
+   * Never in a model file, which is always parsed without it; validate.ts
+   * drops it. Absent means false.
+   */
+  unmasked?: boolean;
 }
 
 export interface AggregateReport {

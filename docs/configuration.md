@@ -22,6 +22,8 @@ Three actions, used together or separately:
 | `terraform-bin` | `terraform` | Set to `tofu` for OpenTofu. |
 | `out-dir` | `tf-diff-viz-report` | Where `index.html` and `tf-diff-viz.json` are written. |
 | `report-url` | | Public URL of this report, used as the check run target. |
+| `site-dir` | | Also write a ready-to-sync tree here: this run's `index.html` and a metadata-only `run.json` under `runs/<scope>/<sha>/<run>/<slug>/`, plus an `index/workspaces/<slug>/` entry. See [site-layout.md](site-layout.md). Needs the commit and run id, so it fails outside a workflow. |
+| `show-sensitive` | `false` | Show the values terraform marked sensitive, secrets among them, in the HTML report only (`out-dir` and `site-dir`). The model file, comment, job summary, check run, outputs and logs stay masked. Never with fork pull requests, never upload the HTML as an artifact; see [security.md](security.md#showing-sensitive-values-show-sensitive). |
 | `title` | `Terraform plan` | Report and job summary heading. |
 | `theme` | `github` | Colour theme the HTML report opens with: `github`, `terraform` or `aws`. The reader can switch in the page. |
 | `check` | `true` | Publish a check run. Needs `checks: write`. |
@@ -44,7 +46,8 @@ Three actions, used together or separately:
 
 `slug`, `label`, `out-dir`, `report-file`, `model-file`, `summary`, `create`,
 `update`, `delete`, `replace`, `read`, `total`, `destructive`, `has-changes`,
-`errored`, `check-url`.
+`errored`, `check-url`, and with `site-dir` also `site-dir` (absolute) and
+`site-path` (this workspace's `runs/<scope>/<sha>/<run>/<slug>/` prefix).
 
 ```yaml
 - uses: Vydno/tf-diff-viz@v1
@@ -63,6 +66,7 @@ Three actions, used together or separately:
 | `reports-dir` | `tf-diff-viz-reports` | Every `**/tf-diff-viz.json` beneath it is merged. |
 | `out-dir` | `tf-diff-viz-site` | Where the combined report is written. |
 | `base-url` | | Public URL of the published directory. |
+| `workspace-url` | | Template for each workspace's own page, with `{slug}` as its only placeholder, e.g. `https://plans.example.com/runs/pr-12/<sha>/<run>/{slug}/index.html`. Per-workspace links in the comment, summary and check run use it; `base-url` still names the combined page. An unusable template is ignored with a warning; see [hosting.md](hosting.md#linking-it-up). |
 | `title` | `Terraform plan` | Heading. |
 | `theme` | `github` | Colour theme the HTML report opens with: `github`, `terraform` or `aws`. |
 | `comment` | `upsert` | `upsert` edits one sticky comment, `recreate` re-posts it at the bottom, `new` always adds one, `none` disables it. |

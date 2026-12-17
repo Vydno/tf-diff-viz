@@ -61,6 +61,153 @@ Point `plans.example.com` at the bucket with a custom domain, then add a
 Cloudflare Access policy for that hostname. Reviewers authenticate with your
 existing SSO; anyone else gets a login page.
 
+## Cloudflare R2 behind Access, with sensitive values shown
+
+If the bucket can be read only by people who may see your secrets anyway, say
+a DevOps group behind Cloudflare Access, the report can show the values
+terraform marks sensitive. Read
+[security.md](security.md#showing-sensitive-values-show-sensitive) before you
+turn it on.
+
+The workflow keeps unmasked HTML out of GitHub entirely:
+
+- Each matrix leg runs the report action with `show-sensitive: true` and
+  `site-dir`, then syncs that tree straight from the runner to the bucket.
+- The only thing a leg uploads as an artifact is its masked
+  `tf-diff-viz.json`, never `out-dir` or `site-dir`.
+- The last job downloads those models and runs the aggregate action with
+  `workspace-url`. It posts one pull request comment with a link per
+  workspace to its own page in the bucket.
+
+```yaml
+name: terraform plan
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    # Never show a fork's secrets, nor give its code your cloud and R2 keys.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.discover.outputs.matrix }}
+      has-changes: ${{ steps.discover.outputs.has-changes }}
+      selected: ${{ steps.discover.outputs.workspaces }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: discover
+        uses: Vydno/tf-diff-viz/discover@v1
+
+  plan:
+    name: plan ${{ matrix.name }}
+    needs: discover
+    if: needs.discover.outputs.has-changes == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ matrix.aws_role }}
+          aws-region: ${{ matrix.aws_region }}
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+      - run: terraform init -input=false && terraform plan -input=false -lock=false -out=tfplan
+        working-directory: ${{ matrix.dir }}
+
+      - id: report
+        uses: Vydno/tf-diff-viz@v1
+        with:
+          plan: ${{ matrix.dir }}/tfplan
+          working-directory: ${{ matrix.dir }}
+          label: ${{ matrix.name }}
+          slug: ${{ matrix.slug }}
+          show-sensitive: true
+          site-dir: tf-diff-viz-bucket
+
+      # The R2 keys come after terraform, so the plan never runs with them.
+      # The role's session token and region are still in the environment and
+      # would be sent to R2 with its keys, so this step blanks them.
+      - name: Publish to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ""
+          AWS_REGION: auto
+          AWS_DEFAULT_REGION: auto
+          ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          aws s3 sync tf-diff-viz-bucket "s3://${{ vars.R2_BUCKET }}/" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
+
+      # The masked model only. Never upload out-dir or site-dir here.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tf-diff-viz-${{ matrix.slug }}
+          path: ${{ steps.report.outputs.model-file }}
+          retention-days: 7
+          if-no-files-found: error
+
+  report:
+    name: comment
+    needs: [discover, plan]
+    if: always() && needs.discover.outputs.has-changes == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: tf-diff-viz-reports
+          pattern: tf-diff-viz-*
+      - uses: Vydno/tf-diff-viz/aggregate@v1
+        with:
+          reports-dir: tf-diff-viz-reports
+          expected-workspaces: ${{ join(fromJSON(needs.discover.outputs.selected), ',') }}
+          workspace-url: https://plans.example.com/runs/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}/index.html
+```
+
+The tree each leg syncs is laid out in [site-layout.md](site-layout.md): one
+path per pull request, commit, run attempt and workspace. Nothing is ever
+overwritten, and `index/workspaces/<slug>/` lists every run of a workspace,
+newest first. A Cloudflare Worker in `cf-worker/` (a separate pull request)
+can serve this layout and browse the run history behind the same Access
+policy.
+
+Set up Cloudflare like this:
+
+- **Keep the bucket private.** Leave its public `r2.dev` URL disabled, and
+  reach it only through a custom domain (`plans.example.com` above) that a
+  Cloudflare Access application covers. A public `r2.dev` URL would bypass
+  Access.
+- **Let only the right group in.** The Access policy is what keeps the
+  secrets in the pages private. Allow only the group that may see them, and
+  treat the right to edit the policy as access to the secrets.
+- **Give CI one key for one bucket.** Make the R2 API token for this workflow
+  Object Read & Write on this bucket alone. Anyone who holds it can read every
+  page.
+- **Expire old runs.** An R2 lifecycle rule on `runs/` and `index/`, for
+  example 30 days, stops old secrets piling up. Shorter is safer.
+
+One caveat about reruns. "Re-run failed jobs" raises `github.run_attempt` for
+the whole run but leaves the legs that passed alone, so their pages stay under
+the previous attempt and the comment's links to them break. Re-run all jobs
+instead, or point `workspace-url` at the Worker, which can find a workspace's
+latest page itself.
+
 ## Private S3 with a presigned URL
 
 Simplest thing that stays out of the public internet, with two real caveats.
@@ -180,3 +327,19 @@ Whatever you choose, hand the public URL to the aggregate action:
 The comment table then links each workspace to
 `<base-url>/index.html#<slug>`, and the check run's "Details" button opens the
 report directly.
+
+If every workspace has a page of its own, such as the report action's
+`site-dir` tree, give `workspace-url` instead or as well. It is a template with
+`{slug}` as its only placeholder. Per-workspace links in the comment, the
+summary and the check run then use it, and `base-url` still names the combined
+page:
+
+```yaml
+- uses: Vydno/tf-diff-viz/aggregate@v1
+  with:
+    workspace-url: https://plans.example.com/runs/pr-123/<sha>/<run>/{slug}/index.html
+```
+
+`{slug}` may stand only in the path, query or fragment. A template that is
+not an `http(s)` URL without credentials is ignored with a warning, and so is
+one without `{slug}` or with any other `{...}`.

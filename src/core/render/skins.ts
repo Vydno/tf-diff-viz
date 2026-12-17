@@ -404,6 +404,23 @@ export function skinLayouts(): string {
   return [TERRAFORM_LAYOUT, GITHUB_LAYOUT, AWS_LAYOUT].map((css) => css.trim()).join("\n\n");
 }
 
+/**
+ * Each theme's touches on the banner and marks of a report drawn with
+ * sensitive values shown, after its own banners and tags: only such a report
+ * carries them (theme.ts `UNMASKED_STYLESHEET`).
+ */
+const UNMASKED_LAYOUT = String.raw`
+[data-skin="terraform"] .unmasked { border-left-width: 1px; border-radius: 6px; }
+[data-skin="terraform"] .sens { border-radius: 5px; font-weight: 500; }
+[data-skin="github"] .unmasked { border-left-width: 1px; border-radius: 6px; }
+[data-skin="aws"] .unmasked { border-width: 2px; border-radius: 12px; padding: 8px 14px; }
+[data-skin="aws"] .sens { border-radius: 4px; font-weight: 700; }
+`;
+
+export function skinUnmaskedLayouts(): string {
+  return UNMASKED_LAYOUT.trim();
+}
+
 function block(selector: string, palette: Palette): string {
   const body = Object.entries(palette)
     .map(([name, value]) => `  --${name}: ${value};`)

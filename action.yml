@@ -39,6 +39,24 @@ inputs:
     description: "Directory for the generated `index.html` and `tf-diff-viz.json`."
     required: false
     default: "tf-diff-viz-report"
+  site-dir:
+    description: >-
+      Also write this run's page into a tree ready for one `aws s3 sync` to a
+      bucket: `runs/<scope>/<sha>/<run>/<slug>/index.html` and `run.json`, plus
+      `index/workspaces/<slug>/<inv>-<run>.json`. See docs/site-layout.md.
+      Needs the head commit and the workflow run id; fails without them.
+    required: false
+    default: ""
+  show-sensitive:
+    description: >-
+      Show the values terraform marked sensitive, secrets among them, in the
+      HTML report (in `out-dir` and `site-dir`) only, each marked sensitive.
+      `tf-diff-viz.json`, the job summary, the check run, the comment and the
+      logs stay masked. Never upload that HTML as an artifact or publish it
+      publicly; never turn this on for pull requests from forks. See
+      docs/security.md.
+    required: false
+    default: "false"
   report-url:
     description: >-
       Public URL where this report will be published. Used as the check run
@@ -143,6 +161,10 @@ outputs:
     description: "Absolute path to the generated `index.html`."
   model-file:
     description: "Absolute path to `tf-diff-viz.json`, the input for the aggregate action."
+  site-dir:
+    description: "Absolute path to the `site-dir` tree, when `site-dir` is set."
+  site-path:
+    description: "This workspace's prefix in the `site-dir` tree, `runs/<scope>/<sha>/<run>/<slug>/`, when `site-dir` is set."
   summary:
     description: "Sentence such as `2 to add, 1 to destroy`."
   create:

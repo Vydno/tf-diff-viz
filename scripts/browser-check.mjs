@@ -53,6 +53,8 @@ const RERUN_CHANGED = JSON.parse(readFileSync(join(ROOT, ".preview", "rerun.json
 const manyOutputs = readFileSync(join(ROOT, ".preview", "outputs.html"));
 // The generated plan with its resource list cut short, for the Drift tab's `cut` rows.
 const driftCut = readFileSync(join(ROOT, ".preview", "drift.html"));
+// A plan drawn with its sensitive values shown: the banner and the marks.
+const unmasked = readFileSync(join(ROOT, ".preview", "unmasked.html"));
 
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? "/", "http://x").pathname;
@@ -60,6 +62,7 @@ const server = createServer((req, res) => {
   else if (path === "/rerun.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(rerun);
   else if (path === "/outputs.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(manyOutputs);
   else if (path === "/drift.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(driftCut);
+  else if (path === "/unmasked.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(unmasked);
   else res.writeHead(404).end();
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -3071,6 +3074,139 @@ try {
           }, { skin, theme });
           const { data } = await cdp("Page.captureScreenshot", { format: "png" });
           writeFileSync(join(shots, `${skin}-${theme}-${width}-drift-cut.png`), Buffer.from(data, "base64"));
+        }
+      }
+    }
+  }
+
+  // A report drawn with sensitive values shown says so in the top bar, pinned
+  // wherever the bar is; its marks and banner keep 4.5:1, in
+  // every skin and theme, without widening the page. A masked report has none.
+  await cdp("Emulation.setEmulatedMedia", { media: "", features: [] });
+  await viewport(1440, false);
+  await open();
+  await check("a masked report has no unmasked banner or marks", (h) => {
+    const out = [];
+    if (document.documentElement.hasAttribute("data-sensitive")) out.push("the page says it is unmasked");
+    const drawn = h.$$(".unmasked, .sens").length;
+    if (drawn > 0) out.push(`${drawn} banner or marks drawn`);
+    return out;
+  });
+  for (const width of [1440, 390]) {
+    await viewport(width, false);
+    for (const skin of ["terraform", "github", "aws"]) {
+      for (const theme of ["light", "dark"]) {
+        await cdp("Emulation.setEmulatedMedia", { media: "", features: [{ name: "prefers-color-scheme", value: theme }] });
+        await open("#prod/changes", "unmasked.html");
+        await evaluate((h, { skin, theme }) => {
+          const select = document.getElementById("skin-select");
+          select.value = skin;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          if (document.documentElement.getAttribute("data-theme") !== theme) document.getElementById("theme-toggle").click();
+          return [];
+        }, { skin, theme });
+        await check(`unmasked: banner in view, values and marks readable, no overflow (${skin}, ${theme}, ${width}px)`, async (h, { skin, theme, width }) => {
+          const out = [];
+          const root = document.documentElement;
+          if (root.getAttribute("data-skin") !== skin || root.getAttribute("data-theme") !== theme) out.push("skin or theme not applied");
+          if (root.getAttribute("data-sensitive") !== "unmasked") out.push("the page does not say it is unmasked");
+          const parse = (c) => {
+            const p = /rgba?\(([^)]+)\)/.exec(c)[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+            return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+          };
+          const over = (top, under) => {
+            const a = top[3] + under[3] * (1 - top[3]);
+            return [0, 1, 2].map((i) => (a === 0 ? 0 : (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / a)).concat([a]);
+          };
+          const lum = (c) => {
+            const v = c.slice(0, 3).map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+            return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+          };
+          const ratio = (el) => {
+            const chain = [];
+            for (let n = el; n; n = n.parentElement) chain.push(n);
+            let bg = [255, 255, 255, 1];
+            let owner = chain.length;
+            for (let i = chain.length - 1; i >= 0; i--) {
+              const b = parse(getComputedStyle(chain[i]).backgroundColor);
+              if (b[3] > 0) {
+                bg = over(b, bg);
+                owner = i;
+              }
+            }
+            const fg = parse(getComputedStyle(el).color);
+            for (let k = 0; k < owner; k++) fg[3] *= Number(getComputedStyle(chain[k]).opacity);
+            const [l1, l2] = [lum(over(fg, bg)), lum(bg)];
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          };
+
+          const banner = document.querySelector(".topbar .unmasked");
+          if (!banner || !h.visible(banner)) return [...out, "no banner in the top bar"];
+          if (!banner.textContent.includes("This report shows sensitive values unmasked.")) out.push(`banner says ${JSON.stringify(banner.textContent.slice(0, 60))}`);
+          for (const el of [banner, banner.querySelector("strong"), banner.querySelector(".sens")]) {
+            const r = ratio(el);
+            if (r < 4.5) out.push(`banner ${el.tagName.toLowerCase()}${el.className ? `.${el.className}` : ""} ${r.toFixed(2)}:1`);
+          }
+
+          // Every attribute row, every fold open: the widest the cards get.
+          const section = h.section("prod");
+          section.querySelector('[data-level="attributes"]')?.click();
+          for (const fold of h.$$(".lf > details", section)) fold.open = true;
+          await new Promise((r) => setTimeout(r, 30));
+          const changes = h.panel("prod");
+          for (const value of ["SECRET-create-password", "SECRET-update-new", "SECRET-map-new", "SECRET-list-new"]) {
+            if (!changes.innerText.includes(value)) out.push(`${value} is not shown on Changes`);
+          }
+          const marks = h.$$(".sens", changes).filter((el) => h.visible(el));
+          if (marks.length < 6) out.push(`only ${marks.length} sensitive marks shown on Changes`);
+          for (const mark of marks) {
+            const r = ratio(mark);
+            if (r < 4.5) {
+              out.push(`mark ${r.toFixed(2)}:1`);
+              break;
+            }
+          }
+          const wide = Math.max(root.scrollWidth, document.body.scrollWidth);
+          if (wide > width) out.push(`Changes: page is ${wide}px wide in ${width}px`);
+
+          // The banner is the first thing on the page; where the top bar is
+          // pinned (over 620px) it is still in view at the bottom of the page.
+          window.scrollTo(0, 0);
+          await new Promise((r) => setTimeout(r, 30));
+          const first = banner.getBoundingClientRect();
+          if (first.top < 0 || first.bottom > innerHeight || first.height === 0) out.push(`banner not in view on load: ${Math.round(first.top)}..${Math.round(first.bottom)}`);
+          if (width > 620) {
+            window.scrollTo(0, document.body.scrollHeight);
+            await new Promise((r) => setTimeout(r, 30));
+            const box = banner.getBoundingClientRect();
+            if (box.top < 0 || box.bottom > innerHeight || box.height === 0) out.push(`banner out of view after scrolling: ${Math.round(box.top)}..${Math.round(box.bottom)}`);
+          }
+          // It must leave room for the page: the top bar holds under half the window.
+          const bar = document.querySelector(".topbar").getBoundingClientRect();
+          if (bar.height > innerHeight / 2) out.push(`top bar is ${Math.round(bar.height)}px of ${innerHeight}px`);
+
+          // Outputs: a changed sensitive output shows its values, marked.
+          location.hash = "#prod/outputs";
+          const outputs = section.querySelector('[data-panel="outputs"]');
+          await h.waitFor(() => !outputs.hidden, "Outputs to show");
+          outputs.querySelector('[data-of="all"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const row = h.$$("tr.or[data-sens]", outputs).find((r) => r.textContent.includes("db_password"));
+          if (!row) out.push("no sensitive row for db_password on Outputs");
+          else {
+            if (!row.textContent.includes("SECRET-output-new")) out.push("db_password does not show its value");
+            const mark = row.querySelector(".sens");
+            if (!mark || !h.visible(mark)) out.push("db_password is not marked sensitive");
+            else if (ratio(mark) < 4.5) out.push(`output mark ${ratio(mark).toFixed(2)}:1`);
+          }
+          const wideOutputs = Math.max(root.scrollWidth, document.body.scrollWidth);
+          if (wideOutputs > width) out.push(`Outputs: page is ${wideOutputs}px wide in ${width}px`);
+          return out;
+        }, { skin, theme, width });
+        if (shots) {
+          await evaluate(() => (window.scrollTo(0, 0), []));
+          const { data } = await cdp("Page.captureScreenshot", { format: "png" });
+          writeFileSync(join(shots, `${skin}-${theme}-${width}-unmasked.png`), Buffer.from(data, "base64"));
         }
       }
     }
