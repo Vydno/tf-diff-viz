@@ -1,0 +1,31 @@
+// Cloudflare Worker that browses tf-diff-viz reports in a private R2 bucket.
+// See README.md for the deploy steps. Change the names below to yours.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "tf-diff-viz-runs",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+
+  // Reach the worker only through the custom domain that Access protects:
+  // no *.workers.dev address and no per-version preview URLs.
+  "workers_dev": false,
+  "preview_urls": false,
+  // "routes": [{ "pattern": "plans.example.com", "custom_domain": true }],
+
+  "r2_buckets": [
+    {
+      // The worker reads this bucket with get, head and list only.
+      "binding": "BUCKET",
+      "bucket_name": "tf-diff-viz-reports"
+    }
+  ],
+
+  "vars": {
+    // "strict" (default): the report runs in an opaque origin, review marks are not kept.
+    // "same-origin": the report may keep review marks in this site's localStorage. See README.
+    "REPORT_SANDBOX": "strict",
+    // Set both to have the worker verify the Cloudflare Access token itself.
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+  }
+}

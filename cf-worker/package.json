@@ -1,0 +1,24 @@
+{
+  "name": "tf-diff-viz-cf-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Read-only Cloudflare Worker that browses tf-diff-viz reports kept in an R2 bucket",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "dev": "wrangler dev",
+    "seed": "node scripts/seed-local.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261216.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  }
+}

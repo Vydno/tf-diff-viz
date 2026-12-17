@@ -1,0 +1,56 @@
+/**
+ * The bindings and variables the worker uses.
+ *
+ * The bucket is typed as the read-only slice of R2 the worker needs, so the
+ * code cannot call `put` or `delete` even by mistake: those methods do not
+ * exist on this type. (A real `R2Bucket` satisfies it; see test/types.test.ts.)
+ */
+
+export interface ListedObject {
+  readonly key: string;
+  readonly size: number;
+}
+
+export interface Listing {
+  readonly objects: readonly ListedObject[];
+  readonly delimitedPrefixes: readonly string[];
+  readonly truncated: boolean;
+  readonly cursor?: string;
+}
+
+export interface ListOptions {
+  prefix: string;
+  delimiter?: string;
+  cursor?: string;
+  startAfter?: string;
+  limit?: number;
+}
+
+export interface StoredObject {
+  readonly size: number;
+}
+
+export interface StoredObjectBody extends StoredObject {
+  readonly body: ReadableStream;
+  text(): Promise<string>;
+}
+
+export interface ReadOnlyBucket {
+  get(key: string): Promise<StoredObjectBody | null>;
+  head(key: string): Promise<StoredObject | null>;
+  list(options: ListOptions): Promise<Listing>;
+}
+
+export interface Env {
+  /** The R2 bucket the action uploads to. Read with get, head and list only. */
+  BUCKET: ReadOnlyBucket;
+  /**
+   * How the report is framed: "strict" (default) gives it an opaque origin,
+   * "same-origin" lets it keep review marks in localStorage. See README.
+   */
+  REPORT_SANDBOX?: string;
+  /** `https://<team>.cloudflareaccess.com`; with ACCESS_AUD turns on JWT checks. */
+  ACCESS_TEAM_DOMAIN?: string;
+  /** The Access application's audience (AUD) tag. */
+  ACCESS_AUD?: string;
+}
