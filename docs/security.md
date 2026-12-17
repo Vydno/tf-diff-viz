@@ -131,9 +131,40 @@ report are limited to absolute `http(s)` URLs and sent with
 `rel="noopener noreferrer"` and a `no-referrer` policy, so the address of a
 private report does not leak to whatever it links to.
 
-In the pull request comment, plan values sit inside code fences that are
-always longer than any backtick run in the value, so a resource attribute
-cannot close the block and inject markdown, mentions or links.
+In the pull request comment, the job summary and the check runs, plan values
+sit inside code fences that are always longer than any backtick run in the
+value, so a resource attribute cannot close the block and inject markdown,
+mentions or links. The summary format a large plan gets does the same with
+every address, attribute path, reason, value and module version it names; it
+lists repeated changes, which never hold a sensitive or unknown value, and
+nothing else of a resource's values. In the aggregate action it is built only
+from the rebuilt model.
+
+Text that cannot sit in a code block — a workspace label in the table, in a
+workspace's fold and in its check run's heading, and the title — is written to
+show exactly its text and nothing else. In markdown, each character that could
+start markup (`` \ ` * [ ] ~ $ < > & ``, an `_` that could start emphasis, `#`
+in a heading, `|` in a table cell) becomes a character reference or an escaped
+pipe; in a fold's heading,
+which is HTML where markdown is not read, `<`, `>` and `&` do. An invisible
+word joiner (U+2060) then breaks what GitHub links even in plain text:
+@mentions and e-mail addresses, `#123` and `GH-123`, commit SHAs, emoji
+shortcodes and bare URLs. A label like `![x](https://…)` therefore shows as
+that text, without loading an image, mentioning anyone or linking anything.
+The directory, workspace, Terraform version, commit and the names of missing
+workspaces are code spans whose backticks the text cannot close, and a `|` in
+a report link is percent-encoded so the link stays in its table cell.
+
+Every model string meant to be one line — addresses, attribute paths, reasons,
+output names, module addresses and versions, labels and the rest — is written
+on one line: a line break in it (CR, LF, CRLF, VT, FF, NEL, LS or PS) shows as
+`⏎`, so it cannot forge a line in a diff block, such as a fake `- delete`, or
+start a new paragraph. Values were already written as JSON on one line; only
+the NEL, LS and PS that JSON leaves as they are become `⏎`.
+
+Every markdown output stays within its limit for any model, cut only between
+blocks, list entries or table rows, never inside a fold, code block or HTML
+comment, with the comment's hidden marker whole and first.
 
 ## Review marks stay in the browser
 

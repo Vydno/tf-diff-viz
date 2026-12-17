@@ -239,8 +239,15 @@ function helpers() {
     $$(".grp", root).every((g) => g.hidden === !$$(".res", g).some((c) => !c.hidden));
   // Review: the cards a check marks, as the page and the storage see them.
   const reviewed = (root) => $$(".res.is-rv", root);
+  // Null where the browser blocks storage: then only the page is compared.
   const stored = (slug) => {
-    const raw = localStorage.getItem(section(slug).getAttribute("data-rv-key"));
+    let store;
+    try {
+      store = window.localStorage;
+    } catch {
+      return null;
+    }
+    const raw = store.getItem(section(slug).getAttribute("data-rv-key"));
     return raw === null ? [] : JSON.parse(raw).ids;
   };
   const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
@@ -271,7 +278,7 @@ function helpers() {
     }
     // Storage holds the fingerprints of the marked cards.
     const ids = stored(slug);
-    if (ids.length !== marked.size || ids.some((fp) => !marked.has(p.querySelector(`.res[data-rv="${fp}"]`)))) out.push("storage disagrees with the page");
+    if (ids !== null && (ids.length !== marked.size || ids.some((fp) => !marked.has(p.querySelector(`.res[data-rv="${fp}"]`))))) out.push("storage disagrees with the page");
     // Group and plan marks name what they would mark while a filter hides some.
     const label = (cards, text) => {
       const left = cards.filter((c) => !marked.has(c));
@@ -1136,6 +1143,80 @@ try {
     if (localStorage.getItem("tf-diff-viz-keys") !== null) out.push("turning on left the key");
     return out;
   }, { slug: BIG, keysBox });
+
+  // Storage disabled, as in a browser that blocks site data: reading
+  // window.localStorage throws. Keys, marks, Hide reviewed and the counts
+  // still work for the life of the page, and nothing reaches the console.
+  const { identifier: noStorage } = await cdp("Page.addScriptToEvaluateOnNewDocument", {
+    source: `Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("The operation is insecure.", "SecurityError"); } });`,
+  });
+  await open();
+  await evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); return []; });
+  await press("j");
+  await press("v");
+  await press("o");
+  await check("storage disabled: j, v and o work, and every count agrees", (h, slug) => {
+    const out = [];
+    let blocked = false;
+    try {
+      void window.localStorage;
+    } catch {
+      blocked = true;
+    }
+    if (!blocked) out.push("storage was not disabled");
+    const first = h.$$(".res", h.panel(slug)).find((c) => !c.hidden);
+    if (!first.classList.contains("is-rv")) out.push("v did not mark the current card");
+    if (!first.classList.contains("kb-cur")) out.push("current card not drawn");
+    if (first.open !== true) out.push("o did not open the card");
+    if (!h.$$(".rv-mem").some((note) => h.visible(note))) out.push("no note says the marks last only until the page is closed");
+    out.push(...h.reviewCounts(slug));
+    return out;
+  }, BIG);
+  await check("storage disabled: Hide reviewed, Mark plan reviewed, the shortcuts switch and the theme", (h, slug) => {
+    const out = [];
+    const p = h.panel(slug);
+    const hide = p.querySelector(".js-hide-rv");
+    hide.click();
+    const marked = h.reviewed(p);
+    if (marked.length !== 1 || marked.some((c) => h.visible(c))) out.push(`${marked.length} marked, a reviewed card still shows`);
+    hide.click();
+    if (marked.some((c) => !h.visible(c))) out.push("Hide reviewed off did not bring them back");
+    window.confirm = () => true;
+    h.section(slug).querySelector(".js-rv-plan").click();
+    delete window.confirm;
+    if (h.reviewed(p).length !== h.$$(".res", p).length) out.push("Mark plan reviewed did not mark every card");
+    out.push(...h.reviewCounts(slug));
+    const keys = document.querySelector(".js-keys");
+    keys.click();
+    if (!document.documentElement.classList.contains("kb-off")) out.push("shortcuts did not turn off");
+    keys.click();
+    if (document.documentElement.classList.contains("kb-off")) out.push("shortcuts did not turn back on");
+    const theme = document.documentElement.getAttribute("data-theme");
+    document.getElementById("theme-toggle").click();
+    if (document.documentElement.getAttribute("data-theme") === theme) out.push("the theme did not switch");
+    document.getElementById("theme-toggle").click();
+    return out;
+  }, BIG);
+  await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: noStorage });
+  // A page with storage again, for what follows.
+  await open();
+
+  // Chrome's find in page reaches the text of a closed card and opens it, and
+  // a text-fragment link takes the same path: the bodies of closed cards must
+  // stay in the document (not in a <template>) for either to work. The value's
+  // lines run together in textContent, so the match stops at a digit only.
+  await check("find in page: the card holding the text starts closed", (h, slug) => {
+    const holders = h.$$(".res", h.panel(slug)).filter((c) => /chart values for release 12(?!\d)/.test(c.textContent));
+    if (holders.length !== 1) return [`${holders.length} cards hold the text`];
+    return holders[0].open ? ["the card is open on arrival"] : [];
+  }, BIG);
+  await open("#:~:text=chart%20values%20for%20release%2012");
+  await new Promise((r) => setTimeout(r, 1000));
+  await check("find in page: a text-fragment link opens the closed card holding the text", (h, slug) => {
+    const holders = h.$$(".res", h.panel(slug)).filter((c) => c.open && /chart values for release 12(?!\d)/.test(c.textContent));
+    return holders.length === 1 ? [] : [`${holders.length} open cards hold the text`];
+  }, BIG);
+  await open();
 
   // What other reports on the origin may have left: junk is ignored, stale keys go.
   await evaluate((h, slug) => {
@@ -2636,7 +2717,7 @@ try {
   // fit whatever overflows, and the check would see no overflow at all.
   const shots = process.env.BROWSER_CHECK_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
-  for (const width of [1440, 1280, 1024, 899, 390]) {
+  for (const width of [1440, 1280, 1024, 900, 899, 390]) {
     await viewport(width, false);
     for (const skin of ["terraform", "github", "aws"]) {
       for (const theme of ["light", "dark"]) {

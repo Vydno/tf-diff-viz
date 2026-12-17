@@ -220,8 +220,11 @@ straight off disk.
 
 **A job summary** carrying the full diff. GitHub allows 1 MB there versus
 64 KB in a comment, so the detail survives even for large plans. If a plan is
-too big for a comment, the comment degrades to resource headers and then to a
-summary table, rather than failing to post.
+too big for a comment, the comment switches to a summary rather than failing to
+post: the totals and warnings first, then what is destroyed or replaced, the
+repeated changes, the major module bumps and, room allowing, every change on one
+line, with a link to the full report. It says that it is a summary, and how many
+entries each cut list leaves out.
 
 ## Run it locally
 

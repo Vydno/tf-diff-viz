@@ -419,6 +419,13 @@ describe("rendered counts agree", () => {
       chips[action ?? ""] = Number(n);
     }
     expect(chips).toEqual(cards);
+
+    // Review progress: the head and the Review box count every card, and
+    // the box every module group.
+    const reviewTotals = [...html.matchAll(/<span class="rv-count"><b class="rv-d">0<\/b> of (\d+) reviewed<\/span>/g)].map(([, n]) => Number(n));
+    expect(reviewTotals).toEqual([cardTotal, cardTotal]);
+    expect(Number(/<p class="rv-mods">0 of (\d+) module/.exec(html)?.[1])).toBe(modules.length);
+    expect(panel.match(/ data-rv="/g)).toHaveLength(cardTotal);
   });
 });
 

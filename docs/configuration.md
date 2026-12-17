@@ -198,13 +198,58 @@ no input of its own.
 
 ## Comment size
 
-GitHub rejects comments longer than 65,536 characters. The comment renderer
-degrades in three steps rather than failing:
+Each output has its own limit, counted in its own unit:
 
-1. **full** — every changed attribute of every resource;
-2. **resources** — resource headers only, no attribute rows;
-3. **summary** — the workspace table and totals, pointing at the report.
+| Output | GitHub's limit | Budget | Counted in |
+|---|---|---|---|
+| Pull request comment | 65,536 characters | 63,536 | UTF-16 code units (JavaScript string length), never fewer than the characters GitHub counts |
+| Job summary | 1 MiB per step | 1,044,480 | UTF-8 bytes |
+| Aggregate check run summary | 65,535 characters | 65,023 | UTF-8 bytes |
+| Per-workspace check run | 65,535 characters | 65,535 summary, 65,035 text | UTF-8 bytes |
 
-The job summary uses the same renderer with a 1 MB budget, so it usually stays
-at full detail even when the comment does not. Publishing the HTML report
-removes the limit entirely.
+A UTF-8 byte count is never smaller than the number of characters, so a check
+run fits whether GitHub counts characters or bytes.
+
+The comment holds the full diff — every changed attribute of every resource —
+when the whole comment fits: every workspace, the marker and the footer. A
+larger plan gets the **summary** format. It always starts with the hidden
+marker, the title, the totals, the warnings (resources destroyed or replaced,
+an errored plan, workspaces that reported no plan), a sentence saying it is a
+summary, and, with several workspaces, the workspace table; it ends with the
+footer. In between, per workspace (errored and destroying workspaces first),
+it lists what is destroyed or replaced (with the attributes that force a
+replacement and Terraform's reason), the repeated changes (one line each, with
+how many resources and modules share it) and the major module version changes
+(old and new version, a downgrade marked as one). The first of these steps that
+fits is used:
+
+1. every list complete, and in a collapsed *All N resources* fold every change
+   on one line (action and address), as many lines as fit, the same number in
+   every workspace;
+2. every destroyed-or-replaced list complete, the other lists as long as fits;
+3. every list cut to the same length, as long as fits, down to one entry;
+4. workspaces left out from the end, whole, with a line saying how many more
+   have something to list, down to the totals, warnings and table alone;
+5. the table cut at a row, errored and destroying workspaces first, with a line
+   saying how many workspaces it leaves out and how many of those destroy or
+   replace something;
+6. as many whole blocks as fit, in order: only when a title, marker or list of
+   missing workspaces is about as long as the limit itself.
+
+A cut list says how many entries it leaves out. A workspace with nothing to
+list gets no fold: its table row, with its report link, is enough. Every step
+cuts between blocks, list entries or table rows, so no fold, code block or HTML
+comment is ever left open, and the hidden marker is always whole and first (a
+marker longer than the limit is refused with an error). Addresses, paths,
+reasons and versions longer than 300 characters are cut, never inside a
+character.
+
+The aggregate check run's summary is the comment without its marker. The job
+summary tries the full diff, then one line per change without attributes, then
+the summary format, so it usually keeps the full diff even when the comment
+does not. A per-workspace check run holds the workspace's full diff, else one
+line per change, else as many changes as fit and how many more there are. Below
+the full diff, every output says so in its own words, for example *The full
+diff is too large for a comment, so this is a summary. Open the full report or
+the job summary for the rest.* Publishing the HTML report removes the limits
+entirely.

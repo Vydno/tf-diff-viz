@@ -8,8 +8,8 @@ import { renderHtml } from "../core/render/html";
 import { parseSkin } from "../core/render/skins";
 import {
   DEFAULT_MARKER,
-  GITHUB_CHECK_TEXT_LIMIT,
   changeSentence,
+  renderCheckSummary,
   renderComment,
   renderJobSummary,
 } from "../core/render/markdown";
@@ -233,11 +233,7 @@ async function run(): Promise<void> {
       name: stringInput("check-name", "terraform plan"),
       conclusion: decision.conclusion,
       title: checkTitle,
-      summary: renderComment(report, {
-        ...markdownOptions,
-        includeMarker: false,
-        maxLength: GITHUB_CHECK_TEXT_LIMIT - 512,
-      }).body,
+      summary: renderCheckSummary(report, markdownOptions).body,
       detailsUrl: baseUrl ? `${baseUrl}/index.html` : runContext.runUrl || "",
     });
     if (result.url) core.setOutput("check-url", result.url);
