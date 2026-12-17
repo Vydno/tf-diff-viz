@@ -133,17 +133,24 @@ function consistentCounts(value: unknown, lists: readonly (readonly ResourceChan
 
 function attr(value: unknown): AttrChange | undefined {
   if (!isBag(value)) return undefined;
+  const beforeSensitive = value["beforeSensitive"] === true;
+  const afterSensitive = value["afterSensitive"] === true;
+  const unknown = value["unknown"] === true;
   return {
     path: str(value["path"]),
     segments: list(value["segments"], 256).filter(
       (seg): seg is string | number => typeof seg === "string" || (typeof seg === "number" && Number.isFinite(seg)),
     ),
     kind: ATTR_KINDS.includes(value["kind"] as AttrKind) ? (value["kind"] as AttrKind) : "update",
-    before: json(value["before"]),
-    after: json(value["after"]),
-    beforeSensitive: value["beforeSensitive"] === true,
-    afterSensitive: value["afterSensitive"] === true,
-    unknown: value["unknown"] === true,
+    // What parse.ts redacts stays out whatever the model holds, as for an
+    // output: a sensitive side has no value, and an unknown row no after. A
+    // report drawn with sensitive values shown (`unmasked`) is never a model,
+    // and nothing read from one can turn into it.
+    before: beforeSensitive ? undefined : json(value["before"]),
+    after: afterSensitive || unknown ? undefined : json(value["after"]),
+    beforeSensitive,
+    afterSensitive,
+    unknown,
     ...(value["partlyUnknown"] === true ? { partlyUnknown: true } : {}),
     forcesReplacement: value["forcesReplacement"] === true,
   };
@@ -535,4 +542,43 @@ export function assignReportUrls(workspaces: WorkspaceReport[], baseUrl: string)
     else delete ws.reportUrl;
   }
   return trusted;
+}
+
+/** The one placeholder of a `workspace-url` template. */
+export const SLUG_PLACEHOLDER = "{slug}";
+
+/**
+ * A `workspace-url` template as the workflow gave it, or `undefined` when it
+ * cannot be used: not an http(s) URL, holding credentials, without `{slug}`,
+ * with any other `{...}`, or with `{slug}` where it would choose the host.
+ * The template comes from the workflow file, so it is trusted; the slug put
+ * into it comes from a model, so it may only ever land in the path, the query
+ * or the fragment of a URL the workflow chose.
+ */
+export function workspaceUrlTemplate(template: string): string | undefined {
+  const value = template.trim();
+  if (!value.includes(SLUG_PLACEHOLDER)) return undefined;
+  if (/[{}]/.test(value.split(SLUG_PLACEHOLDER).join(""))) return undefined;
+  const probes = ["a", "b-0"].map((probe) => safeHttpUrl(value.split(SLUG_PLACEHOLDER).join(probe)));
+  const origins = probes.map((url) => (url === undefined ? undefined : new URL(url).origin));
+  if (origins[0] === undefined || origins[0] !== origins[1]) return undefined;
+  return value;
+}
+
+/**
+ * Link each workspace to its own page, from the `workspace-url` template:
+ * `{slug}` becomes the workspace's slug, URL-encoded on top of being
+ * sanitised. Returns `false`, changing nothing, for a template that cannot be
+ * used (`workspaceUrlTemplate`). Like `assignReportUrls`, the link never
+ * comes from the model.
+ */
+export function assignWorkspaceUrls(workspaces: WorkspaceReport[], template: string): boolean {
+  const trusted = workspaceUrlTemplate(template);
+  if (trusted === undefined) return false;
+  for (const ws of workspaces) {
+    const url = safeHttpUrl(trusted.split(SLUG_PLACEHOLDER).join(encodeURIComponent(ws.slug)));
+    if (url) ws.reportUrl = url;
+    else delete ws.reportUrl;
+  }
+  return true;
 }

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, existsSync, mkdirSync, copyFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, existsSync, mkdirSync, copyFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -32,7 +32,13 @@ interface RunResult {
   status: number;
 }
 
-function runAction(bundle: string, inputs: Record<string, string>, cwd?: string): RunResult {
+/** `extraEnv` adds to the runner's variables, or removes one given `undefined`. */
+function runAction(
+  bundle: string,
+  inputs: Record<string, string>,
+  cwd?: string,
+  extraEnv: Record<string, string | undefined> = {},
+): RunResult {
   const workdir = cwd ?? mkdtempSync(join(tmpdir(), "tfdv-"));
   const outputFile = join(workdir, "_outputs.txt");
   const summaryFile = join(workdir, "_summary.md");
@@ -52,6 +58,10 @@ function runAction(bundle: string, inputs: Record<string, string>, cwd?: string)
   };
   for (const [key, value] of Object.entries(inputs)) {
     env[`INPUT_${key.toUpperCase()}`] = value;
+  }
+  for (const [key, value] of Object.entries(extraEnv)) {
+    if (value === undefined) delete env[key];
+    else env[key] = value;
   }
 
   let status = 0;
@@ -240,6 +250,219 @@ describe("bundled actions", () => {
       });
       expect(wrong.status).toBe(1);
       expect(wrong.stdout).toContain("looks like terraform state");
+    });
+  });
+
+  describe("show-sensitive and site-dir", () => {
+    const SHA = "0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b";
+    const SLUG = "prod-eu-west-1";
+    const PREFIX = `runs/pr-12/${SHA}/9001-3/${SLUG}/`;
+    const SECRETS = [
+      "SECRET-create-password",
+      "SECRET-update-new",
+      "SECRET-map-new",
+      "SECRET-list-new",
+      "SECRET-replace-old-key",
+      "SECRET-delete-result",
+      "SECRET-output-new",
+      "SECRET-output-unchanged",
+    ];
+    let pullEnv: Record<string, string>;
+    let result: RunResult;
+
+    beforeAll(() => {
+      const eventDir = mkdtempSync(join(tmpdir(), "tfdv-event-"));
+      const eventPath = join(eventDir, "event.json");
+      writeFileSync(eventPath, JSON.stringify({ pull_request: { number: 12, head: { sha: SHA, ref: "feature/x" } } }));
+      pullEnv = { GITHUB_EVENT_PATH: eventPath, GITHUB_RUN_ATTEMPT: "3", GITHUB_ACTOR: "octocat" };
+      result = runAction(
+        REPORT_BUNDLE,
+        {
+          plan: join(ROOT, "fixtures", "plan-sensitive.json"),
+          label: "prod / eu-west-1",
+          check: "false",
+          "out-dir": "out",
+          "site-dir": "site",
+          "show-sensitive": "true",
+        },
+        undefined,
+        pullEnv,
+      );
+    });
+
+    it("exits cleanly", () => {
+      expect(result.status).toBe(0);
+    });
+
+    it("shows the sensitive values in the HTML report only", () => {
+      const html = readFileSync(join(result.workdir, "out", "index.html"), "utf8");
+      // An unchanged output is listed without its value, sensitive or not.
+      for (const secret of SECRETS.filter((s) => s !== "SECRET-output-unchanged")) expect(html).toContain(secret);
+      expect(html).toContain('data-sensitive="unmasked"');
+      const masked = [
+        readFileSync(join(result.workdir, "out", "tf-diff-viz.json"), "utf8"),
+        result.summary,
+        result.stdout,
+        JSON.stringify(result.outputs),
+        readFileSync(join(result.workdir, "site", PREFIX, "run.json"), "utf8"),
+      ];
+      for (const text of masked) for (const secret of SECRETS) expect(text).not.toContain(secret);
+    });
+
+    it("warns that the HTML holds secrets", () => {
+      expect(result.stdout).toMatch(/::warning::show-sensitive is on: the HTML report in .*out and .*site shows the values terraform marked sensitive/);
+    });
+
+    it("writes the site tree of the contract", () => {
+      const site = join(result.workdir, "site");
+      // The action resolves against its real directory; macOS keeps temp dirs behind a symlink.
+      expect(result.outputs["site-dir"]).toBe(realpathSync(site));
+      expect(result.outputs["site-path"]).toBe(PREFIX);
+      expect(readFileSync(join(site, PREFIX, "index.html"), "utf8")).toBe(readFileSync(join(result.workdir, "out", "index.html"), "utf8"));
+
+      const runJson = readFileSync(join(site, PREFIX, "run.json"), "utf8");
+      expect(runJson.endsWith("}\n")).toBe(true);
+      const record = JSON.parse(runJson);
+      expect(record).toMatchObject({
+        schema: 1,
+        workspace: "prod / eu-west-1",
+        slug: SLUG,
+        scope: "pr-12",
+        pr: 12,
+        sha: SHA,
+        ref: "feature/x",
+        actor: "octocat",
+        repository: "acme/infra",
+        run: "9001-3",
+        runUrl: "https://github.com/acme/infra/actions/runs/9001",
+        hasChanges: true,
+        destructive: true,
+        sensitive: true,
+        path: `${PREFIX}index.html`,
+      });
+      // The counts the action's own outputs give.
+      expect(record.counts).toEqual({
+        create: Number(result.outputs["create"]),
+        update: Number(result.outputs["update"]),
+        delete: Number(result.outputs["delete"]),
+        replace: Number(result.outputs["replace"]),
+        total: Number(result.outputs["total"]),
+      });
+      const model = JSON.parse(readFileSync(join(result.workdir, "out", "tf-diff-viz.json"), "utf8"));
+      expect(record.createdAt).toBe(model.generatedAt);
+
+      const entries = readdirSync(join(site, "index", "workspaces", SLUG));
+      expect(entries).toEqual([`${String(9999999999999 - Date.parse(record.createdAt)).padStart(13, "0")}-9001-3.json`]);
+      expect(readFileSync(join(site, "index", "workspaces", SLUG, entries[0]!), "utf8")).toBe(runJson);
+    });
+
+    it("keeps the site masked without show-sensitive", () => {
+      const plain = runAction(
+        REPORT_BUNDLE,
+        { plan: join(ROOT, "fixtures", "plan-sensitive.json"), label: "prod / eu-west-1", check: "false", "out-dir": "out", "site-dir": "site" },
+        undefined,
+        { ...pullEnv, GITHUB_EVENT_PATH: undefined, GITHUB_RUN_ATTEMPT: undefined },
+      );
+      expect(plain.status).toBe(0);
+      expect(plain.stdout).not.toContain("show-sensitive");
+      // Without a pull request the run is manual, on GITHUB_SHA, first attempt.
+      const prefix = "runs/manual/1111111111111111111111111111111111111111/9001-1/prod-eu-west-1/";
+      expect(plain.outputs["site-path"]).toBe(prefix);
+      const html = readFileSync(join(plain.workdir, "site", prefix, "index.html"), "utf8");
+      for (const secret of SECRETS) expect(html).not.toContain(secret);
+      expect(html).not.toContain("data-sensitive");
+      expect(JSON.parse(readFileSync(join(plain.workdir, "site", prefix, "run.json"), "utf8"))).toMatchObject({
+        scope: "manual",
+        pr: null,
+        sensitive: false,
+        ref: "",
+      });
+    });
+
+    it("fails before writing anything when it cannot name the run", () => {
+      const failed = runAction(
+        REPORT_BUNDLE,
+        { plan: join(ROOT, "fixtures", "plan-sensitive.json"), check: "false", "out-dir": "out", "site-dir": "site" },
+        undefined,
+        { GITHUB_RUN_ID: undefined },
+      );
+      expect(failed.status).toBe(1);
+      expect(failed.stdout).toContain("site-dir needs the workflow run id");
+      expect(existsSync(join(failed.workdir, "out"))).toBe(false);
+      expect(existsSync(join(failed.workdir, "site"))).toBe(false);
+    });
+
+    it("puts a slug input where the aggregate's workspace-url links to", () => {
+      const leg = runAction(REPORT_BUNDLE, {
+        plan: join(ROOT, "fixtures", "plan-sensitive.json"),
+        check: "false",
+        slug: "../Prod_EU",
+        "out-dir": "out",
+        "site-dir": "site",
+      });
+      expect(leg.status).toBe(0);
+      // Never a path of its own choosing: the slug's segment is the one the rebuild gives it.
+      const prefix = leg.outputs["site-path"] ?? "";
+      expect(prefix).toMatch(/^runs\/manual\/[0-9a-f]{40}\/\d+-\d+\/prod-eu\/$/);
+      expect(existsSync(join(leg.workdir, "site", prefix, "index.html"))).toBe(true);
+
+      const workdir = mkdtempSync(join(tmpdir(), "tfdv-agg-slug-"));
+      const legDir = join(workdir, "reports", "prod");
+      mkdirSync(legDir, { recursive: true });
+      copyFileSync(join(leg.workdir, "out", "tf-diff-viz.json"), join(legDir, "tf-diff-viz.json"));
+      const run = runAction(
+        AGGREGATE_BUNDLE,
+        { "reports-dir": "reports", "out-dir": "combined", comment: "none", check: "false", "workspace-url": "https://plans.example.com/{slug}/" },
+        workdir,
+      );
+      expect(run.status).toBe(0);
+      expect(run.summary).toContain("https://plans.example.com/prod-eu/");
+    });
+
+    it("links each workspace to its own page from the masked model alone", () => {
+      const workdir = mkdtempSync(join(tmpdir(), "tfdv-agg-sens-"));
+      const legDir = join(workdir, "reports", "prod");
+      mkdirSync(legDir, { recursive: true });
+      copyFileSync(join(result.workdir, "out", "tf-diff-viz.json"), join(legDir, "tf-diff-viz.json"));
+      const run = runAction(
+        AGGREGATE_BUNDLE,
+        {
+          "reports-dir": "reports",
+          "out-dir": "combined",
+          comment: "none",
+          check: "false",
+          "base-url": "https://plans.example.com/pr-12",
+          "workspace-url": `https://plans.example.com/runs/pr-12/${SHA}/9001-3/{slug}/index.html`,
+        },
+        workdir,
+      );
+      expect(run.status).toBe(0);
+      expect(run.summary).toContain(`https://plans.example.com/${PREFIX}index.html`);
+      expect(run.summary).not.toContain("index.html#prod-eu-west-1");
+      for (const text of [run.summary, run.stdout, readFileSync(join(workdir, "combined", "index.html"), "utf8")]) {
+        for (const secret of SECRETS) expect(text).not.toContain(secret);
+      }
+    });
+
+    it("warns and keeps base-url links for an unusable workspace-url", () => {
+      const workdir = mkdtempSync(join(tmpdir(), "tfdv-agg-sens-"));
+      const legDir = join(workdir, "reports", "prod");
+      mkdirSync(legDir, { recursive: true });
+      copyFileSync(join(result.workdir, "out", "tf-diff-viz.json"), join(legDir, "tf-diff-viz.json"));
+      const run = runAction(
+        AGGREGATE_BUNDLE,
+        {
+          "reports-dir": "reports",
+          comment: "none",
+          check: "false",
+          "base-url": "https://plans.example.com/pr-12",
+          "workspace-url": "https://{slug}.plans.example.com/",
+        },
+        workdir,
+      );
+      expect(run.status).toBe(0);
+      expect(run.stdout).toContain("::warning::Ignoring workspace-url");
+      expect(run.summary).toContain("https://plans.example.com/pr-12/index.html#prod-eu-west-1");
     });
   });
 

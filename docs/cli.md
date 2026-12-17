@@ -84,11 +84,19 @@ tf-diff-viz --run --bin tofu --open
 | `--repeat-threshold <n>` | `5` | An attribute change made identically to at least this many updated or replaced resources is listed once under Repeated changes and folded out of the cards of updates; `0` turns it off |
 | `--title <text>` | `Terraform plan` | Report heading |
 | `--theme <name>` | `github` | Colour theme the report opens with: `github`, `terraform` or `aws` |
+| `--show-sensitive` | off | Show the values terraform marked sensitive in the HTML report; the `--json` model stays masked. Prints a warning to stderr, even with `--quiet` |
 | `-q, --quiet` | off | Print only the output path, for scripting |
 
 ```bash
 open "$(tf-diff-viz tfplan --quiet)"
 ```
+
+With `--show-sensitive` the HTML file holds your secrets, and the page says
+so in a banner. Keep it on your machine or somewhere only people who may see
+them can read, never in a ticket, a chat or a public bucket. `--quiet` still
+prints the warning, because it is about where the file may go, not about
+progress. It goes to stderr, so stdout carries only the path, as scripts
+expect. See [security.md](security.md#showing-sensitive-values-show-sensitive).
 
 ## The Modules tab
 

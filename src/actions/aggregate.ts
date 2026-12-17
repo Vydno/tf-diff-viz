@@ -23,7 +23,7 @@ import {
   type WorkspaceReport,
 } from "../core/types";
 import { uniqueSlug } from "../core/util";
-import { assignReportUrls, sanitizeWorkspaceReport } from "../core/validate";
+import { assignReportUrls, assignWorkspaceUrls, sanitizeWorkspaceReport } from "../core/validate";
 import { upsertCheckRun } from "../gh/checks";
 import { resolveRunContext } from "../gh/context";
 import { upsertComment, type CommentMode } from "../gh/comment";
@@ -128,6 +128,15 @@ async function run(): Promise<void> {
   const baseUrl = assignReportUrls(workspaces, rawBaseUrl);
   if (rawBaseUrl && !baseUrl) {
     core.warning("Ignoring base-url: it must be an http(s) URL without credentials. Report links are omitted.");
+  }
+  // Or to a page of its own per workspace, from the workflow's template;
+  // `base-url` still names the combined page.
+  const workspaceUrl = stringInput("workspace-url");
+  if (workspaceUrl && !assignWorkspaceUrls(workspaces, workspaceUrl)) {
+    core.warning(
+      "Ignoring workspace-url: it must be an http(s) URL without credentials that holds {slug} outside the host, and no other {...}. " +
+        (baseUrl ? "Workspace links point into base-url instead." : "Report links are omitted."),
+    );
   }
 
   const expected = parseList(stringInput("expected-workspaces"));

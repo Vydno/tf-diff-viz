@@ -5,11 +5,12 @@
  * places (GitHub Pages, a private S3 bucket, `file://` after downloading an
  * artifact) and must never depend on a network fetch.
  */
-import { skinLayouts, skinStylesheet } from "./skins";
+import { skinLayouts, skinStylesheet, skinUnmaskedLayouts } from "./skins";
 import { stripComments } from "./strip";
 
 const SKIN_VARIABLES = skinStylesheet();
 const SKIN_LAYOUTS = skinLayouts();
+const UNMASKED_SKIN_LAYOUTS = skinUnmaskedLayouts();
 
 /** Embedded and hashed without comments or indentation; see `stripComments`. */
 export const STYLESHEET = stripComments(
@@ -1469,6 +1470,54 @@ span.mr-addr { color: var(--text); }
   .mt-scroll { overflow: visible; }
   .mt-table { min-width: 0; }
 }
+`,
+  false,
+);
+
+/**
+ * The banner and marks of a report drawn with sensitive values shown
+ * (`show-sensitive`), each theme's touches included: appended to the
+ * stylesheet for such a report only, so any other stays as it was.
+ */
+export const UNMASKED_STYLESHEET = stripComments(
+  String.raw`
+/* ---------- sensitive values shown ---------- */
+
+/* Says so on a row of its own in the top bar: in view while the page scrolls
+   wherever the bar is pinned, and the first thing on a phone, where the bar
+   scrolls away and each value's own mark still says so. It takes the page's
+   colours, not the bar's, which some themes make dark in light mode. */
+.unmasked {
+  flex: 1 1 100%;
+  padding: 6px 12px;
+  border: 1px solid var(--delete);
+  border-left-width: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.unmasked strong { color: var(--delete); font-weight: 600; }
+
+/* A value shown although terraform marked it sensitive: on a surface of its
+   own, so it reads the same on every row colour. */
+.sens {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--delete);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.or-name .sens { margin-left: 6px; vertical-align: 1px; }
+
+${UNMASKED_SKIN_LAYOUTS}
 `,
   false,
 );

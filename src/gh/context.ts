@@ -14,6 +14,8 @@ export interface RunContext {
   prNumber?: number;
   ref?: string;
   runId?: string;
+  /** Which attempt at the run this is, from 1; a re-run keeps the run id. */
+  runAttempt?: string;
   runUrl?: string;
   actor?: string;
   serverUrl: string;
@@ -113,6 +115,8 @@ export function resolveRunContext(overrides: RunContextOverrides = {}): RunConte
     result.runId = runId;
     result.runUrl = `${serverUrl}/${slug}/actions/runs/${runId}`;
   }
+  const runAttempt = process.env["GITHUB_RUN_ATTEMPT"];
+  if (runAttempt) result.runAttempt = runAttempt;
   const actor = process.env["GITHUB_ACTOR"];
   if (actor) result.actor = actor;
 

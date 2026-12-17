@@ -28,6 +28,8 @@ export interface CliOptions {
   title: string;
   theme: Skin;
   quiet: boolean;
+  /** Draw the values terraform marked sensitive in the HTML report; the JSON model stays masked. */
+  showSensitive: boolean;
   /** Extra arguments forwarded to `terraform plan` after `--`. */
   terraformArgs: string[];
   /** A `.terraform/modules/modules.json` for the one plan: adds the Modules tab. */
@@ -76,7 +78,12 @@ Options
                          --modules.
       --title <text>     Report heading. Default: Terraform plan
       --theme <name>     github, terraform or aws. Default: github
-  -q, --quiet            Only print the output path.
+      --show-sensitive   Show the values terraform marked sensitive in the HTML
+                         report, secrets among them. --json stays masked.
+                         Keep the HTML where only people allowed to see
+                         those secrets can open it.
+  -q, --quiet            Only print the output path (and, with
+                         --show-sensitive, a warning on stderr).
   -h, --help             Show this help.
   -V, --version          Show the version.
 
@@ -156,6 +163,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions | "help" | "ve
         "base-modules": { type: "string" },
         title: { type: "string" },
         theme: { type: "string" },
+        "show-sensitive": { type: "boolean", default: false },
         quiet: { type: "boolean", short: "q", default: false },
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", short: "V", default: false },
@@ -216,6 +224,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions | "help" | "ve
     title: (values.title as string | undefined) ?? "Terraform plan",
     theme: parseSkin(values.theme as string | undefined),
     quiet: values.quiet === true,
+    showSensitive: values["show-sensitive"] === true,
     terraformArgs,
   };
   const json = values.json as string | undefined;

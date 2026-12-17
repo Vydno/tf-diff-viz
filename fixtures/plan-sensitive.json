@@ -1,0 +1,143 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "planned_values": {
+    "outputs": {
+      "db_password": { "sensitive": true, "type": "string", "value": "SECRET-output-new" },
+      "conn_string": { "sensitive": true, "type": "string", "value": "SECRET-output-unchanged" },
+      "endpoint": { "sensitive": false, "type": "string", "value": "db.example.internal" }
+    },
+    "root_module": {}
+  },
+  "prior_state": {
+    "format_version": "1.0",
+    "terraform_version": "1.9.8",
+    "values": {
+      "outputs": {
+        "db_password": { "sensitive": true, "type": "string", "value": "SECRET-output-old" },
+        "conn_string": { "sensitive": true, "type": "string", "value": "SECRET-output-unchanged" },
+        "endpoint": { "sensitive": false, "type": "string", "value": "db-old.example.internal" }
+      },
+      "root_module": {}
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_db_instance.main",
+      "mode": "managed",
+      "type": "aws_db_instance",
+      "name": "main",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": { "identifier": "main", "username": "app", "password": "SECRET-create-password" },
+        "after_unknown": { "arn": true },
+        "before_sensitive": false,
+        "after_sensitive": { "password": true }
+      }
+    },
+    {
+      "address": "aws_ssm_parameter.api_token",
+      "mode": "managed",
+      "type": "aws_ssm_parameter",
+      "name": "api_token",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": { "name": "/app/api-token", "value": "SECRET-update-old", "tier": "Standard" },
+        "after": { "name": "/app/api-token", "value": "SECRET-update-new", "tier": "Advanced" },
+        "after_unknown": {},
+        "before_sensitive": { "value": true },
+        "after_sensitive": { "value": true }
+      }
+    },
+    {
+      "address": "kubernetes_secret.app",
+      "mode": "managed",
+      "type": "kubernetes_secret",
+      "name": "app",
+      "provider_name": "registry.terraform.io/hashicorp/kubernetes",
+      "change": {
+        "actions": ["update"],
+        "before": { "metadata": [{ "name": "app" }], "data": { "api_key": "SECRET-map-old", "host": "api-old.example.com" } },
+        "after": { "metadata": [{ "name": "app" }], "data": { "api_key": "SECRET-map-new", "host": "api.example.com" } },
+        "after_unknown": {},
+        "before_sensitive": { "metadata": [{}], "data": { "api_key": true } },
+        "after_sensitive": { "metadata": [{}], "data": { "api_key": true } }
+      }
+    },
+    {
+      "address": "aws_lambda_function.worker",
+      "mode": "managed",
+      "type": "aws_lambda_function",
+      "name": "worker",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": { "function_name": "worker", "environment": [{ "variables": { "TOKEN": "SECRET-list-old", "STAGE": "dev" } }] },
+        "after": { "function_name": "worker", "environment": [{ "variables": { "TOKEN": "SECRET-list-new", "STAGE": "prod" } }] },
+        "after_unknown": {},
+        "before_sensitive": { "environment": [{ "variables": { "TOKEN": true } }] },
+        "after_sensitive": { "environment": [{ "variables": { "TOKEN": true } }] }
+      }
+    },
+    {
+      "address": "tls_private_key.signing",
+      "mode": "managed",
+      "type": "tls_private_key",
+      "name": "signing",
+      "provider_name": "registry.terraform.io/hashicorp/tls",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": { "algorithm": "RSA", "private_key_pem": "SECRET-replace-old-key", "public_key_pem": "ssh-rsa AAAA" },
+        "after": { "algorithm": "ECDSA" },
+        "after_unknown": { "private_key_pem": true, "public_key_pem": true },
+        "before_sensitive": { "private_key_pem": true },
+        "after_sensitive": { "private_key_pem": true },
+        "replace_paths": [["algorithm"]]
+      }
+    },
+    {
+      "address": "random_password.legacy",
+      "mode": "managed",
+      "type": "random_password",
+      "name": "legacy",
+      "provider_name": "registry.terraform.io/hashicorp/random",
+      "change": {
+        "actions": ["delete"],
+        "before": { "length": 24, "result": "SECRET-delete-result" },
+        "after": null,
+        "after_unknown": {},
+        "before_sensitive": { "result": true },
+        "after_sensitive": false
+      }
+    }
+  ],
+  "output_changes": {
+    "db_password": {
+      "actions": ["update"],
+      "before": "SECRET-output-old",
+      "after": "SECRET-output-new",
+      "after_unknown": false,
+      "before_sensitive": true,
+      "after_sensitive": true
+    },
+    "conn_string": {
+      "actions": ["no-op"],
+      "before": "SECRET-output-unchanged",
+      "after": "SECRET-output-unchanged",
+      "after_unknown": false,
+      "before_sensitive": true,
+      "after_sensitive": true
+    },
+    "endpoint": {
+      "actions": ["update"],
+      "before": "db-old.example.internal",
+      "after": "db.example.internal",
+      "after_unknown": false,
+      "before_sensitive": false,
+      "after_sensitive": false
+    }
+  }
+}

@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { parsePlan } from "../src/core/parse";
 import { renderHtml } from "../src/core/render/html";
 import { CLIENT_SCRIPT, CLIENT_SCRIPT_MODULES } from "../src/core/render/client";
-import { MODULES_STYLESHEET, STYLESHEET } from "../src/core/render/theme";
+import { MODULES_STYLESHEET, STYLESHEET, UNMASKED_STYLESHEET } from "../src/core/render/theme";
 import { sanitizeWorkspaceReport } from "../src/core/validate";
 import { parseManifest } from "../src/core/modules";
 import { addCounts, emptyCounts, type AggregateReport, type ReportMeta } from "../src/core/types";
@@ -472,11 +472,14 @@ function check(html: string): { failures: string[]; tags: number; attributes: nu
   const style = between(html, "<style>", "</style>");
   const script = between(html, "<script>", "</script>");
   if (!csp) failures.push("no Content-Security-Policy meta tag");
-  // A report with a Modules tab adds that tab's rules and script, and only then.
+  // A report with a Modules tab adds that tab's rules and script, and only then;
+  // one drawn with sensitive values shown adds the rules for its marks, and only then.
   const modules = html.includes('data-tab="modules"');
-  const stylesheet = modules ? STYLESHEET + MODULES_STYLESHEET : STYLESHEET;
+  const unmasked = /^<!doctype html>\n?<html [^>]*\bdata-sensitive="unmasked"/.test(html);
+  const stylesheet = (modules ? STYLESHEET + MODULES_STYLESHEET : STYLESHEET) + (unmasked ? UNMASKED_STYLESHEET : "");
+  const sheetName = (modules ? "STYLESHEET + MODULES_STYLESHEET" : "STYLESHEET") + (unmasked ? " + UNMASKED_STYLESHEET" : "");
   const clientScript = modules ? CLIENT_SCRIPT_MODULES : CLIENT_SCRIPT;
-  if (!style || style.body !== stylesheet) failures.push(`the <style> element does not hold exactly ${modules ? "STYLESHEET + MODULES_STYLESHEET" : "STYLESHEET"}`);
+  if (!style || style.body !== stylesheet) failures.push(`the <style> element does not hold exactly ${sheetName}`);
   if (!script || script.body !== clientScript) failures.push(`the <script> element does not hold exactly ${modules ? "CLIENT_SCRIPT_MODULES" : "CLIENT_SCRIPT"}`);
   if (csp && style && !csp.includes(`style-src ${sha256(style.body)}`)) failures.push("style-src hash does not match the <style> element");
   if (csp && script && !csp.includes(`script-src ${sha256(script.body)}`)) failures.push("script-src hash does not match the <script> element");
@@ -560,6 +563,73 @@ function budgetReport(): AggregateReport {
   return { schema: ws.schema, generatedAt: "2026-01-01T00:00:00Z", workspaces: [ws], counts: ws.counts, meta: {} };
 }
 
+/**
+ * A third page, drawn with `showSensitive`: hostile values sit where terraform
+ * marked them sensitive, in a resource, a nested map and list, a replaced
+ * attribute and an output, so they are rendered as values rather than as the
+ * placeholder. Alongside it, the two models that may leave the runner: the
+ * same plan parsed masked, which is what the report action writes, and the
+ * unmasked one read back as a file, which the rebuild must strip.
+ */
+function sensitiveReport(): { report: AggregateReport; masked: unknown; rebuilt: unknown } {
+  const resource = (name: string, actions: string[], change: Record<string, unknown>) => ({
+    address: `aws_db_instance.${name}`,
+    mode: "managed",
+    type: "aws_db_instance",
+    name,
+    provider_name: "registry.terraform.io/hashicorp/aws",
+    change: { actions, after_unknown: {}, replace_paths: [], ...change },
+  });
+  const plan = {
+    format_version: "1.2",
+    terraform_version: "1.9.8",
+    resource_changes: [
+      resource("update", ["update"], {
+        before: { password: short("sens.before"), tags: { k: "old" }, list: ["old"] },
+        after: { password: short("sens.after"), tags: { k: hostile("sens.map") }, list: [hostile("sens.list")] },
+        before_sensitive: { password: true, tags: { k: true }, list: [true] },
+        after_sensitive: { password: true, tags: { k: true }, list: [true] },
+      }),
+      resource("create", ["create"], {
+        before: null,
+        after: { password: hostile("sens.create") },
+        before_sensitive: false,
+        after_sensitive: { password: true },
+      }),
+      resource("replace", ["delete", "create"], {
+        before: { key: hostile("sens.replace-old") },
+        after: { key: short("sens.replace-new") },
+        before_sensitive: { key: true },
+        after_sensitive: { key: true },
+        replace_paths: [["key"]],
+      }),
+      // A whole object marked at once, holding a value long enough to be a block.
+      resource("block", ["update"], {
+        before: { config: { script: "echo old" } },
+        after: { config: { script: `${hostile("sens.block")}\n${"line\n".repeat(4)}` } },
+        before_sensitive: { config: true },
+        after_sensitive: { config: true },
+      }),
+    ],
+    output_changes: {
+      secret: {
+        actions: ["update"],
+        before: short("sens.output-before"),
+        after: hostile("sens.output-after"),
+        after_unknown: false,
+        before_sensitive: true,
+        after_sensitive: true,
+      },
+    },
+  };
+  const ws = parsePlan(plan, { label: "unmasked", showSensitive: true });
+  return {
+    report: { schema: ws.schema, generatedAt: "2026-01-01T00:00:00Z", workspaces: [ws], counts: ws.counts, meta: {} },
+    masked: parsePlan(plan, { label: "unmasked" }),
+    rebuilt: sanitizeWorkspaceReport(JSON.parse(JSON.stringify(ws))),
+  };
+}
+
 /* ------------------------------------------------------------------ *
  * main
  * ------------------------------------------------------------------ */
@@ -570,7 +640,21 @@ const { failures, tags, attributes } = check(html);
 const budgetHtml = renderHtml(budgetReport(), { title, version });
 const budgetChecked = check(budgetHtml);
 failures.push(...budgetChecked.failures.map((f) => `budget page: ${f}`));
-const pages = [html, budgetHtml];
+const sensitive = sensitiveReport();
+const sensitiveHtml = renderHtml(sensitive.report, { title, version });
+const sensitiveChecked = check(sensitiveHtml);
+failures.push(...sensitiveChecked.failures.map((f) => `unmasked page: ${f}`));
+if (!sensitiveHtml.includes('data-sensitive="unmasked"')) failures.push("the unmasked page does not say it is unmasked");
+if (html.includes("data-sensitive") || budgetHtml.includes("data-sensitive")) failures.push("a masked page says it is unmasked");
+// A model is what travels by artifact: neither may carry the values the page shows.
+const maskedModel = JSON.stringify(sensitive.masked);
+const rebuiltModel = JSON.stringify(sensitive.rebuilt);
+if (rebuiltModel.includes('"unmasked":')) failures.push("a model rebuilt from an unmasked one still says it is unmasked");
+for (const s of [...surfaces].filter((s) => s.startsWith("sens."))) {
+  if (maskedModel.includes(`XSS[${s}]`)) failures.push(`surface "${s}" is in the masked model of the unmasked page`);
+  if (rebuiltModel.includes(`XSS[${s}]`)) failures.push(`surface "${s}" survives the rebuild of an unmasked model`);
+}
+const pages = [html, budgetHtml, sensitiveHtml];
 
 // A check that never saw the payload proves nothing: every surface that is
 // rendered at all must have reached the page, escaped.
@@ -693,6 +777,7 @@ if (failures.length > 0) {
 } else {
   console.log(
     `xss-check: PASS — ${surfaces.size} hostile surfaces planted, ${reached} rendered verbatim and escaped, ` +
-      `${tags + budgetChecked.tags} tags / ${attributes + budgetChecked.attributes} attributes inspected on two pages, CSP hashes match.`,
+      `${tags + budgetChecked.tags + sensitiveChecked.tags} tags / ` +
+      `${attributes + budgetChecked.attributes + sensitiveChecked.attributes} attributes inspected on three pages, CSP hashes match.`,
   );
 }
