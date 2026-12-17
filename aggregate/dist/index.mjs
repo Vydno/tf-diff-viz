@@ -1561,13 +1561,13 @@ ${K.text()}
 
     for (i = 0; i < rv.pats.length; i++) {
       var pat = rv.pats[i];
-      var left = 0, leftShown = 0;
+      // Its row stays on screen whatever the filter shows, and the row is
+      // what gets reviewed: the mark covers every card, shown or not.
+      var left = 0;
       for (j = 0; j < pat.cards.length; j++) {
-        if (pat.cards[j].done) continue;
-        left++;
-        if (pat.cards[j].pass) leftShown++;
+        if (!pat.cards[j].done) left++;
       }
-      setToggle(pat.el, pat.label, markText(pat.text, left, leftShown), pat.cards.length > 0 && left === 0, "Reviewed");
+      setToggle(pat.el, pat.label, pat.text, pat.cards.length > 0 && left === 0, "Reviewed");
     }
 
     var total = rv.cards.length;
@@ -1735,21 +1735,31 @@ ${K.text()}
     return n;
   }
 
+  function unreviewed(cards) {
+    var out = [];
+    for (var i = 0; i < cards.length; i++) {
+      if (!cards[i].done) out.push(cards[i]);
+    }
+    return out;
+  }
+
   // Clears a fully reviewed group; otherwise marks what the filter shows of
-  // it, after a confirm when that includes a destroy or replace.
-  function toggleGroup(rv, entry) {
+  // it, after a confirm when that includes a destroy or replace. A repeated
+  // change ("whole") is marked in full: the filter does not hide its row.
+  function toggleGroup(rv, entry, whole) {
     if (allDone(entry.cards)) {
       setMarks(rv, entry.cards, false);
       announce("Cleared " + plural(entry.cards.length, "resource") + ". " + rv.done + " of " + rv.cards.length + " reviewed.");
       return;
     }
-    var cards = shownLeft(entry.cards);
+    var cards = whole ? unreviewed(entry.cards) : shownLeft(entry.cards);
     if (cards.length === 0) {
       announce("Every resource shown here is reviewed.");
       return;
     }
     var risky = riskyIn(cards);
-    if (risky > 0 && !window.confirm(risky + " destroy/replace not reviewed yet in this module. Mark them reviewed?")) return;
+    var where = whole ? "with this repeated change" : "in this module";
+    if (risky > 0 && !window.confirm(risky + " destroy/replace not reviewed yet " + where + ". Mark them reviewed?")) return;
     setMarks(rv, cards, true);
     announce("Marked " + plural(cards.length, "resource") + ". " + rv.done + " of " + rv.cards.length + " reviewed.");
   }
@@ -1851,7 +1861,7 @@ ${K.text()}
     } else if (control.classList.contains("rv-pat")) {
       for (var j = 0; j < rv.pats.length; j++) {
         if (rv.pats[j].el !== control) continue;
-        toggleGroup(rv, rv.pats[j]);
+        toggleGroup(rv, rv.pats[j], true);
         keepFocus(rv, focused, rv.pats[j].cards);
       }
     } else if (control.classList.contains("js-rv-plan")) {
