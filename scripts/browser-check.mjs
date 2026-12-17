@@ -618,7 +618,12 @@ try {
     const out = [];
     const section = h.section(slug);
     const read = section.querySelector(".stats .stat-read");
-    if (!read || read.tagName !== "BUTTON" || read.hasAttribute("aria-pressed")) return ["to read is not a plain button"];
+    if (!read || read.tagName !== "BUTTON") return ["to read is not a button"];
+    if (read.getAttribute("aria-pressed") !== "false") out.push("to read pressed while Changes is open");
+    // A filter left on Changes must not read as the view once another tab opens.
+    const kept = h.chips(slug).find((c) => Number(c.querySelector("b").textContent) > 0);
+    kept.click();
+    if (kept.getAttribute("aria-pressed") !== "true") out.push("action count not pressed on Changes");
     const n = read.querySelector("b").textContent;
     if (read.getAttribute("aria-label") !== `${n} to read: open the Data reads tab`) out.push(`named "${read.getAttribute("aria-label")}"`);
     const tab = section.querySelector('[role="tab"][data-tab="data-reads"]');
@@ -626,7 +631,13 @@ try {
     read.click();
     if (tab.getAttribute("aria-selected") !== "true" || !h.shown(section.querySelector('[data-panel="data-reads"]'))) out.push("Data reads not opened");
     if (location.hash !== `#${encodeURIComponent(slug)}/data-reads`) out.push(`hash ${location.hash}`);
-    if (section.getAttribute("data-filter") !== "all") out.push(`filter ${section.getAttribute("data-filter")}`);
+    if (read.getAttribute("aria-pressed") !== "true") out.push("to read not pressed on its tab");
+    if (h.chips(slug).some((c) => c.getAttribute("aria-pressed") !== "false")) out.push("an action count stays pressed off Changes");
+    if (section.getAttribute("data-filter") !== kept.getAttribute("data-filter")) out.push(`filter ${section.getAttribute("data-filter")}`);
+    // Back on Changes the kept filter shows again, and to read lets go.
+    section.querySelector('[role="tab"][data-tab="changes"]').click();
+    if (kept.getAttribute("aria-pressed") !== "true" || read.getAttribute("aria-pressed") !== "false") out.push("pressed states not restored on Changes");
+    kept.click();
     return out;
   }, SMALL);
 
