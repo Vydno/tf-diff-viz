@@ -1,0 +1,17 @@
+{
+  "aws_security_group.payments": {
+    "ingress": [
+      { "description": "HTTPS from the load balancer", "protocol": "tcp", "from_port": 443, "to_port": 443, "cidr_blocks": ["10.30.0.0/16"] },
+      { "description": "temporary, debugging", "protocol": "tcp", "from_port": 22, "to_port": 22, "cidr_blocks": ["203.0.113.40/32"] }
+    ]
+  },
+  "aws_iam_role_policy.payments": {
+    "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":[\"s3:GetObject\",\"s3:PutObject\",\"s3:DeleteObject\"],\"Effect\":\"Allow\",\"Resource\":\"arn:aws:s3:::payments-receipts/*\",\"Sid\":\"ReadReceipts\"},{\"Action\":[\"sqs:*\"],\"Effect\":\"Allow\",\"Resource\":\"*\",\"Sid\":\"SendEvents\"}]}"
+  },
+  "aws_ecs_service.payments": { "desired_count": 7 },
+  "aws_sqs_queue.events": { "visibility_timeout_seconds": 30 },
+  "aws_cloudwatch_log_group.payments": { "retention_in_days": 7 },
+  "aws_cloudwatch_log_group.audit": { "retention_in_days": 731 },
+  "aws_ssm_parameter.checkout_mode": { "value": "maintenance", "version": 8 },
+  "aws_ssm_parameter.webhook_url": null
+}
