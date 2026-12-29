@@ -133,17 +133,24 @@ function consistentCounts(value: unknown, lists: readonly (readonly ResourceChan
 
 function attr(value: unknown): AttrChange | undefined {
   if (!isBag(value)) return undefined;
+  const beforeSensitive = value["beforeSensitive"] === true;
+  const afterSensitive = value["afterSensitive"] === true;
+  const unknown = value["unknown"] === true;
   return {
     path: str(value["path"]),
     segments: list(value["segments"], 256).filter(
       (seg): seg is string | number => typeof seg === "string" || (typeof seg === "number" && Number.isFinite(seg)),
     ),
     kind: ATTR_KINDS.includes(value["kind"] as AttrKind) ? (value["kind"] as AttrKind) : "update",
-    before: json(value["before"]),
-    after: json(value["after"]),
-    beforeSensitive: value["beforeSensitive"] === true,
-    afterSensitive: value["afterSensitive"] === true,
-    unknown: value["unknown"] === true,
+    // What parse.ts redacts stays out whatever the model holds, as for an
+    // output: a sensitive side has no value, and an unknown row no after. A
+    // report drawn with sensitive values shown (`unmasked`) is never a model,
+    // and nothing read from one can turn into it.
+    before: beforeSensitive ? undefined : json(value["before"]),
+    after: afterSensitive || unknown ? undefined : json(value["after"]),
+    beforeSensitive,
+    afterSensitive,
+    unknown,
     ...(value["partlyUnknown"] === true ? { partlyUnknown: true } : {}),
     forcesReplacement: value["forcesReplacement"] === true,
   };
@@ -535,4 +542,54 @@ export function assignReportUrls(workspaces: WorkspaceReport[], baseUrl: string)
     else delete ws.reportUrl;
   }
   return trusted;
+}
+
+/** The one placeholder of a `workspace-url` template. */
+export const SLUG_PLACEHOLDER = "{slug}";
+
+/** Slugs no template holds by itself, to see where a slug ends up. */
+const SLUG_PROBES = ["tfdv-probe-a", "tfdv-probe-b0"] as const;
+
+/**
+ * A `workspace-url` template as the workflow gave it, or `undefined` when it
+ * cannot be used: not an http(s) URL, holding credentials, without `{slug}`,
+ * with any other `{...}`, with `{slug}` where it would choose the host, or
+ * without it in the path or query of the URL a browser asks for: a `..` can
+ * take it out again, and a fragment never reaches the server, so every
+ * workspace would get the same page. The template comes from the workflow
+ * file, so it is trusted; the slug put into it comes from a model, so it may
+ * only ever land after the host of a URL the workflow chose.
+ */
+export function workspaceUrlTemplate(template: string): string | undefined {
+  const value = template.trim();
+  if (!value.includes(SLUG_PLACEHOLDER)) return undefined;
+  if (/[{}]/.test(value.split(SLUG_PLACEHOLDER).join(""))) return undefined;
+  // Parsed as a browser would, `.` and `..` segments resolved.
+  const urls = SLUG_PROBES.map((probe) => {
+    const url = safeHttpUrl(value.split(SLUG_PLACEHOLDER).join(probe));
+    return url === undefined ? undefined : new URL(url);
+  });
+  const [first, second] = urls;
+  if (!first || !second || first.origin !== second.origin) return undefined;
+  const asked = [first, second].map((url) => url.pathname + url.search);
+  if (asked[0] === asked[1] || !SLUG_PROBES.every((probe, i) => asked[i]!.includes(probe))) return undefined;
+  return value;
+}
+
+/**
+ * Link each workspace to its own page, from the `workspace-url` template:
+ * `{slug}` becomes the workspace's slug, URL-encoded on top of being
+ * sanitised. Returns `false`, changing nothing, for a template that cannot be
+ * used (`workspaceUrlTemplate`). Like `assignReportUrls`, the link never
+ * comes from the model.
+ */
+export function assignWorkspaceUrls(workspaces: WorkspaceReport[], template: string): boolean {
+  const trusted = workspaceUrlTemplate(template);
+  if (trusted === undefined) return false;
+  for (const ws of workspaces) {
+    const url = safeHttpUrl(trusted.split(SLUG_PLACEHOLDER).join(encodeURIComponent(ws.slug)));
+    if (url) ws.reportUrl = url;
+    else delete ws.reportUrl;
+  }
+  return true;
 }

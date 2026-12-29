@@ -5,8 +5,10 @@
  * Only what the plan holds is shown, and every transformation is named on
  * the page: a value is "JSON" when `JSON.parse` accepts it and gives an object
  * or array, and is then shown formatted with sorted keys (see jsonfmt.ts);
- * any other value with line breaks is "text", shown as it is. Sensitive and
- * unknown values never get here: they keep their placeholders.
+ * any other value with line breaks is "text", shown as it is. Masked and
+ * unknown values never get here: they keep their placeholders. A sensitive
+ * value a report shows is drawn like any other, with its mark and without
+ * Copy; where it has no line diff, `renderPlainRow` draws it whole.
  *
  * The page stays bounded whatever the plan holds: the diff search is bounded
  * (linediff.ts), and each value, each card and the whole page draw at most a
@@ -17,7 +19,7 @@ import { formatJsonLines } from "../jsonfmt";
 import { diffLines, foldDiff, splitLines, type Segment } from "../linediff";
 import { escapeHtml } from "../util";
 import { formatValue } from "./format";
-import { INLINE_VALUE_BUDGET, sr } from "./rows";
+import { INLINE_VALUE_BUDGET, hidesAfter, hidesBefore, renderAttrRow, sensitiveMark, showsSensitive, sr } from "./rows";
 
 const e = escapeHtml;
 
@@ -109,24 +111,32 @@ function textSide(text: string): Side {
 }
 
 /**
- * A row whose values may be diffed, parsed, measured or digested: neither
- * side sensitive, and nothing in it known only after apply, wholly or in
- * part. The long-value path and the review fingerprint's digest of values
- * (card.ts) both take exactly these rows.
+ * A row whose values may be digested: neither side sensitive, shown or not,
+ * and nothing in it known only after apply, wholly or in part. The review
+ * fingerprint's digest of values (card.ts) takes exactly these rows.
  */
 export function openValues(attr: AttrChange): boolean {
   return !(attr.beforeSensitive || attr.afterSensitive || attr.unknown || attr.partlyUnknown === true);
 }
 
 /**
+ * A row whose values may be diffed, parsed and measured: both are in the
+ * report and shown, and known in full. On a masked page these are the rows
+ * `openValues` admits; a page that shows sensitive values adds those.
+ */
+function drawnValues(attr: AttrChange): boolean {
+  return !(hidesBefore(attr) || hidesAfter(attr) || attr.unknown || attr.partlyUnknown === true);
+}
+
+/**
  * The long value a row shows, or `undefined` for a row that keeps the plain
  * rendering. A string with a line break is a line diff. A single-line string
  * is one only when it does not fit on the row and is a JSON object or array;
- * any other stays a plain row, as does anything sensitive or unknown, a
+ * any other stays a plain row, as does anything masked or unknown, a
  * non-string, and a string over LONG_VALUE_MAX_CHARS.
  */
 export function longValueOf(attr: AttrChange): LongValue | undefined {
-  if (!openValues(attr)) return undefined;
+  if (!drawnValues(attr)) return undefined;
   const sides = [attr.before, attr.after];
   // A side is shown when it is a string; the other may only be absent or null.
   if (sides.some((v) => v !== undefined && v !== null && typeof v !== "string")) return undefined;
@@ -449,6 +459,37 @@ export function budgetNote(spent: "card" | "page"): string {
   return `<p class="lv-note">${e(text)}</p>`;
 }
 
+/** Characters of each value a plain row shows (`formatValue`'s default). */
+const PLAIN_CHARS = 400;
+
+/**
+ * A row without a line diff. Its values are cut at PLAIN_CHARS, ending in "…",
+ * but for a sensitive one the report shows: two keys can differ in their last
+ * characters alone, so it is drawn whole. Such a row takes its characters out
+ * of `budgets`, as a long value does, and one that does not fit, or is longer
+ * than a value may be, says how much of it is shown.
+ */
+export function renderPlainRow(attr: AttrChange, folded: boolean, pathHtml: string, budgets: readonly Budget[], note?: string): string {
+  if (!showsSensitive(attr)) return renderAttrRow(attr, folded, undefined, pathHtml, { note });
+  const length = (value: AttrChange["before"]) => formatValue(value, { pretty: true, expand: true, maxLength: Infinity }).length;
+  const sides = [
+    ...(attr.kind === "add" ? [] : [{ name: "before", chars: length(attr.before) }]),
+    ...(attr.kind === "remove" || attr.unknown ? [] : [{ name: "after", chars: length(attr.after) }]),
+  ];
+  const total = sides.reduce((sum, side) => sum + side.chars, 0);
+  const room = budgets.some((b) => b.rows <= 0) ? 0 : Math.min(VALUE_CHARS, ...budgets.map((b) => b.chars));
+  const max = total <= room ? Infinity : Math.max(PLAIN_CHARS, Math.floor(room / Math.max(1, sides.length)));
+  for (const budget of budgets) budget.chars -= sides.reduce((sum, side) => sum + Math.min(side.chars, max), 0);
+
+  // A cut value keeps one character less than `max`, for its "…".
+  const cut = sides
+    .filter((side) => side.chars > max)
+    .map((side) => `the first ${number(max - 1)} of ${number(side.chars)} characters of the value${sides.length > 1 ? ` ${side.name}` : ""}`);
+  const cutNote =
+    cut.length === 0 ? "" : `<p class="lv-note">${e(`Cut: ${cut.join(" and ")} are shown.${sides.length > 1 ? " The two may differ in what is left out." : ""}`)}</p>`;
+  return renderAttrRow(attr, folded, max, pathHtml, { note: `${note ?? ""}${cutNote}` });
+}
+
 /** "CRLF line endings", "line endings LF → CRLF"; nothing for LF alone. */
 function endings(sides: readonly Side[]): string | undefined {
   const known = sides.map((side) => side.eol).filter((eol) => eol !== "none");
@@ -571,7 +612,8 @@ export function renderLongValue(
   if (drawn.folds > 0) {
     buttons.push(`<button type="button" class="icon-btn js-lv-all" aria-pressed="false"${described}>Expand all${forWhom}</button>`);
   }
-  if (raw !== "" || copyRows) {
+  // A secret is shown, and never offered to the clipboard.
+  if ((raw !== "" || copyRows) && !attr.beforeSensitive && !attr.afterSensitive) {
     const nl = copyRows && shown.finalNewline ? ` data-nl="1"` : "";
     buttons.push(
       `<button type="button" class="icon-btn js-lv-copy"${nl}${described}><span class="btl">${twoSided ? "Copy after" : "Copy value"}</span>${forWhom}</button>`,
@@ -585,7 +627,7 @@ export function renderLongValue(
   const head = [
     `<span class="dl-g">${e(glyph)}</span>`,
     `<div class="dl-body">`,
-    `<span class="dl-p">${pathHtml}</span>`,
+    `<span class="dl-p">${pathHtml}</span>${sensitiveMark(attr)}`,
     other === "before" ? `<span class="val val-before">${otherText}</span><span class="arrow">→</span>` : "",
     `<span class="lv-fmt">${value.format === "json" ? "JSON" : "text"}</span>`,
     `<span class="lv-meta">${e(meta.join(" · "))}</span>`,

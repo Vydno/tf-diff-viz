@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -139,6 +139,16 @@ describe("parseCliArgs", () => {
     expect(() => parseCliArgs(["tfplan", "--modules", ""])).toThrow(/needs a path/);
   });
 
+  it("masks sensitive values unless --show-sensitive is given", () => {
+    const parsed = (args: string[]) => {
+      const options = parseCliArgs(args);
+      if (options === "help" || options === "version") throw new Error("expected options");
+      return options;
+    };
+    expect(parsed(["tfplan.json"]).showSensitive).toBe(false);
+    expect(parsed(["tfplan.json", "--show-sensitive"]).showSensitive).toBe(true);
+  });
+
   it("plans the current directory by default with --run", () => {
     const parsed = parseCliArgs(["--run"]);
     if (parsed === "help" || parsed === "version") throw new Error("unreachable");
@@ -196,6 +206,40 @@ describe("tf-diff-viz CLI", () => {
     const result = runCli([fixture("plan-mixed.json"), "-o", "r.html", "--quiet"]);
     // macOS resolves /var through a symlink, so compare the real paths.
     expect(result.stdout.trim()).toBe(join(realpathSync(result.cwd), "r.html"));
+  });
+
+  it("shows sensitive values in the HTML only with --show-sensitive, and warns on stderr even when quiet", () => {
+    const secrets = ["SECRET-create-password", "SECRET-update-new", "SECRET-map-new", "SECRET-list-new", "SECRET-output-new"];
+    const run = (extra: string[]) => {
+      const cwd = mkdtempSync(join(tmpdir(), "tfdv-cli-"));
+      const result = spawnSync(process.execPath, [CLI, fixture("plan-sensitive.json"), "-o", "r.html", "--json", "m.json", "--quiet", ...extra], {
+        cwd,
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      return {
+        ...result,
+        cwd,
+        html: readFileSync(join(cwd, "r.html"), "utf8"),
+        model: readFileSync(join(cwd, "m.json"), "utf8"),
+      };
+    };
+
+    const shown = run(["--show-sensitive"]);
+    for (const secret of secrets) {
+      expect(shown.html).toContain(secret);
+      for (const text of [shown.model, shown.stdout, shown.stderr]) expect(text).not.toContain(secret);
+    }
+    expect(shown.html).toContain('data-sensitive="unmasked"');
+    // stdout stays the path alone, for scripts; the warning goes to stderr.
+    expect(shown.stdout.trim()).toBe(join(realpathSync(shown.cwd), "r.html"));
+    expect(shown.stderr).toContain("shows the values terraform marked sensitive");
+    expect(shown.stderr).toContain("m.json stays masked");
+
+    const masked = run([]);
+    for (const secret of secrets) expect(masked.html + masked.model + masked.stderr).not.toContain(secret);
+    expect(masked.stderr).toBe("");
+    expect(masked.html).not.toContain("data-sensitive");
   });
 
   it("runs terraform plan itself and reports the result", () => {

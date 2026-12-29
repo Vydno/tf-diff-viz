@@ -16,6 +16,12 @@ export interface DiffOptions {
   maxDepth?: number;
   /** Hard cap on emitted rows, protecting the report from pathological plans. */
   maxAttrs?: number;
+  /**
+   * Keep the values of sensitive rows, marked `unmasked`, for an HTML report
+   * that shows them. The rows are the same either way: a sensitive subtree is
+   * still one row, and an unchanged secret is still left out.
+   */
+  showSensitive?: boolean;
 }
 
 export interface DiffResult {
@@ -112,7 +118,8 @@ function replacePathMatches(
  *
  * Sensitive values are redacted here rather than at render time, so the
  * serialised model that gets uploaded as a build artifact never contains the
- * secret in the first place.
+ * secret in the first place. `showSensitive` is the one exception, and only
+ * the HTML report of the report action and the CLI is ever drawn from it.
  */
 export function diffAttributes(
   before: JsonValue | undefined,
@@ -125,6 +132,7 @@ export function diffAttributes(
   const replacePaths = options.replacePaths ?? [];
   const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH;
   const maxAttrs = options.maxAttrs ?? DEFAULT_MAX_ATTRS;
+  const showSensitive = options.showSensitive === true;
 
   const attrs: AttrChange[] = [];
   let truncated = false;
@@ -156,14 +164,17 @@ export function diffAttributes(
       // like a removal. It is an addition when there was nothing before and an
       // update when an existing value is being recomputed.
       kind: unknown ? (b === undefined ? "add" : "update") : kindOf(b, a),
-      // Redaction happens here: the raw value never reaches the model.
-      before: bSensitive ? undefined : b,
-      after: aSensitive || unknown ? undefined : a,
+      // Redaction happens here: the raw value never reaches the model. Only
+      // `showSensitive` keeps it, with the marks, and a value not known yet
+      // stays unknown whatever it is.
+      before: bSensitive && !showSensitive ? undefined : b,
+      after: unknown || (aSensitive && !showSensitive) ? undefined : a,
       beforeSensitive: bSensitive,
       afterSensitive: aSensitive,
       unknown,
       ...(partlyUnknown ? { partlyUnknown: true } : {}),
       forcesReplacement: replacePathMatches(segments, replacePaths),
+      ...(showSensitive && (bSensitive || aSensitive) ? { unmasked: true } : {}),
     });
   };
 

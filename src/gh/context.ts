@@ -13,7 +13,17 @@ export interface RunContext {
   headSha: string;
   prNumber?: number;
   ref?: string;
+  /**
+   * Set when the run is about a pull request whose payload is not in the event
+   * (`issue_comment`, `workflow_run`, a `pr-number` input): `ref` is then the
+   * workflow's own, usually the default branch, and not the pull request's.
+   */
+  refIsWorkflows?: true;
+  /** The same for `headSha`, when no `head-sha` override names the commit either. */
+  headShaIsWorkflows?: true;
   runId?: string;
+  /** Which attempt at the run this is, from 1; a re-run keeps the run id. */
+  runAttempt?: string;
   runUrl?: string;
   actor?: string;
   serverUrl: string;
@@ -109,10 +119,17 @@ export function resolveRunContext(overrides: RunContextOverrides = {}): RunConte
   const ref = pull?.head?.ref || process.env["GITHUB_REF"];
   if (ref) result.ref = ref;
 
+  // The payload of another pull request than the one asked for says nothing about it.
+  const own = pull !== undefined && (pull.number === undefined || pull.number === prNumber) ? pull : undefined;
+  if (prNumber && !own?.head?.ref) result.refIsWorkflows = true;
+  if (prNumber && !own?.head?.sha && !overrides.headSha) result.headShaIsWorkflows = true;
+
   if (runId) {
     result.runId = runId;
     result.runUrl = `${serverUrl}/${slug}/actions/runs/${runId}`;
   }
+  const runAttempt = process.env["GITHUB_RUN_ATTEMPT"];
+  if (runAttempt) result.runAttempt = runAttempt;
   const actor = process.env["GITHUB_ACTOR"];
   if (actor) result.actor = actor;
 

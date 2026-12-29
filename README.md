@@ -319,6 +319,18 @@ are in [docs/hosting.md](docs/hosting.md).
     base-url: https://plans.example.com/pr-123
 ```
 
+For a private bucket, the report action's `site-dir` writes a tree ready for
+one `aws s3 sync`: a page and a metadata-only `run.json` per workspace and
+run, laid out in [docs/site-layout.md](docs/site-layout.md). The aggregate
+action's `workspace-url` then links each workspace to its own page. Where
+only people who may see your secrets can read the pages, `show-sensitive`
+unmasks sensitive values in the HTML report, and only there. The model,
+comment, summary and check run stay masked. Read
+[the security notes](docs/security.md#showing-sensitive-values-show-sensitive)
+and the
+[R2 + Access recipe](docs/hosting.md#cloudflare-r2-behind-access-with-sensitive-values-shown)
+first.
+
 ## Documentation
 
 - [Running it locally](docs/cli.md) — the CLI, for looking at a plan before you
@@ -326,6 +338,7 @@ are in [docs/hosting.md](docs/hosting.md).
 - [Configuration reference](docs/configuration.md) — every input and output of
   all three actions, plus the `.tf-diff-viz.yml` format
 - [Hosting](docs/hosting.md) — R2, S3, Pages, artifact-only
+- [Site layout](docs/site-layout.md) — the `site-dir` tree and its `run.json`
 - [Security](docs/security.md) — sensitive value handling, permissions, fork
   pull requests, blocking merges
 - [`examples/`](examples) — runnable workflows, including the fork-safe
