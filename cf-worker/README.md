@@ -19,13 +19,13 @@ GitHub Actions ──(R2 API token, write)──▶ R2 bucket ◀──(binding:
 
 | Path | Shows | R2 calls at most |
 | --- | --- | --- |
-| `/` | Recent runs across all workspaces, newest first, grouped by run. `?after=` pages on. | 1 list + 2 lists per workspace (first 100 workspaces) + 40 gets = **241** |
+| `/` | Recent runs across all workspaces, newest first. A run stands where its newest workspace is and is never split between pages. `?after=` pages on. | 1 list + 2 lists per workspace (first 100 workspaces) + a get and a list for each of at most 100 index entries + a get and a head for each of 50 more workspaces = **501**; usually 40 entries at most |
 | `/pr` | Pull requests that have reports, highest number first | **3** lists |
 | `/pr/<n>` | The runs of one pull request, newest first, by commit; `?sha=<40 hex>` narrows to a commit, `?page=` pages on | 5 lists + 50 gets = **55** |
 | `/manual` | Runs started by hand (`workflow_dispatch`), like `/pr/<n>` | **55** |
 | `/workspace` | All workspaces | **3** lists |
-| `/workspace/<slug>` | One workspace's history, newest first; `?cursor=` pages on | 1 list + 25 gets = **26** |
-| `/view/<scope>/<sha>/<run>/<slug>` | The report in a frame, with the run's other workspaces, previous and next run, links to the PR, commit and Actions run | 1 get + 1 head + 1 list + 2 lists + 2 gets = **7** |
+| `/workspace/<slug>` | One workspace's history, newest first; `?cursor=` pages on | 1 list + 25 gets + 25 heads = **51** |
+| `/view/<scope>/<sha>/<run>/<slug>` | The report in a frame, with the run's other workspaces, previous and next run, other attempts, links to the PR, commit and Actions run | 1 get + 1 head + 2 lists + 2 lists + 2 gets + 2 heads = **10** |
 | `/runs/<scope>/<sha>/<run>/<slug>/index.html` | The stored report, byte for byte, under its own policy. This is what the frame loads ("Open report alone"). | **2** gets |
 | `/runs/<scope>/<sha>/<run>/<slug>/run.json` | The stored metadata, as inert JSON | **1** get |
 | `/assets/style-<hash>.css` | The one stylesheet | none |
@@ -43,13 +43,24 @@ runs/<scope>/<sha>/<run>/<slug>/run.json
 index/workspaces/<slug>/<inv>-<run>.json      (same bytes as run.json)
 ```
 
-`<scope>` is `pr-<n>` or `manual`, `<sha>` is a full 40-hex commit, `<run>` is
-`<run_id>-<attempt>`, and `<inv>` is `9999999999999 − createdAt in ms`,
-zero-padded to 13 digits, so listing a workspace's index is newest first.
+That document has the grammar of each segment, the fields of `run.json` and
+the rules the worker relies on (keys written once, both prefixes expiring
+together). The worker accepts a key only if every segment matches the grammar.
+It never builds a key from a request without checking it first. Keys that
+don't match are ignored when listing and are a 404 when requested.
 
-The worker accepts a key only if every segment matches that grammar. It never
-builds a key from a request without checking it first. Keys that don't match
-are ignored when listing and are a 404 when requested.
+Two consequences show on the pages:
+
+- **Partial re-runs.** After "Re-run failed jobs", the jobs that weren't
+  re-run have their pages under the earlier attempt. A run page links to the
+  other attempts and to the workspaces only they have. A `/view/` link to an
+  attempt without a page for the workspace is a 404 that links to the attempts
+  that have one.
+- **Expired runs.** An index entry whose report is gone is left out of the
+  home and workspace pages without a note.
+
+`test/action.test.ts` runs the committed report action (`../dist`) and reads
+its tree with the worker, so the two can't drift apart unnoticed.
 
 ## Deploy
 
@@ -73,8 +84,8 @@ Keep the bucket private: don't turn on its `r2.dev` URL or attach a public
 custom domain to it. The worker reads it through a binding, which needs
 neither.
 
-If a run page's report has already expired, the worker says so. If its
-`run.json` is gone, the report is still shown.
+If a run page's report has already expired but its `run.json` hasn't, the
+worker says so. If its `run.json` is gone, the report is still shown.
 
 ### 2. Give the workflow a token that can write
 
@@ -214,16 +225,19 @@ fit is paged, or the page says what it left out:
   2,500 workspace reports. A larger scope says so, and the workspace pages
   still show everything.
 - `/pr` and `/workspace` list up to 3,000 names.
+- `/view/...` looks for other attempts in the first 1,000 keys of the run id,
+  about 500 workspace reports over all attempts.
 
 Cloudflare counts each R2 call as a subrequest. Workers Free allows 1,000
 subrequests to Cloudflare services per request, and Paid allows 10,000 by
-default, so the heaviest page (241) fits either plan. A Worker has at most six
+default, so the heaviest page (501) fits either plan. A Worker has at most six
 calls waiting for a response at once and queues the rest. With 100
 workspaces, the home page waits on about 17 rounds of `list`.
 
 R2 bills `list` as a Class A operation and `get`/`head` as Class B. A home
-page view with *W* workspaces costs about 1 + *W* Class A and 40 Class B
-operations. The other pages cost at most 5 Class A operations each. Parsed
+page view with *W* workspaces costs about 1 + *W* Class A operations, plus one
+for each run it shows, and 40 Class B. The other pages cost at most 5 Class A
+operations each. Parsed
 `run.json` files are cached in the worker's memory (2,000 per isolate; keys
 are immutable), so repeat views mostly cost list calls.
 

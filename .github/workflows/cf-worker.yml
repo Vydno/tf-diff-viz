@@ -2,15 +2,33 @@ name: cf-worker
 
 # Checks the optional Cloudflare Worker in cf-worker/. It never deploys:
 # no Cloudflare credentials are used here.
+#
+# The tests also run the committed report action (dist/) and feed its site-dir
+# tree to the worker, so this runs for the code that decides the layout too.
+# A dist/ that is older than src/ is caught by ci.yml.
 on:
   push:
     branches: [main]
     paths:
       - "cf-worker/**"
+      - "dist/**"
+      - "src/core/site.ts"
+      - "src/core/util.ts"
+      - "src/core/version.ts"
+      - "src/actions/report.ts"
+      - "src/gh/context.ts"
+      - "fixtures/**"
       - ".github/workflows/cf-worker.yml"
   pull_request:
     paths:
       - "cf-worker/**"
+      - "dist/**"
+      - "src/core/site.ts"
+      - "src/core/util.ts"
+      - "src/core/version.ts"
+      - "src/actions/report.ts"
+      - "src/gh/context.ts"
+      - "fixtures/**"
       - ".github/workflows/cf-worker.yml"
 
 permissions:
