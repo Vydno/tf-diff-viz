@@ -69,7 +69,7 @@ The report action's `show-sensitive` input (`--show-sensitive` on the CLI) is
 off by default. Leave it off unless the HTML report will only ever be stored
 where everyone who can open it may see your secrets, such as a private bucket
 behind an identity-aware proxy:
-[R2 behind Cloudflare Access](hosting.md#cloudflare-r2-behind-access-with-sensitive-values-shown).
+[R2 behind Cloudflare Access](hosting.md#showing-sensitive-values).
 
 **What it unmasks.** With the flag on, the plan is parsed twice. The usual,
 redacted parse feeds everything that exists without the flag. A second parse

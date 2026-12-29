@@ -307,11 +307,12 @@ publish it however you like:
 | --- | --- | --- |
 | Job summary + artifact | free | repository permissions |
 | Cloudflare R2 + Access | 10 GB free, no egress fees | SSO gated |
-| Private S3 + presigned URL | cents | link-holder, expires |
+| Private S3 | cents | AWS sign-in, or a link that expires |
 | GitHub Pages | free | **public, even for private repos** |
 
-Recipes for each, including the lifecycle rules and the presigned-URL caveats,
-are in [docs/hosting.md](docs/hosting.md).
+[docs/hosting.md](docs/hosting.md) compares them. For R2 and S3 there are
+[Terraform templates](examples/hosting) to copy, and
+[workflows](examples/workflows) that publish to them.
 
 ```yaml
 - uses: Vydno/tf-diff-viz/aggregate@v1
@@ -328,8 +329,7 @@ unmasks sensitive values in the HTML report, and only there. The model,
 comment, summary and check run stay masked. Read
 [the security notes](docs/security.md#showing-sensitive-values-show-sensitive)
 and the
-[R2 + Access recipe](docs/hosting.md#cloudflare-r2-behind-access-with-sensitive-values-shown)
-first.
+[steps to take first](docs/hosting.md#showing-sensitive-values).
 
 ## Documentation
 
@@ -342,7 +342,7 @@ first.
 - [Security](docs/security.md) — sensitive value handling, permissions, fork
   pull requests, blocking merges
 - [`examples/`](examples) — runnable workflows, including the fork-safe
-  `workflow_run` split
+  `workflow_run` split, and Terraform for private report storage
 - [`examples/plans/`](examples/plans) — example plans to try the report on,
   with the terraform configurations they come from
 
