@@ -30,7 +30,7 @@ inputs:
       Template for the URL of each workspace's own page, such as a page the
       report action wrote under `site-dir`:
       `https://plans.example.com/runs/pr-12/<sha>/<run>/{slug}/index.html`.
-      `{slug}` is the only placeholder and must be outside the host; it becomes
+      `{slug}` is the only placeholder and must be in the path or query; it becomes
       each workspace's slug, URL-encoded. When set, per-workspace links in the
       comment, job summary and check run use it; `base-url` still names the
       combined page. An unusable template is ignored with a warning.

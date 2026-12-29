@@ -22,7 +22,7 @@ Three actions, used together or separately:
 | `terraform-bin` | `terraform` | Set to `tofu` for OpenTofu. |
 | `out-dir` | `tf-diff-viz-report` | Where `index.html` and `tf-diff-viz.json` are written. |
 | `report-url` | | Public URL of this report, used as the check run target. |
-| `site-dir` | | Also write a ready-to-sync tree here: this run's `index.html` and a metadata-only `run.json` under `runs/<scope>/<sha>/<run>/<slug>/`, plus an `index/workspaces/<slug>/` entry. See [site-layout.md](site-layout.md). Needs the commit and run id, so it fails outside a workflow. |
+| `site-dir` | | Also write a ready-to-sync tree here: this run's `index.html` and a metadata-only `run.json` under `runs/<scope>/<sha>/<run>/<slug>/`, plus an `index/workspaces/<slug>/` entry. See [site-layout.md](site-layout.md). Needs the commit and run id, so it fails outside a workflow, and for a pull request the event does not carry (`issue_comment`, `workflow_run`) unless `head-sha` is given. Everything in the directory gets published: it may hold only this tree and no symbolic links, so use one under `${{ runner.temp }}`. |
 | `show-sensitive` | `false` | Show the values terraform marked sensitive, secrets among them, in the HTML report only (`out-dir` and `site-dir`). The model file, comment, job summary, check run, outputs and logs stay masked. Never with fork pull requests, never upload the HTML as an artifact; see [security.md](security.md#showing-sensitive-values-show-sensitive). |
 | `title` | `Terraform plan` | Report and job summary heading. |
 | `theme` | `github` | Colour theme the HTML report opens with: `github`, `terraform` or `aws`. The reader can switch in the page. |
@@ -39,7 +39,7 @@ Three actions, used together or separately:
 | `base-modules-json` | | The same file from the base branch, to compare module versions with. Needs `modules-json`. |
 | `repeat-threshold` | `5` | An attribute change made identically to at least this many updated or replaced resources is listed once under Repeated changes in the HTML report, and folded out of the cards of updates. `0` turns this off. |
 | `pr-number` | from the event | Required on `workflow_run`. |
-| `head-sha` | pull request head | Commit the check attaches to. |
+| `head-sha` | pull request head | Commit the check attaches to, and the one `site-dir` files the page under. |
 | `github-token` | `github.token` | Token used for the check run. |
 
 ### Outputs
@@ -66,7 +66,7 @@ Three actions, used together or separately:
 | `reports-dir` | `tf-diff-viz-reports` | Every `**/tf-diff-viz.json` beneath it is merged. |
 | `out-dir` | `tf-diff-viz-site` | Where the combined report is written. |
 | `base-url` | | Public URL of the published directory. |
-| `workspace-url` | | Template for each workspace's own page, with `{slug}` as its only placeholder, e.g. `https://plans.example.com/runs/pr-12/<sha>/<run>/{slug}/index.html`. Per-workspace links in the comment, summary and check run use it; `base-url` still names the combined page. An unusable template is ignored with a warning; see [hosting.md](hosting.md#linking-it-up). |
+| `workspace-url` | | Template for each workspace's own page, with `{slug}` as its only placeholder, in the path or query, e.g. `https://plans.example.com/runs/pr-12/<sha>/<run>/{slug}/index.html`. Per-workspace links in the comment, summary and check run use it; `base-url` still names the combined page. An unusable template is ignored with a warning, and two workspaces with one slug get a warning too; see [hosting.md](hosting.md#linking-it-up). |
 | `title` | `Terraform plan` | Heading. |
 | `theme` | `github` | Colour theme the HTML report opens with: `github`, `terraform` or `aws`. |
 | `comment` | `upsert` | `upsert` edits one sticky comment, `recreate` re-posts it at the bottom, `new` always adds one, `none` disables it. |

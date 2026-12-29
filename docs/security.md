@@ -75,8 +75,13 @@ behind an identity-aware proxy:
 redacted parse feeds everything that exists without the flag. A second parse
 keeps the values terraform marked sensitive and is used for the HTML report
 alone, in `out-dir`, in `site-dir` and in the CLI's output file. In that page,
-sensitive attributes, including ones nested in maps, lists and blocks, and
-sensitive outputs show their values: value, type, size and shape. Only values
+sensitive attributes, including ones nested in maps, lists and blocks, drifted
+ones among them, and sensitive outputs show their values: value, type, size and
+shape. A long secret is drawn like any other long value, and where another
+value would be cut at 400 characters a secret is not, so two keys that differ
+only at the end read apart. The limits on what one value, one card and the
+page may draw still hold ([cli.md](cli.md#what-you-are-looking-at)), and a
+value cut by one says how much is missing. Only values
 the plan JSON holds can be shown. A value terraform does not know until apply
 still reads `(known after apply)`, and a secret that did not change is still
 dropped from the diff. Every value terraform marked carries a `sensitive`
@@ -86,10 +91,18 @@ The page also says what it is. A banner at the top, in every skin and theme,
 reads "This report shows sensitive values unmasked". The footer repeats it,
 and the root element carries `data-sensitive="unmasked"` for tools. On a wide
 screen the banner sits in the pinned top bar. Below 620px the top bar scrolls
-away as it always does, and the badges remain. Shown secrets still get no Copy
-button. They never go into the review marks' fingerprints in `localStorage`,
-and like every other plan string they are escaped and run under the same
-Content-Security-Policy.
+away as it always does, and the badges remain. No shown secret gets a Copy
+button, in an attribute or an output. Like every other plan string they are
+escaped, and the page runs under the same Content-Security-Policy.
+
+Shown secrets never go into what the browser stores. The review marks and the
+key they are kept under are those of the masked page: the page is first drawn
+masked, every digest is taken from that drawing, and the drawing with the
+values only takes them over. So the marks are the same with the flag on and
+off, two plans that differ only in a secret have the same ones, and a mark
+does not lapse when only a secret changed. No id, link or search text on the
+page holds a secret or a digest of one either. What the page does show of a
+sensitive output includes its size, and the Outputs table is sorted by it.
 
 **What stays masked, whatever the flag says:**
 
@@ -123,6 +136,10 @@ can read it can read them:
   kept. With the flag on, **never upload `out-dir` or `site-dir` as an
   artifact**, and never publish them to GitHub Pages or any public host. Upload
   `tf-diff-viz.json` on its own; it is masked.
+- **Whatever else is in `site-dir`.** The whole directory is published. The
+  action refuses one with anything beside its own tree, and does not write
+  through symbolic links, but keep it out of the checkout all the same; see
+  [site-layout.md](site-layout.md#what-may-be-in-site-dir).
 - **Pull requests from forks.** Never turn the flag on for a run that plans a
   fork's code. That code decides what the plan contains, and the artifacts of
   the untrusted run are exactly what the
@@ -247,7 +264,7 @@ per workspace: `tf-diff-viz:review:<repository>:<commit sha>:<workspace slug>`,
 with digests standing in when the repository or commit is not known or a part
 does not fit the key's alphabet. The value is the time of the last change and,
 for each reviewed card, a 16-hex-digit digest of its address and of the change
-as shown, with the whole values of its rows that are neither sensitive nor
+as shown on a masked page, with the whole values of its rows that are neither sensitive nor
 known only after apply in the digest's input, so that a change past any cut
 still counts; no attribute value is stored, and nothing is ever sent anywhere.
 Values read back are checked and only ever compared with the page's own
@@ -345,7 +362,7 @@ Report links are never taken from a model. The aggregate action builds every
 run point reviewers at a page of its choosing. Its `workspace-url` input, a
 template for each workspace's own page, is held to the same rule. It must be
 an `http(s)` URL without credentials, and `{slug}` is its only placeholder,
-allowed only in the path, query or fragment, never in the host. The slug that
+never in the host, and present in the path or query once any `..` is resolved. The slug that
 fills it is the rebuilt one, percent-encoded, so even a slug of `../../x` or
 `a/b?c#d` stays one path segment on your host. A template that breaks any of
 this is ignored with a warning, and the links fall back to `base-url`.

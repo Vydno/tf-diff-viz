@@ -44,7 +44,10 @@ inputs:
       Also write this run's page into a tree ready for one `aws s3 sync` to a
       bucket: `runs/<scope>/<sha>/<run>/<slug>/index.html` and `run.json`, plus
       `index/workspaces/<slug>/<inv>-<run>.json`. See docs/site-layout.md.
-      Needs the head commit and the workflow run id; fails without them.
+      Needs the head commit and the workflow run id, and fails without them. For
+      a pull request the event does not carry, that means setting `head-sha`.
+      Everything in the directory gets published: use an empty one outside the
+      checkout, such as one under `runner.temp`.
     required: false
     default: ""
   show-sensitive:

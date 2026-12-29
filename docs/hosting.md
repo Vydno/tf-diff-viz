@@ -134,7 +134,8 @@ jobs:
           label: ${{ matrix.name }}
           slug: ${{ matrix.slug }}
           show-sensitive: true
-          site-dir: tf-diff-viz-bucket
+          # Not in the checkout: everything in this directory is published.
+          site-dir: ${{ runner.temp }}/tf-diff-viz-bucket
 
       # The R2 keys come after terraform, so the plan never runs with them.
       # The role's session token and region are still in the environment and
@@ -147,9 +148,10 @@ jobs:
           AWS_REGION: auto
           AWS_DEFAULT_REGION: auto
           ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          SITE_DIR: ${{ steps.report.outputs.site-dir }}
         run: |
-          aws s3 sync tf-diff-viz-bucket "s3://${{ vars.R2_BUCKET }}/" \
-            --endpoint-url "$ENDPOINT" --only-show-errors
+          aws s3 sync "$SITE_DIR" "s3://${{ vars.R2_BUCKET }}/" \
+            --no-follow-symlinks --endpoint-url "$ENDPOINT" --only-show-errors
 
       # The masked model only. Never upload out-dir or site-dir here.
       - uses: actions/upload-artifact@v7
@@ -181,11 +183,24 @@ jobs:
 ```
 
 The tree each leg syncs is laid out in [site-layout.md](site-layout.md): one
-path per pull request, commit, run attempt and workspace. Nothing is ever
-overwritten, and `index/workspaces/<slug>/` lists every run of a workspace,
-newest first. A Cloudflare Worker in `cf-worker/` (a separate pull request)
+path per pull request, commit, run attempt and workspace. So no run overwrites
+another, and `index/workspaces/<slug>/` lists every run of a workspace, newest
+first. Two workspaces of one run do overwrite each other if their labels make
+the same slug (`Prod_EU` and `prod-eu`), so keep the slugs apart; the
+aggregate action warns when they are not
+([details](site-layout.md#one-slug-per-workspace)). A Cloudflare Worker in `cf-worker/` (a separate pull request)
 can serve this layout and browse the run history behind the same Access
 policy.
+
+The step uploads everything in `site-dir`, whoever put it there. Keep it under
+`runner.temp`, which is empty when a job starts. A directory in the checkout
+can hold files the pull request committed. The action refuses a directory
+with anything beside `runs/` and `index/` in it, and does not write through a
+symbolic link, but it does not look for files planted inside those two.
+
+On an event that does not carry the pull request (`issue_comment`,
+`workflow_run`, `workflow_dispatch`), give the report action `head-sha`, and
+`pr-number` where the event has no number. Without the commit it fails.
 
 Set up Cloudflare like this:
 
@@ -340,6 +355,8 @@ page:
     workspace-url: https://plans.example.com/runs/pr-123/<sha>/<run>/{slug}/index.html
 ```
 
-`{slug}` may stand only in the path, query or fragment. A template that is
-not an `http(s)` URL without credentials is ignored with a warning, and so is
-one without `{slug}` or with any other `{...}`.
+`{slug}` must be in the path or the query, and still be there once the browser
+has resolved any `..`. One in the fragment alone is not enough: every
+workspace would get the same page. A template that breaks this is ignored with
+a warning, and so is one that is not an `http(s)` URL without credentials or
+that holds any other `{...}`.
