@@ -3157,6 +3157,13 @@ try {
           for (const value of ["SECRET-create-password", "SECRET-update-new", "SECRET-map-new", "SECRET-list-new"]) {
             if (!changes.innerText.includes(value)) out.push(`${value} is not shown on Changes`);
           }
+          // Long secrets are drawn whole, and nothing on the page copies one.
+          for (const value of ["SECRETNewline11", "-tail-old", "-tail-new", "SECRET-policy-new", "SECRET-settings-new"]) {
+            if (!changes.innerText.includes(value)) out.push(`${value} is not shown on Changes`);
+          }
+          // The one long value that is not secret is the `endpoint` output's.
+          const copies = h.$$(".js-lv-copy").filter((b) => !b.closest(".od")?.querySelector(".od-name").textContent.endsWith("endpoint"));
+          if (copies.length > 0) out.push(`${copies.length} Copy buttons on sensitive values`);
           const marks = h.$$(".sens", changes).filter((el) => h.visible(el));
           if (marks.length < 6) out.push(`only ${marks.length} sensitive marks shown on Changes`);
           for (const mark of marks) {
@@ -3198,6 +3205,14 @@ try {
             const mark = row.querySelector(".sens");
             if (!mark || !h.visible(mark)) out.push("db_password is not marked sensitive");
             else if (ratio(mark) < 4.5) out.push(`output mark ${ratio(mark).toFixed(2)}:1`);
+          }
+          // The object's detail, with a long secret in it, in both views.
+          h.$$("tr.or[data-sens]", outputs).find((r) => r.textContent.includes("credentials"))?.querySelector("a")?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          for (const view of ["structure", "raw"]) {
+            outputs.querySelector(`[data-ov="${view}"]`).click();
+            await new Promise((r) => setTimeout(r, 30));
+            if (!outputs.innerText.includes("SECRET-object-new")) out.push(`credentials does not show its value in ${view}`);
           }
           const wideOutputs = Math.max(root.scrollWidth, document.body.scrollWidth);
           if (wideOutputs > width) out.push(`Outputs: page is ${wideOutputs}px wide in ${width}px`);

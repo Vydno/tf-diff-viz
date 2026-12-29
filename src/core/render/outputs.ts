@@ -14,7 +14,7 @@
  *
  * Everything shown is what the plan or model holds, counted or compared, and
  * nothing is inferred: a type in terraform's notation comes from the plan, a
- * list is compared position by position, and a sensitive output is never
+ * list is compared position by position, and a masked output is never
  * measured, described or compared, nor is a value nested deeper than a model
  * keeps. Work is linear in the values and capped per output and per page, in
  * rows and in characters of markup, and every cap says what it left out.
@@ -33,8 +33,8 @@ import {
 } from "../types";
 import { deepEqual, escapeHtml, isPlainObject, pathToString, truncate } from "../util";
 import { ACTION_GLYPH, ACTION_TITLE, SENSITIVE_TEXT, UNKNOWN_TEXT, attrGlyph, formatValue } from "./format";
-import { LONG_VALUE_MAX_CHARS, byteSize, longValueOf, number, renderLongValue, type Budget, type LongValue, type Side } from "./longvalue";
-import { SENSITIVE_MARK, kindClassOf, renderAttrRow, sr, valueSpan } from "./rows";
+import { LONG_VALUE_MAX_CHARS, byteSize, longValueOf, number, renderLongValue, renderPlainRow, type Budget, type LongValue, type Side } from "./longvalue";
+import { SENSITIVE_MARK, kindClassOf, sensitiveMark, sr, valueSpan } from "./rows";
 
 const e = escapeHtml;
 
@@ -153,8 +153,21 @@ interface KeyEntry {
   shadow: unknown;
 }
 
+type SensitiveFlags = Pick<AttrChange, "beforeSensitive" | "afterSensitive" | "unmasked">;
+
+/**
+ * What every row drawn for an output says of its sensitivity: the output's
+ * own marks, so a row of a sensitive one is marked, has no Copy and stays out
+ * of whatever else leaves sensitive rows out, and would hide its values if it
+ * were ever drawn for a masked output.
+ */
+function flagsOf(change: OutputChange): SensitiveFlags {
+  return { beforeSensitive: change.sensitive, afterSensitive: change.sensitive, ...(change.unmasked === true ? { unmasked: true } : {}) };
+}
+
 /** An output's value split into its top-level keys or positions, each compared. */
 interface Split {
+  flags: SensitiveFlags;
   container: "object" | "array";
   keys: KeyEntry[];
   counts: Record<KeyStatus, number>;
@@ -235,7 +248,7 @@ function split(change: OutputChange): Split | undefined {
     counts[status]++;
     return { key, status, before: b, after: a, shadow: u };
   });
-  return { container, keys: entries, counts, common, lengths };
+  return { flags: flagsOf(change), container, keys: entries, counts, common, lengths };
 }
 
 /* ------------------------------------------------------------------ *
@@ -502,16 +515,17 @@ function renderRow(attr: AttrChange, pathHtml: string, spend: Spend, describedBy
           : `${valueSpan(before, "val-before", big[0] !== undefined)}<span class="arrow">→</span>${valueSpan(after, "val-after", afterSpecial)}`;
     return (
       `<div class="dl ${kindClassOf(attr)}"><span class="dl-g">${e(attrGlyph(attr))}</span>` +
-      `<div class="dl-body"><span class="dl-p">${pathHtml}</span><span class="dl-eq">=</span>${values}</div></div>`
+      `<div class="dl-body"><span class="dl-p">${pathHtml}</span>${sensitiveMark(attr)}<span class="dl-eq">=</span>${values}</div></div>`
     );
   }
   const long = longValueOf(attr);
+  const budgets = [spend.long, spend.page.long];
   if (long) {
     const note = longNote(spend);
-    if (note) return renderAttrRow(attr, false, undefined, pathHtml, { note });
-    return `<div class="dl ${kindClassOf(attr)} dl-lv">${renderLongValue(attr, long, [spend.long, spend.page.long], attrGlyph(attr), pathHtml, describedBy)}</div>`;
+    if (note) return renderPlainRow(attr, false, pathHtml, budgets, note);
+    return `<div class="dl ${kindClassOf(attr)} dl-lv">${renderLongValue(attr, long, budgets, attrGlyph(attr), pathHtml, describedBy)}</div>`;
   }
-  return renderAttrRow(attr, false, undefined, pathHtml);
+  return renderPlainRow(attr, false, pathHtml, budgets);
 }
 
 /** Characters kept free for the fold around a key's rows: its name, cut at `PATH_CHARS`, and its note. */
@@ -529,8 +543,7 @@ function singleRow(change: OutputChange, spend: Spend, heading: string): string 
     kind: change.action === "create" ? "add" : change.action === "delete" ? "remove" : "update",
     before,
     after: change.unknown ? undefined : after,
-    beforeSensitive: false,
-    afterSensitive: false,
+    ...flagsOf(change),
     unknown: change.unknown,
     ...(change.afterUnknown !== undefined ? { partlyUnknown: true } : {}),
     forcesReplacement: false,
@@ -557,10 +570,11 @@ function stopReason(spend: Spend): string | undefined {
  * resource's attributes get, as long as the budgets last; a path is shown
  * whole up to `PATH_CHARS`.
  */
-function keyRows(k: KeyEntry, spend: Spend): { html: string; rows: number; cut?: string } {
+function keyRows(k: KeyEntry, flags: SensitiveFlags, spend: Spend): { html: string; rows: number; cut?: string } {
   const name = typeof k.key === "number" ? String(k.key) : k.key;
   const wrap = (v: unknown) => (v === undefined ? {} : { [name]: v as JsonValue });
   const room = Math.min(spend.rows, spend.page.rows);
+  // Walked as open values, so a sensitive output still splits into its rows; each then takes the output's marks.
   const diff = diffAttributes(wrap(k.before), wrap(k.after), k.shadow === undefined ? {} : { [name]: k.shadow }, false, false, {
     maxAttrs: Math.max(1, room),
   });
@@ -577,7 +591,7 @@ function keyRows(k: KeyEntry, spend: Spend): { html: string; rows: number; cut?:
       full.length <= PATH_CHARS && full.length > prefix.length && full.startsWith(prefix)
         ? `<span class="dl-pp">${e(prefix)}</span>${e(full.slice(prefix.length))}`
         : e(shown);
-    const row = renderRow({ ...attr, segments, path: shown }, path, spend);
+    const row = renderRow({ ...attr, ...flags, segments, path: shown }, path, spend);
     // A row goes in whole or not at all, with room left for the fold around it.
     if (html.length + row.length + KEY_SHELL > spend.page.chars) {
       cut = WHY_PAGE_CHARS;
@@ -639,7 +653,7 @@ function structureSplit(s: Split, spend: Spend): { html: string; stopped?: strin
   for (const k of changed) {
     why = drawn >= STRUCTURE_KEYS ? `this view draws at most ${number(STRUCTURE_KEYS)}` : stopReason(spend);
     if (why !== undefined) break;
-    const rows = keyRows(k, spend);
+    const rows = keyRows(k, s.flags, spend);
     if (rows.rows === 0 && rows.cut !== undefined) {
       why = rows.cut;
       break;
@@ -709,8 +723,7 @@ function rawView(change: OutputChange, spend: Spend, heading: string): { html: s
     kind: twoSided ? "update" : present[0]![0] === "after" ? "add" : "remove",
     before,
     after,
-    beforeSensitive: false,
-    afterSensitive: false,
+    ...flagsOf(change),
     unknown: false,
     forcesReplacement: false,
   };

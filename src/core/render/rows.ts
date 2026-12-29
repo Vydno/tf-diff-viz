@@ -68,9 +68,14 @@ export function hidesAfter(attr: AttrChange): boolean {
 /** What marks a value shown although terraform marked it sensitive. */
 export const SENSITIVE_MARK = `<span class="sens">sensitive</span>`;
 
+/** Whether the row shows a value terraform marked sensitive. */
+export function showsSensitive(attr: AttrChange): boolean {
+  return attr.unmasked === true && (attr.beforeSensitive || attr.afterSensitive);
+}
+
 /** The mark for a row whose sensitive values the report shows, or nothing. */
 export function sensitiveMark(attr: AttrChange): string {
-  return attr.unmasked === true && (attr.beforeSensitive || attr.afterSensitive) ? SENSITIVE_MARK : "";
+  return showsSensitive(attr) ? SENSITIVE_MARK : "";
 }
 
 export function kindClassOf(attr: AttrChange): string {
