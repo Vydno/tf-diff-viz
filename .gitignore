@@ -6,6 +6,9 @@ coverage/
 .preview/
 .playwright-mcp/
 
+# Written by `npm run media`
+/media/
+
 # Never commit a real plan
 *.tfplan
 *.tfplan.json
