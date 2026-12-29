@@ -20,7 +20,7 @@
  * a literal part. The digest lands in a data attribute only; the stylesheet
  * and script, and so the CSP hashes, do not change.
  */
-import { createHash } from "node:crypto";
+import { sha256Hex } from "../sha256";
 import type { ReportMeta } from "../types";
 
 /** Shared with the client script, which only ever touches keys under it. */
@@ -37,7 +37,7 @@ const SLUG = /^[A-Za-z0-9._-]{1,100}$/;
 const DIGEST_HEX = 16;
 
 export function digest(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex").slice(0, DIGEST_HEX);
+  return sha256Hex(text).slice(0, DIGEST_HEX);
 }
 
 /**
@@ -59,9 +59,7 @@ export function cardFingerprint(parts: readonly string[]): string {
  * values that may be digested (never a sensitive or unknown one).
  */
 export function valuesDigest(values: readonly unknown[]): string {
-  const hash = createHash("sha256");
-  for (const value of values) hash.update(JSON.stringify(value) ?? "null", "utf8");
-  return hash.digest("hex").slice(0, DIGEST_HEX);
+  return digest(values.map((value) => JSON.stringify(value) ?? "null").join(""));
 }
 
 /**

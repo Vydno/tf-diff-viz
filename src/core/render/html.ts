@@ -11,7 +11,7 @@ import {
   type ResourceChange,
   type WorkspaceReport,
 } from "../types";
-import { createHash } from "node:crypto";
+import { sha256Base64 } from "../sha256";
 import { cardFingerprint, reviewKey } from "./review";
 import { DEFAULT_SKIN, SKINS, SKIN_LABELS, type Skin } from "./skins";
 import { escapeHtml, safeHttpUrl, truncate } from "../util";
@@ -1159,7 +1159,7 @@ function renderKeys(changes: boolean, outputs: boolean, drift: boolean): string 
 }
 
 function cspHash(content: string): string {
-  return `'sha256-${createHash("sha256").update(content, "utf8").digest("base64")}'`;
+  return `'sha256-${sha256Base64(content)}'`;
 }
 
 /**
