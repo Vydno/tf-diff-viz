@@ -104,12 +104,6 @@ async function run(): Promise<void> {
   // that cannot name its own path fails before terraform runs.
   const siteInput = stringInput("site-dir");
   const siteDir = siteInput ? resolve(siteInput) : undefined;
-  if (siteDir && runContext.headShaIsWorkflows) {
-    throw new SiteLayoutError(
-      `site-dir: the commit of pull request #${runContext.prNumber} is not known. This event does not carry it, and ${runContext.headSha || "GITHUB_SHA"} is the workflow's own. ` +
-        "Set `head-sha` to the commit the plan is for.",
-    );
-  }
   const site = siteDir
     ? siteLocation({
         prNumber: runContext.prNumber,
@@ -122,6 +116,12 @@ async function run(): Promise<void> {
         slug: slugify(slug),
       })
     : undefined;
+  if (siteDir && runContext.headShaIsWorkflows) {
+    throw new SiteLayoutError(
+      `site-dir: the commit of pull request #${runContext.prNumber} is not known. This event does not carry it, and ${runContext.headSha || "GITHUB_SHA"} is the workflow's own. ` +
+        "Set `head-sha` to the commit the plan is for.",
+    );
+  }
 
   const outFiles = [join(outDir, MODEL_FILENAME), join(outDir, REPORT_FILENAME)];
   if (siteDir && site) await checkSiteDir(siteDir, outDir, outFiles, site, label);

@@ -21,6 +21,7 @@ import {
   runIndexPath,
   siblingLocation,
   siteFiles,
+  workspaceLabel,
   type RunRecord,
   type SiteLocation,
 } from "../core/site";
@@ -203,7 +204,8 @@ async function earlierReports(siteDir: string, location: SiteLocation): Promise<
 }
 
 function refuseOther(earlier: RunRecord | undefined, workspace: string, location: SiteLocation): void {
-  if (earlier === undefined || earlier.workspace === workspace) return;
+  // The record holds the label cut, so the whole one might never be the same.
+  if (earlier === undefined || earlier.workspace === workspaceLabel(workspace)) return;
   throw new Error(
     `site-dir already holds a report for the slug "${location.slug}" in this run: ${JSON.stringify(earlier.workspace)} and ${JSON.stringify(workspace)} would be the same page. ` +
       "Give every workspace its own `label` or `slug`.",

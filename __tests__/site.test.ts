@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { branchName, invertedTime, layoutKind, readRunRecord, recordJson, runRecord, siteFiles, siteLocation, SiteLayoutError, type SiteContext } from "../src/core/site";
 import { emptyCounts } from "../src/core/types";
+import { slugify } from "../src/core/util";
+import { VERSION } from "../src/core/version";
+import grammar from "../fixtures/site-layout-grammar.json";
+import pkg from "../package.json";
 import { assignWorkspaceUrls, workspaceUrlTemplate } from "../src/core/validate";
 import type { WorkspaceReport } from "../src/core/types";
 
@@ -47,15 +51,49 @@ describe("siteLocation", () => {
     expect(() => siteLocation({ ...CONTEXT, ...change })).toThrow(SiteLayoutError);
   });
 
-  it.each(["", ".", "..", "a/b", "a\\b", "../etc", "a..b", "-lead", "with space", "ünïcode", "x".repeat(129), "a\nb"])(
-    "refuses the slug %j as a path segment",
-    (slug) => {
-      expect(() => siteLocation({ ...CONTEXT, slug })).toThrow(SiteLayoutError);
-    },
-  );
+  it.each([
+    ["a fraction", 1.5],
+    ["a negative number", -1],
+    ["a number too long", 10_000_000_000],
+  ])("refuses %s as a pull request rather than file the run under manual", (_name, prNumber) => {
+    expect(() => siteLocation({ ...CONTEXT, prNumber })).toThrow(/not a pull request number/);
+  });
+});
 
-  it.each(["dev", "prod-eu-west-1", "a.b_c-1", "x".repeat(128)])("takes the slug %s", (slug) => {
-    expect(siteLocation({ ...CONTEXT, slug }).slug).toBe(slug);
+// The same edges cf-worker/test/layout.test.ts runs through the Worker.
+describe("the layout grammar", () => {
+  const expand = (value: string) => value.replace(/\{(.)\*(\d+)\}/g, (_all, char: string, n: string) => char.repeat(Number(n)));
+  const place: Record<"slug" | "scope" | "sha" | "run", (value: string) => string> = {
+    slug: (slug) => siteLocation({ ...CONTEXT, slug }).slug,
+    scope: (scope) => siteLocation({ ...CONTEXT, prNumber: scope === "manual" ? undefined : Number(scope.slice(3)) }).scope,
+    sha: (headSha) => siteLocation({ ...CONTEXT, headSha }).sha,
+    run: (run) => {
+      const dash = run.lastIndexOf("-");
+      return siteLocation({ ...CONTEXT, runId: run.slice(0, dash), runAttempt: run.slice(dash + 1) }).run;
+    },
+  };
+
+  for (const kind of ["slug", "scope", "sha", "run"] as const) {
+    it.each(grammar[kind].valid.map(expand))(`writes the ${kind} %j`, (value) => {
+      expect(place[kind](value)).toBe(value);
+    });
+    it.each(grammar[kind].invalid.map(expand))(`refuses the ${kind} %j`, (value) => {
+      expect(() => place[kind](value)).toThrow(SiteLayoutError);
+    });
+  }
+
+  it.each(grammar.inv.valid)("counts $createdAt down to $inv", ({ createdAt, inv }) => {
+    expect(invertedTime(createdAt)).toBe(inv);
+  });
+  it.each(grammar.inv.invalid)("refuses the time $createdAt", ({ createdAt }) => {
+    expect(() => invertedTime(createdAt)).toThrow(SiteLayoutError);
+  });
+
+  it("holds for whatever slugify gives", () => {
+    for (const label of ["prod / eu-west-1", "Staging_US", "../..", "", "ünï", "-x-", `${"a".repeat(79)}--b`, "Z".repeat(500)]) {
+      const slug = slugify(label);
+      expect(siteLocation({ ...CONTEXT, slug }).slug).toBe(slug);
+    }
   });
 });
 
@@ -94,6 +132,7 @@ describe("run.json", () => {
   it("holds the contract's keys, in its order", () => {
     expect(Object.keys(record)).toEqual([
       "schema",
+      "version",
       "workspace",
       "slug",
       "scope",
@@ -113,6 +152,7 @@ describe("run.json", () => {
     ]);
     expect(record).toEqual({
       schema: 1,
+      version: pkg.version,
       workspace: "prod / eu-west-1",
       slug: "prod-eu-west-1",
       scope: "pr-12",
@@ -130,6 +170,28 @@ describe("run.json", () => {
       sensitive: true,
       path: `runs/pr-12/${SHA}/4242-2/prod-eu-west-1/index.html`,
     });
+  });
+
+  it("carries the version of package.json", () => {
+    expect(VERSION).toBe(pkg.version);
+  });
+
+  it("cuts long labels, so the record stays far below the Worker's 16 KiB", () => {
+    const long = runRecord(siteLocation({ ...CONTEXT, slug: "x".repeat(80) }), {
+      workspace: "\u{1F600}".repeat(5000),
+      ref: "\u0001".repeat(5000),
+      actor: "a".repeat(39),
+      repository: `${"o".repeat(39)}/${"r".repeat(100)}`,
+      runUrl: "https://github.com/acme/infra/actions/runs/4242",
+      createdAt: "2026-12-17T09:30:00.000Z",
+      counts: emptyCounts(),
+      sensitive: false,
+    });
+    expect(long.workspace).toBe(`${"\u{1F600}".repeat(119)}…`);
+    expect(Array.from(long.ref)).toHaveLength(200);
+    expect(Buffer.byteLength(JSON.stringify(long, null, 2))).toBeLessThan(4096);
+    const fits = { ...record, ref: "r".repeat(200) };
+    expect(runRecord(location, fits as never).ref).toBe(fits.ref);
   });
 
   it("says a plan with nothing to do has no changes", () => {
