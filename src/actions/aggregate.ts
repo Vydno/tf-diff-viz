@@ -68,7 +68,14 @@ async function findModels(dir: string, depth: number): Promise<string[]> {
   return found;
 }
 
-async function collectReports(reportsDir: string): Promise<WorkspaceReport[]> {
+/** Two workspaces whose labels or `slug` inputs make the same slug: the second one's was suffixed. */
+interface SharedSlug {
+  slug: string;
+  first: string;
+  second: string;
+}
+
+async function collectReports(reportsDir: string): Promise<{ reports: WorkspaceReport[]; shared: SharedSlug[] }> {
   const files = (await findModels(reportsDir, 0)).sort();
 
   core.info(`Found ${files.length} plan model(s) under ${reportsDir}.`);
@@ -100,11 +107,16 @@ async function collectReports(reportsDir: string): Promise<WorkspaceReport[]> {
 
   // Two matrix legs can produce the same slug; anchors must stay unique.
   const taken = new Set<string>();
+  const holders = new Map<string, string>();
+  const shared: SharedSlug[] = [];
   for (const report of reports) {
-    report.slug = uniqueSlug(report.slug, taken);
+    const slug = report.slug;
+    report.slug = uniqueSlug(slug, taken);
+    if (report.slug !== slug) shared.push({ slug, first: holders.get(slug) ?? "", second: report.label });
+    holders.set(report.slug, report.label);
   }
 
-  return reports;
+  return { reports, shared };
 }
 
 async function run(): Promise<void> {
@@ -121,7 +133,7 @@ async function run(): Promise<void> {
     prNumber: numberInput("pr-number", 0) || undefined,
     headSha: stringInput("head-sha") || undefined,
   });
-  const workspaces = await collectReports(reportsDir);
+  const { reports: workspaces, shared } = await collectReports(reportsDir);
 
   // The aggregated page holds every workspace, so deep link into it. Links
   // stored in the models are discarded: they are not ours to trust.
@@ -134,9 +146,17 @@ async function run(): Promise<void> {
   const workspaceUrl = stringInput("workspace-url");
   if (workspaceUrl && !assignWorkspaceUrls(workspaces, workspaceUrl)) {
     core.warning(
-      "Ignoring workspace-url: it must be an http(s) URL without credentials that holds {slug} outside the host, and no other {...}. " +
+      "Ignoring workspace-url: it must be an http(s) URL without credentials that keeps {slug} in its path or query, and holds no other {...}. " +
         (baseUrl ? "Workspace links point into base-url instead." : "Report links are omitted."),
     );
+  } else if (workspaceUrl) {
+    // The report action knows nothing of the suffix: it wrote both pages to one path.
+    for (const { slug, first, second } of shared) {
+      core.warning(
+        `The workspaces "${first}" and "${second}" have the same slug "${slug}", so their pages have the same address: one replaced the other, and the workspace-url link of "${second}" leads to no page. ` +
+          "Give each its own label or slug.",
+      );
+    }
   }
 
   const expected = parseList(stringInput("expected-workspaces"));

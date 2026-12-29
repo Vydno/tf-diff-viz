@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, existsSync, mkdirSync, copyFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, existsSync, mkdirSync, copyFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 
 const ROOT = resolve(__dirname, "..");
@@ -390,6 +390,167 @@ describe("bundled actions", () => {
       expect(failed.stdout).toContain("site-dir needs the workflow run id");
       expect(existsSync(join(failed.workdir, "out"))).toBe(false);
       expect(existsSync(join(failed.workdir, "site"))).toBe(false);
+    });
+
+    const PLAN = join(ROOT, "fixtures", "plan-sensitive.json");
+    const site = (inputs: Record<string, string>, cwd?: string, env: Record<string, string | undefined> = pullEnv) =>
+      runAction(REPORT_BUNDLE, { plan: PLAN, label: "prod", check: "false", "out-dir": "out", "site-dir": "site", ...inputs }, cwd, env);
+    const event = (payload: unknown) => {
+      const path = join(mkdtempSync(join(tmpdir(), "tfdv-event-")), "event.json");
+      writeFileSync(path, JSON.stringify(payload));
+      return { GITHUB_EVENT_PATH: path, GITHUB_REF: "refs/heads/main", GITHUB_RUN_ATTEMPT: "1" };
+    };
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((entry) => !entry.isDirectory())
+        .map((entry) => relative(dir, join(entry.parentPath, entry.name)))
+        .sort();
+
+    describe("a pull request the event does not carry", () => {
+      const EVENTS: [string, unknown, Record<string, string>][] = [
+        ["issue_comment", { issue: { number: 12, pull_request: {} } }, {}],
+        ["workflow_run with pr-number", { workflow_run: { id: 1 } }, { "pr-number": "12" }],
+        ["another pull request's event", { pull_request: { number: 7, head: { sha: "7".repeat(40), ref: "other" } } }, { "pr-number": "12" }],
+      ];
+
+      it.each(EVENTS)("fails on %s without head-sha, before terraform runs", (_name, payload, inputs) => {
+        const failed = site({ ...inputs, plan: "no-such-plan", "terraform-bin": "no-such-terraform" }, undefined, event(payload));
+        expect(failed.status).toBe(1);
+        expect(failed.stdout).toContain("the commit of pull request #12 is not known");
+        expect(failed.stdout).toContain("Set `head-sha`");
+        expect(existsSync(join(failed.workdir, "site"))).toBe(false);
+      });
+
+      it.each(EVENTS)("takes head-sha on %s, and does not give the workflow's branch for the pull request's", (_name, payload, inputs) => {
+        const run = site({ ...inputs, "head-sha": SHA }, undefined, event(payload));
+        expect(run.status).toBe(0);
+        expect(run.outputs["site-path"]).toBe(`runs/pr-12/${SHA}/9001-1/prod/`);
+        expect(JSON.parse(readFileSync(join(run.workdir, "site", run.outputs["site-path"]!, "run.json"), "utf8"))).toMatchObject({ pr: 12, sha: SHA, ref: "" });
+      });
+
+      it("changes nothing without site-dir", () => {
+        const run = site({ "site-dir": "" }, undefined, event(EVENTS[0]![1]));
+        expect(run.status).toBe(0);
+        expect(JSON.parse(readFileSync(join(run.workdir, "out", "tf-diff-viz.json"), "utf8")).meta).toMatchObject({ prNumber: 12, ref: "refs/heads/main", sha: "1".repeat(40) });
+      });
+
+      it("still names the branch of a run with no pull request", () => {
+        const run = site({}, undefined, event({}));
+        expect(JSON.parse(readFileSync(join(run.workdir, "site", run.outputs["site-path"]!, "run.json"), "utf8"))).toMatchObject({ pr: null, sha: "1".repeat(40), ref: "main" });
+      });
+    });
+
+    describe("what is in site-dir already", () => {
+      const refused = (run: RunResult, message: string | RegExp) => {
+        expect(run.status).toBe(1);
+        expect(run.stdout).toMatch(message);
+        // Before the plan is read.
+        expect(run.stdout).not.toContain("Reading plan");
+      };
+
+      it("refuses a directory that holds anything but the tree", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        mkdirSync(join(cwd, "site", "runs"), { recursive: true });
+        writeFileSync(join(cwd, "site", "index.html"), "planted");
+        refused(site({}, cwd), /site already holds "index\.html", and everything in it would be published/);
+        expect(files(join(cwd, "site"))).toEqual(["index.html"]);
+      });
+
+      it("refuses an out-dir inside it", () => {
+        refused(site({ "out-dir": "site" }), "site-dir must not hold out-dir");
+        refused(site({ "out-dir": "site/runs/out" }), "site-dir must not hold out-dir");
+        expect(site({ "out-dir": "site-out" }).status).toBe(0);
+      });
+
+      it.each([
+        ["itself", "site", "directory"],
+        ["runs", "site/runs", "directory"],
+        ["the pull request's directory", "site/runs/pr-12", "directory"],
+        ["the workspace's directory", `site/runs/pr-12/${SHA}/9001-3/prod`, "directory"],
+        ["index", "site/index", "directory"],
+        ["the workspace's index", "site/index/workspaces/prod", "directory"],
+        ["the page", `site/runs/pr-12/${SHA}/9001-3/prod/index.html`, "file"],
+        ["the page, leading nowhere", `site/runs/pr-12/${SHA}/9001-3/prod/index.html`, "nothing"],
+      ])("refuses to write through a symbolic link at %s", (_name, at, target) => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        const outside = join(cwd, "outside");
+        mkdirSync(outside);
+        writeFileSync(join(outside, "file"), "untouched");
+        mkdirSync(join(cwd, at, ".."), { recursive: true });
+        symlinkSync(target === "directory" ? outside : join(outside, target === "file" ? "file" : "none"), join(cwd, at));
+        refused(site({}, cwd), /is a symbolic link, and the action does not write through one/);
+        expect(readdirSync(outside)).toEqual(["file"]);
+        expect(readFileSync(join(outside, "file"), "utf8")).toBe("untouched");
+      });
+
+      it("says that all of it will be published", () => {
+        expect(result.stdout).toMatch(/::warning::show-sensitive is on: .*Everything in .*site will be published, not only what this step writes there/);
+        expect(site({}).stdout).toMatch(/Everything in .*site will be published/);
+      });
+
+      it("takes several workspaces of one job, and keeps every page", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        for (const label of ["one", "two", "three"]) expect(site({ label }, cwd).status).toBe(0);
+        expect(files(join(cwd, "site")).filter((file) => file.endsWith("index.html"))).toEqual(
+          ["one", "three", "two"].map((slug) => `runs/pr-12/${SHA}/9001-3/${slug}/index.html`),
+        );
+        expect(files(join(cwd, "site"))).toHaveLength(9);
+      });
+
+      it("refuses a second workspace with the slug of the first, and leaves the first alone", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        const first = site({ label: "Prod_EU" }, cwd);
+        expect(first.status).toBe(0);
+        const page = join(cwd, "site", first.outputs["site-path"]!, "index.html");
+        const before = readFileSync(page, "utf8");
+        refused(site({ label: "prod-eu" }, cwd), /already holds a report for the slug "prod-eu" in this run: "Prod_EU" and "prod-eu" would be the same page/);
+        expect(readFileSync(page, "utf8")).toBe(before);
+        expect(files(join(cwd, "site"))).toHaveLength(3);
+      });
+
+      it("refuses a page it cannot tell the workspace of", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        const directory = join(cwd, "site", "runs", "pr-12", SHA, "9001-3", "prod");
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(join(directory, "index.html"), "planted");
+        refused(site({}, cwd), "no record of whose it is");
+      });
+
+      it("takes the same call again, and a re-run, neither of them refused", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        expect(site({}, cwd).status).toBe(0);
+        const again = site({}, cwd);
+        expect(again.status).toBe(0);
+        expect(again.stdout).toContain('::warning::Replaced the page this run had already written for "prod"');
+        // One page, one record and one index entry, which is the record.
+        const tree = files(join(cwd, "site"));
+        expect(tree).toHaveLength(3);
+        expect(readFileSync(join(cwd, "site", tree[0]!), "utf8")).toBe(readFileSync(join(cwd, "site", tree[2]!), "utf8"));
+
+        const rerun = site({}, cwd, { ...pullEnv, GITHUB_RUN_ATTEMPT: "4" });
+        expect(rerun.status).toBe(0);
+        expect(rerun.stdout).not.toContain("Replaced");
+        expect(files(join(cwd, "site"))).toHaveLength(6);
+      });
+    });
+
+    it("warns when two workspaces share the slug workspace-url links by", () => {
+      const workdir = mkdtempSync(join(tmpdir(), "tfdv-agg-same-"));
+      for (const label of ["Prod_EU", "prod-eu", "other"]) {
+        const leg = site({ label });
+        const legDir = join(workdir, "reports", label);
+        mkdirSync(legDir, { recursive: true });
+        copyFileSync(join(leg.workdir, "out", "tf-diff-viz.json"), join(legDir, "tf-diff-viz.json"));
+      }
+      const inputs = { "reports-dir": "reports", "out-dir": "combined", comment: "none", check: "false" };
+      const linked = runAction(AGGREGATE_BUNDLE, { ...inputs, "workspace-url": "https://plans.example.com/{slug}/" }, workdir);
+      expect(linked.status).toBe(0);
+      const warnings = linked.stdout.split("\n").filter((line) => line.startsWith("::warning::"));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('"Prod_EU"');
+      expect(warnings[0]).toContain('"prod-eu"');
+      expect(warnings[0]).toContain("have the same slug");
+      expect(runAction(AGGREGATE_BUNDLE, { ...inputs, "base-url": "https://plans.example.com" }, workdir).stdout).not.toContain("::warning::");
     });
 
     it("puts a slug input where the aggregate's workspace-url links to", () => {

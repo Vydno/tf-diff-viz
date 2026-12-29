@@ -547,21 +547,32 @@ export function assignReportUrls(workspaces: WorkspaceReport[], baseUrl: string)
 /** The one placeholder of a `workspace-url` template. */
 export const SLUG_PLACEHOLDER = "{slug}";
 
+/** Slugs no template holds by itself, to see where a slug ends up. */
+const SLUG_PROBES = ["tfdv-probe-a", "tfdv-probe-b0"] as const;
+
 /**
  * A `workspace-url` template as the workflow gave it, or `undefined` when it
  * cannot be used: not an http(s) URL, holding credentials, without `{slug}`,
- * with any other `{...}`, or with `{slug}` where it would choose the host.
- * The template comes from the workflow file, so it is trusted; the slug put
- * into it comes from a model, so it may only ever land in the path, the query
- * or the fragment of a URL the workflow chose.
+ * with any other `{...}`, with `{slug}` where it would choose the host, or
+ * without it in the path or query of the URL a browser asks for: a `..` can
+ * take it out again, and a fragment never reaches the server, so every
+ * workspace would get the same page. The template comes from the workflow
+ * file, so it is trusted; the slug put into it comes from a model, so it may
+ * only ever land after the host of a URL the workflow chose.
  */
 export function workspaceUrlTemplate(template: string): string | undefined {
   const value = template.trim();
   if (!value.includes(SLUG_PLACEHOLDER)) return undefined;
   if (/[{}]/.test(value.split(SLUG_PLACEHOLDER).join(""))) return undefined;
-  const probes = ["a", "b-0"].map((probe) => safeHttpUrl(value.split(SLUG_PLACEHOLDER).join(probe)));
-  const origins = probes.map((url) => (url === undefined ? undefined : new URL(url).origin));
-  if (origins[0] === undefined || origins[0] !== origins[1]) return undefined;
+  // Parsed as a browser would, `.` and `..` segments resolved.
+  const urls = SLUG_PROBES.map((probe) => {
+    const url = safeHttpUrl(value.split(SLUG_PLACEHOLDER).join(probe));
+    return url === undefined ? undefined : new URL(url);
+  });
+  const [first, second] = urls;
+  if (!first || !second || first.origin !== second.origin) return undefined;
+  const asked = [first, second].map((url) => url.pathname + url.search);
+  if (asked[0] === asked[1] || !SLUG_PROBES.every((probe, i) => asked[i]!.includes(probe))) return undefined;
   return value;
 }
 

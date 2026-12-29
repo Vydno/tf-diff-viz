@@ -225,11 +225,22 @@ describe("workspace-url", () => {
     ["a relative path", "/runs/{slug}/index.html"],
     ["nothing", ""],
     ["a placeholder alone", "{slug}"],
+    ["a placeholder a .. takes out", "https://plans.example.com/../{slug}/../x"],
+    ["one an encoded .. takes out", "https://plans.example.com/runs/{slug}/%2e%2e/x"],
+    ["one a .. takes out of the path and leaves in the fragment", "https://plans.example.com/{slug}/../x#{slug}"],
+    ["a placeholder in the fragment only", "https://plans.example.com/index.html#{slug}"],
   ])("refuses a template with %s and changes no link", (_name, template) => {
     expect(workspaceUrlTemplate(template)).toBeUndefined();
     const workspaces = [ws("dev", "https://plans.example.com/index.html#dev")];
     expect(assignWorkspaceUrls(workspaces, template)).toBe(false);
     expect(workspaces[0]!.reportUrl).toBe("https://plans.example.com/index.html#dev");
+  });
+
+  it("takes a template whose .. leaves the slug in", () => {
+    const workspaces = [ws("dev")];
+    expect(assignWorkspaceUrls(workspaces, "https://plans.example.com/old/../{slug}/index.html")).toBe(true);
+    expect(workspaces[0]!.reportUrl).toBe("https://plans.example.com/dev/index.html");
+    expect(workspaceUrlTemplate("https://plans.example.com/{slug}/../view/{slug}")).toBeDefined();
   });
 
   it("takes plain http", () => {

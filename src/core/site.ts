@@ -174,13 +174,18 @@ export interface SiteFile {
   content: string;
 }
 
+/** The index entry of one workspace's run made at `<inv>`, relative to `site-dir`. */
+export function runIndexPath(location: SiteLocation, inv: string): string {
+  return `index/workspaces/${location.slug}/${inv}-${location.run}.json`;
+}
+
 /** The three files of one workspace's run, the record pretty-printed with a final newline. */
 export function siteFiles(location: SiteLocation, record: RunRecord, html: string): SiteFile[] {
   const json = `${JSON.stringify(record, null, 2)}\n`;
   return [
     { path: `${location.prefix}index.html`, content: html },
     { path: `${location.prefix}run.json`, content: json },
-    { path: `index/workspaces/${location.slug}/${invertedTime(record.createdAt)}-${location.run}.json`, content: json },
+    { path: runIndexPath(location, invertedTime(record.createdAt)), content: json },
   ];
 }
 

@@ -1,7 +1,7 @@
 import * as core from "../gh/core";
 import { createClient } from "../gh/api";
 import { mkdir, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import type { ModulesInput } from "../core/modules";
 import { readManifest } from "../core/modules-file";
@@ -23,12 +23,13 @@ import {
   type AggregateReport,
   type WorkspaceReport,
 } from "../core/types";
-import { branchName, runRecord, siteFiles, siteLocation, type SiteLocation } from "../core/site";
+import { SiteLayoutError, branchName, runRecord, siteLocation } from "../core/site";
 import { slugify } from "../core/util";
 import { upsertCheckRun } from "../gh/checks";
-import { resolveRunContext, type RunContext } from "../gh/context";
+import { resolveRunContext } from "../gh/context";
 import { booleanInput, describeError, numberInput, stringInput, tokenInput } from "./inputs";
 import { loadPlan } from "./plan-input";
+import { checkSiteDir, writeSite } from "./site-dir";
 import { writeJobSummary } from "./summary";
 
 const MODEL_FILENAME = "tf-diff-viz.json";
@@ -60,36 +61,6 @@ function exportOutputs(report: WorkspaceReport, outDir: string): void {
   core.setOutput("has-changes", totalChanges(counts) > 0);
   core.setOutput("errored", report.errored);
   core.setOutput("summary", changeSentence(counts));
-}
-
-/**
- * Write one workspace's run into the `site-dir` tree (core/site.ts): its
- * page, and a record of the run that holds no plan values.
- */
-async function writeSite(
-  siteDir: string,
-  location: SiteLocation,
-  report: WorkspaceReport,
-  runContext: RunContext,
-  html: string,
-  sensitive: boolean,
-): Promise<void> {
-  const record = runRecord(location, {
-    workspace: report.label,
-    ref: branchName(runContext.ref),
-    actor: runContext.actor ?? "",
-    repository: runContext.slug,
-    runUrl: runContext.runUrl ?? "",
-    createdAt: report.generatedAt,
-    counts: report.counts,
-    sensitive,
-  });
-  for (const file of siteFiles(location, record, html)) {
-    const path = join(siteDir, ...file.path.split("/"));
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, file.content, "utf8");
-  }
-  core.info(`Wrote ${join(siteDir, ...location.prefix.split("/"))} for the site.`);
 }
 
 /**
@@ -133,6 +104,12 @@ async function run(): Promise<void> {
   // that cannot name its own path fails before terraform runs.
   const siteInput = stringInput("site-dir");
   const siteDir = siteInput ? resolve(siteInput) : undefined;
+  if (siteDir && runContext.headShaIsWorkflows) {
+    throw new SiteLayoutError(
+      `site-dir: the commit of pull request #${runContext.prNumber} is not known. This event does not carry it, and ${runContext.headSha || "GITHUB_SHA"} is the workflow's own. ` +
+        "Set `head-sha` to the commit the plan is for.",
+    );
+  }
   const site = siteDir
     ? siteLocation({
         prNumber: runContext.prNumber,
@@ -146,12 +123,15 @@ async function run(): Promise<void> {
       })
     : undefined;
 
+  if (siteDir && site) await checkSiteDir(siteDir, outDir, site, label);
+
   const showSensitive = booleanInput("show-sensitive", false);
   if (showSensitive) {
     const where = [outDir, ...(siteDir ? [siteDir] : [])].join(" and ");
     core.warning(
       `show-sensitive is on: the HTML report in ${where} shows the values terraform marked sensitive, secrets among them. ` +
         "Never upload it as a workflow artifact or to public hosting; publish it only where everyone who can read it may see those secrets. " +
+        (siteDir ? `Everything in ${siteDir} will be published, not only what this step writes there. ` : "") +
         `${MODEL_FILENAME}, the job summary, the check run, the pull request comment and these logs stay masked.`,
     );
   }
@@ -226,7 +206,21 @@ async function run(): Promise<void> {
   core.info(`Wrote ${join(outDir, REPORT_FILENAME)}`);
 
   if (siteDir && site) {
-    await writeSite(siteDir, site, report, runContext, html, showSensitive);
+    const record = runRecord(site, {
+      workspace: report.label,
+      // Without the pull request's payload its branch is not known, and the workflow's own is not it.
+      ref: runContext.refIsWorkflows ? "" : branchName(runContext.ref),
+      actor: runContext.actor ?? "",
+      repository: runContext.slug,
+      runUrl: runContext.runUrl ?? "",
+      createdAt: report.generatedAt,
+      counts: report.counts,
+      sensitive: showSensitive,
+    });
+    if (await writeSite(siteDir, site, record, html)) {
+      core.warning(`Replaced the page this run had already written for "${report.label}" in ${siteDir}.`);
+    }
+    core.info(`Wrote ${join(siteDir, ...site.prefix.split("/"))} for the site. Everything in ${siteDir} will be published.`);
     core.setOutput("site-dir", siteDir);
     core.setOutput("site-path", site.prefix);
   }
