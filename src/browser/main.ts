@@ -14,6 +14,7 @@ import { utf8Length } from "../core/sha256";
 import { SCHEMA_VERSION } from "../core/types";
 import { VERSION } from "../version";
 
+export { cspSources } from "../core/render/html";
 export { SKINS as THEMES } from "../core/render/skins";
 export { ModulesFileError, PlanParseError, VERSION };
 

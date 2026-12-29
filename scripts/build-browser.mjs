@@ -1,6 +1,7 @@
 /**
  * Bundle the renderer for browsers into one ES module without imports, and
- * print its size and SHA-256.
+ * print its size, its SHA-256 and the CSP sources a page that frames its
+ * reports has to allow (docs/browser.md).
  *
  * The output is not committed. The action bundles are, because GitHub runs an
  * action from the repository as it is; nothing runs this one from there, it is
@@ -14,7 +15,7 @@ import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -64,6 +65,9 @@ export async function buildBrowser({ outfile = BROWSER_BUNDLE, minify = true } =
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const name = relative(process.cwd(), outfile);
   console.log(`${name.padEnd(28)} ${(bytes.length / 1024).toFixed(0)} kB  sha256 ${sha256}`);
+  // By the hash, so a second build in one process is not answered with the first.
+  const { cspSources } = await import(`${pathToFileURL(outfile).href}?${sha256}`);
+  for (const [kind, sources] of Object.entries(cspSources())) console.log(`  ${kind}-src ${sources.join(" ")}`);
   return { outfile, sha256 };
 }
 

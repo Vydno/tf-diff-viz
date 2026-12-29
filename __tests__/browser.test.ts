@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { generateLargePlan } from "../scripts/gen-large-plan";
 import type { RenderPlanOptions } from "../src/browser/main";
@@ -17,13 +18,16 @@ const read = (path: string) => readFileSync(path, "utf8");
 const work = mkdtempSync(join(tmpdir(), "tfdv-browser-"));
 const bundle = join(work, "bundle.mjs");
 const large = join(work, "large.json");
+let printed = "";
 
 type Result = { html?: string; error?: string; name?: string; message?: string };
 
 /** Render with the browser bundle, in a process without Node's globals. */
 function renderAll(jobs: { plan: string; options?: RenderPlanOptions | undefined }[], env: NodeJS.ProcessEnv = {}): Result[] {
-  const stdout = execFileSync(process.execPath, [join(__dirname, "browser-harness.mjs")], {
-    input: JSON.stringify({ bundle, jobs }),
+  // By file, not stdin: Node on macOS can wait forever for a child that waits for its input.
+  const input = join(work, "jobs.json");
+  writeFileSync(input, JSON.stringify({ bundle, jobs }));
+  const stdout = execFileSync(process.execPath, [join(__dirname, "browser-harness.mjs"), input], {
     encoding: "utf8",
     env: { ...process.env, ...env },
     maxBuffer: 256 * 1024 * 1024,
@@ -56,7 +60,7 @@ function expectSame(browser: string | undefined, node: string): void {
 }
 
 beforeAll(() => {
-  execFileSync(process.execPath, [join(ROOT, "scripts", "build-browser.mjs"), "--out", bundle], { stdio: "pipe" });
+  printed = execFileSync(process.execPath, [join(ROOT, "scripts", "build-browser.mjs"), "--out", bundle], { encoding: "utf8" });
   writeFileSync(large, JSON.stringify(generateLargePlan()));
 }, 60_000);
 
@@ -127,6 +131,18 @@ describe("the browser bundle", () => {
     expect(base!.error).toBe("ModulesFileError");
     expect(big!.message).toContain("4 MiB");
     expect(theme!.message).toContain("Invalid theme");
+  });
+
+  it("gives a page that frames a report the sources of every kind of page it draws", async () => {
+    const { cspSources } = (await import(pathToFileURL(bundle).href)) as { cspSources(): { style: string[]; script: string[] } };
+    const hash = (text: string) => `'sha256-${createHash("sha256").update(text, "utf8").digest("base64")}'`;
+    const plan = read(fixture("plan-multi-provider.json"));
+    const pages = [{}, { modules: read(fixture("modules-multi-provider.json")) }].map((options) => render(plan, options).html!);
+    expect(cspSources()).toEqual({
+      style: pages.map((html) => hash(/<style>([\s\S]*?)<\/style>/.exec(html)![1]!)),
+      script: pages.map((html) => hash(/<script>([\s\S]*?)<\/script>/.exec(html)![1]!)),
+    });
+    for (const list of Object.values(cspSources())) for (const source of list) expect(printed).toContain(source);
   });
 
   // Letters no message of ours has in this order, so any piece of it is a leak.
@@ -225,10 +241,11 @@ describe("the browser bundle", () => {
 
   it("is the same bytes on every build, with the hash the script prints", () => {
     const again = join(work, "elsewhere", "again.mjs");
-    const printed = execFileSync(process.execPath, [join(ROOT, "scripts", "build-browser.mjs"), "--out", again], { cwd: work, encoding: "utf8" });
+    const second = execFileSync(process.execPath, [join(ROOT, "scripts", "build-browser.mjs"), "--out", again], { cwd: work, encoding: "utf8" });
     const bytes = readFileSync(bundle);
     expect(readFileSync(again).equals(bytes)).toBe(true);
-    expect(printed).toContain(createHash("sha256").update(bytes).digest("hex"));
+    expect(second).toBe(printed.replace(/^\S+/, second.split(" ")[0]!));
+    expect(second).toContain(createHash("sha256").update(bytes).digest("hex"));
   });
 
   it("has the version of package.json", () => {
