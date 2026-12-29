@@ -96,7 +96,8 @@ new one. Without the Worker, re-run all jobs instead.
 ## Expiry
 
 `runs/` and `index/` must expire together: give both prefixes a lifecycle rule
-with the same number of days. The objects of one run are uploaded in one sync,
+with the same number of days, as the [hosting templates](../examples/hosting)
+do. The objects of one run are uploaded in one sync,
 so they then go at about the same time.
 
 If `index/` outlives `runs/`, its entries point at pages that are gone. The
@@ -186,5 +187,4 @@ workspace-url: https://plans.example.com/view/pr-${{ github.event.pull_request.n
 ```
 
 `{slug}` is filled in with each workspace's slug. See
-[hosting.md](hosting.md#cloudflare-r2-behind-access-with-sensitive-values-shown)
-for a complete workflow.
+[`examples/workflows/`](../examples/workflows) for complete workflows.

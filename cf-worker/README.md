@@ -64,6 +64,10 @@ its tree with the worker, so the two can't drift apart unnoticed.
 
 ## Deploy
 
+The [`r2-access-history`](../examples/hosting/r2-access-history) template does
+steps 1, 2 and 4 with Terraform and prints the settings for steps 3 and 5. What
+follows is the same by hand.
+
 You need a Cloudflare account with R2 and Zero Trust (Access), a domain on
 Cloudflare for the hostname, and Node 22.18 or later.
 
@@ -91,8 +95,8 @@ worker says so. If its `run.json` is gone, the report is still shown.
 
 In the R2 section of the dashboard, create an R2 API token with **Object Read
 & Write** permission, limited to **this bucket only**. Store its access key ID
-and secret as GitHub Actions secrets, and use them in the upload step from
-[`docs/hosting.md`](../docs/hosting.md). The worker doesn't use this token.
+and secret as GitHub Actions secrets, and use them in one of the R2 workflows in
+[`examples/workflows/`](../examples/workflows). The worker doesn't use this token.
 
 ### 3. Point the worker at your bucket and hostname
 
