@@ -1,0 +1,143 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
+import { generateLargePlan } from "../scripts/gen-large-plan";
+import type { RenderPlanOptions } from "../src/browser/main";
+import { VERSION } from "../src/version";
+
+const ROOT = resolve(__dirname, "..");
+const CLI = join(ROOT, "bin", "tf-diff-viz.mjs");
+const FIXTURES = join(ROOT, "fixtures");
+const fixture = (name: string) => join(FIXTURES, name);
+const read = (path: string) => readFileSync(path, "utf8");
+
+const work = mkdtempSync(join(tmpdir(), "tfdv-browser-"));
+const bundle = join(work, "bundle.mjs");
+const large = join(work, "large.json");
+
+type Result = { html?: string; error?: string; message?: string };
+
+/** Render with the browser bundle, in a process without Node's globals. */
+function renderAll(jobs: { plan: string; options?: RenderPlanOptions }[], env: NodeJS.ProcessEnv = {}): Result[] {
+  const stdout = execFileSync(process.execPath, [join(__dirname, "browser-harness.mjs")], {
+    input: JSON.stringify({ bundle, jobs }),
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  return JSON.parse(stdout) as Result[];
+}
+const render = (plan: string, options: RenderPlanOptions = {}) => renderAll([{ plan, options }])[0]!;
+
+function cli(args: string[]): string {
+  const out = join(mkdtempSync(join(work, "cli-")), "report.html");
+  execFileSync(process.execPath, [CLI, ...args, "-o", out], { stdio: "pipe" });
+  return read(out);
+}
+
+/** A report has its two timestamps, in the workspace's heading and the footer; more would hide a difference. */
+function normalised(html: string | undefined): string {
+  let seen = 0;
+  const text = (html ?? "").replace(/(generated <code>| · )\d{4}-\d\d-\d\dT[\d:.]+Z(?=<\/code>| · )/g, (_, before: string) => (seen++, `${before}<time>`));
+  expect(seen).toBe(2);
+  return text;
+}
+
+/** Compare whole pages, showing only where they first part: a diff of two reports is unreadable. */
+function expectSame(browser: string | undefined, node: string): void {
+  const [a, b] = [normalised(browser), normalised(node)];
+  if (a === b) return;
+  let at = 0;
+  while (a[at] === b[at]) at++;
+  expect(a.slice(Math.max(0, at - 80), at + 80)).toBe(b.slice(Math.max(0, at - 80), at + 80));
+}
+
+beforeAll(() => {
+  execFileSync(process.execPath, [join(ROOT, "scripts", "build-browser.mjs"), "--out", bundle], { stdio: "pipe" });
+  writeFileSync(large, JSON.stringify(generateLargePlan()));
+}, 60_000);
+
+const plans = readdirSync(FIXTURES).filter((name) => name.startsWith("plan-"));
+const withModules: [plan: string, modules: string, base?: string][] = [
+  ["plan-multi-provider.json", "modules-multi-provider.json"],
+  ["plan-multi-provider.json", "modules-multi-provider.json", "modules-multi-provider-base.json"],
+  ["plan-terraform-test.json", "modules-terraform-test.json"],
+];
+
+describe("the browser bundle", () => {
+  it.each(plans)("draws %s as the CLI does", (name) => {
+    const html = cli([`some <label>=${fixture(name)}`, "--title", "A & B", "--theme", "aws"]);
+    const options = { label: "some <label>", title: "A & B", theme: "aws", directory: FIXTURES };
+    expectSame(render(read(fixture(name)), options).html, html);
+  });
+
+  it.each(withModules)("draws %s with %s (base %s) as the CLI does", (plan, modules, base) => {
+    const html = cli([`prod=${fixture(plan)}`, "--modules", fixture(modules), ...(base ? ["--base-modules", fixture(base)] : [])]);
+    expect(html).toContain('data-tab="modules"');
+    const options = {
+      label: "prod",
+      directory: FIXTURES,
+      modules: read(fixture(modules)),
+      ...(base ? { baseModules: read(fixture(base)) } : {}),
+    };
+    expectSame(render(read(fixture(plan)), options).html, html);
+  });
+
+  it("draws a large plan as the CLI does, whatever the language of the machine", () => {
+    const html = cli([`prod=${large}`]);
+    const job = { plan: read(large), options: { label: "prod", directory: dirname(large) } };
+    // Lithuanian sorts "y" before "k", so an order left to the machine would show.
+    for (const locale of ["en_US.UTF-8", "lt_LT.UTF-8"]) {
+      expectSame(renderAll([job], { LC_ALL: locale })[0]!.html, html);
+    }
+    const names = ["yak", "key"].map((name) => ({ address: `t.${name}`, mode: "managed", type: "t", name, change: { actions: ["create"], before: null, after: {} } }));
+    const plan = JSON.stringify({ format_version: "1.2", resource_changes: names });
+    const drawn = renderAll([{ plan }], { LC_ALL: "lt_LT.UTF-8" })[0]!.html!;
+    expect(drawn.match(/t\.(?:key|yak)\b/g)?.[0]).toBe("t.key");
+  });
+
+  it("names its own stylesheet and script in the policy", () => {
+    const hash = (text: string) => `'sha256-${createHash("sha256").update(text, "utf8").digest("base64")}'`;
+    const plan = read(fixture("plan-multi-provider.json"));
+    for (const options of [{}, { modules: read(fixture("modules-multi-provider.json")) }]) {
+      const html = render(plan, options).html!;
+      const policy = /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)![1]!.replace(/&#39;/g, "'");
+      expect(policy).toContain(`script-src ${hash(/<script>([\s\S]*?)<\/script>/.exec(html)![1]!)};`);
+      expect(policy).toContain(`style-src ${hash(/<style>([\s\S]*?)<\/style>/.exec(html)![1]!)};`);
+    }
+  });
+
+  it("says what is wrong with its input, without quoting the plan", () => {
+    const plan = read(fixture("plan-mixed.json"));
+    const [text, state, modules, base, big, theme] = renderAll([
+      { plan: "hunter2" },
+      { plan: read(fixture("state-not-plan.json")) },
+      { plan, options: { modules: "[]" } },
+      { plan, options: { baseModules: "{}" } },
+      { plan, options: { modules: " ".repeat(4 * 1024 * 1024 + 1) } },
+      { plan, options: { theme: "neon" } },
+    ]);
+    expect(text!.error).toBe("PlanParseError");
+    expect(text!.message).not.toContain("hunter2");
+    expect(state!.error).toBe("PlanParseError");
+    expect(modules!.error).toBe("ModulesFileError");
+    expect(base!.error).toBe("ModulesFileError");
+    expect(big!.message).toContain("4 MiB");
+    expect(theme!.message).toContain("Invalid theme");
+  });
+
+  it("is the same bytes on every build, with the hash the script prints", () => {
+    const again = join(work, "elsewhere", "again.mjs");
+    const printed = execFileSync(process.execPath, [join(ROOT, "scripts", "build-browser.mjs"), "--out", again], { cwd: work, encoding: "utf8" });
+    const bytes = readFileSync(bundle);
+    expect(readFileSync(again).equals(bytes)).toBe(true);
+    expect(printed).toContain(createHash("sha256").update(bytes).digest("hex"));
+  });
+
+  it("has the version of package.json", () => {
+    expect(VERSION).toBe((JSON.parse(read(join(ROOT, "package.json"))) as { version: string }).version);
+  });
+});

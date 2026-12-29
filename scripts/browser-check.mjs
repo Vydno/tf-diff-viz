@@ -4,8 +4,8 @@
  * Renders a fresh `.preview/index.html`, serves it on 127.0.0.1 and drives the
  * locally installed Chrome over the DevTools protocol: grouping, folding,
  * filtering, the outline, the risk banner, the skip link, deep links, console
- * and CSP errors, and horizontal overflow per skin and theme. Node built-ins
- * only. Chrome comes from `CHROME_BIN` or the usual macOS/Linux paths; with
+ * and CSP errors, and horizontal overflow per skin and theme. Last, the browser
+ * bundle renders the fixtures in a Web Worker. Node built-ins only. Chrome comes from `CHROME_BIN` or the usual macOS/Linux paths; with
  * none installed the check is skipped and exits 0, which is why it is not part
  * of `npm run all` or CI.
  *
@@ -13,11 +13,12 @@
  *   BROWSER_CHECK_SHOTS=/tmp/shots npm run browser-check   # also save screenshots
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildBrowser } from "./build-browser.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -54,12 +55,36 @@ const manyOutputs = readFileSync(join(ROOT, ".preview", "outputs.html"));
 // The generated plan with its resource list cut short, for the Drift tab's `cut` rows.
 const driftCut = readFileSync(join(ROOT, ".preview", "drift.html"));
 
+// The browser bundle, built from the source being checked, and a worker around
+// it as a page would write one. The worker's own policy lets it load scripts
+// from here and connect to nothing.
+const { outfile: rendererFile } = await buildBrowser({ outfile: join(ROOT, ".preview", "tf-diff-viz-browser.mjs") });
+const renderer = readFileSync(rendererFile);
+const WORKER = `
+import { renderPlan } from "./renderer.mjs";
+onmessage = ({ data }) => {
+  try {
+    const dom = typeof window !== "undefined" || typeof document !== "undefined";
+    postMessage({ dom, html: renderPlan(data.plan, data.options) });
+  } catch (error) {
+    postMessage({ error: String(error) });
+  }
+};`;
+const WORKER_POLICY = "default-src 'none'; script-src 'self'";
+let rendered = "";
+const requests = [];
+
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? "/", "http://x").pathname;
+  requests.push(path);
   if (path === "/" || path === "/index.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page);
   else if (path === "/rerun.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(rerun);
   else if (path === "/outputs.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(manyOutputs);
   else if (path === "/drift.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(driftCut);
+  else if (path === "/host.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><link rel="icon" href="data:,"><title>worker</title>`);
+  else if (path === "/worker.mjs") res.writeHead(200, { "content-type": "text/javascript", "content-security-policy": WORKER_POLICY }).end(WORKER);
+  else if (path === "/renderer.mjs") res.writeHead(200, { "content-type": "text/javascript" }).end(renderer);
+  else if (path === "/rendered.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(rendered);
   else res.writeHead(404).end();
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -3077,6 +3102,65 @@ try {
   }
 
   await cdp("Emulation.setEmulatedMedia", { media: "", features: [] });
+
+  /* ---------- the browser bundle, in a Web Worker ---------- */
+
+  await viewport(1440);
+  await open("", "host.html");
+  requests.length = 0;
+  const fixture = (name) => join(ROOT, "fixtures", name);
+  const untimed = (html) => html.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<time>");
+  const jobs = [
+    ...readdirSync(join(ROOT, "fixtures")).filter((name) => name.startsWith("plan-")).map((plan) => ({ plan })),
+    // Last, because its page is the one opened below: the Modules tab has a stylesheet and script of its own.
+    { plan: "plan-multi-provider.json", modules: "modules-multi-provider.json", base: "modules-multi-provider-base.json" },
+  ];
+  for (const { plan, modules, base: baseModules } of jobs) {
+    const out = join(ROOT, ".preview", "cli.html");
+    const flags = modules ? ["--modules", fixture(modules), "--base-modules", fixture(baseModules)] : [];
+    execFileSync(process.execPath, ["bin/tf-diff-viz.mjs", `prod=${fixture(plan)}`, ...flags, "-q", "-o", out], { cwd: ROOT, stdio: "ignore" });
+    const options = {
+      label: "prod",
+      directory: join(ROOT, "fixtures"),
+      ...(modules ? { modules: readFileSync(fixture(modules), "utf8"), baseModules: readFileSync(fixture(baseModules), "utf8") } : {}),
+    };
+    const answer = await evaluate(
+      (h, job) =>
+        new Promise((resolve) => {
+          const worker = new Worker("worker.mjs", { type: "module" });
+          const done = (value) => (worker.terminate(), resolve(value));
+          worker.onmessage = (event) => done(event.data);
+          worker.onerror = (event) => done({ error: event.message || "the worker did not load" });
+          setTimeout(() => done({ error: "no answer from the worker" }), 10_000);
+          worker.postMessage(job);
+        }),
+      { plan: readFileSync(fixture(plan), "utf8"), options },
+    );
+    rendered = answer.html ?? "";
+    const failures = [];
+    if (answer.html === undefined) failures.push(answer.error ?? String(answer));
+    else if (untimed(rendered) !== untimed(readFileSync(out, "utf8"))) failures.push("not the page the CLI writes");
+    if (answer.dom) failures.push("ran with a DOM, not in a worker");
+    const name = `Web Worker: draws ${plan}${modules ? ` with ${modules}` : ""} as the CLI does`;
+    results.push({ name, failures });
+    console.log(`${failures.length === 0 ? "ok  " : "FAIL"} ${name}${failures.length ? `\n       ${failures.join("\n       ")}` : ""}`);
+  }
+  const extra = [...new Set(requests)].filter((path) => path !== "/worker.mjs" && path !== "/renderer.mjs");
+  await check("Web Worker: requests nothing but its own two scripts", (h, extra) => extra, extra);
+
+  // A page whose policy did not name its own stylesheet and script would be unstyled and inert.
+  await open("", "rendered.html");
+  await check("Web Worker: the page it draws is styled and runs", async (h) => {
+    const out = [];
+    if (getComputedStyle(document.querySelector(".topbar")).display !== "flex") out.push("the stylesheet is not applied");
+    const root = document.documentElement;
+    const before = root.getAttribute("data-theme");
+    document.getElementById("theme-toggle").click();
+    if (root.getAttribute("data-theme") === before) out.push("the theme button does nothing");
+    document.querySelector('[data-tab="modules"]').click();
+    if (h.section("prod").querySelector('[data-panel="modules"]').hidden) out.push("the Modules tab does not open");
+    return out;
+  });
 
   results.push({ name: "no console, CSP or script errors", failures: problems });
   console.log(`${problems.length === 0 ? "ok  " : "FAIL"} no console, CSP or script errors${problems.length ? `\n       ${problems.slice(0, 8).join("\n       ")}` : ""}`);
