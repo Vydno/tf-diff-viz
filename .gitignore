@@ -20,3 +20,8 @@ tf-diff-viz-site/
 
 *.log
 .DS_Store
+
+# Hosting templates: no provider binaries, and no lock file, because a copied
+# template should lock the current provider in the repository it lands in
+.terraform/
+examples/**/.terraform.lock.hcl

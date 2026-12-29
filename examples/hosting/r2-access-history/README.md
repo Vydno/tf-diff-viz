@@ -1,0 +1,96 @@
+# R2 behind Cloudflare Access, with run history
+
+The storage of [r2-access](../r2-access), read through the
+[History Worker](../../../cf-worker/README.md): recent runs, the history of each
+pull request and workspace, and links between the runs. The bucket has no public
+hostname at all. The Worker reads it through a binding, and Access sits on the
+Worker's hostname.
+
+## Who owns what
+
+Terraform owns what lasts and what decides who gets in: the bucket, its
+lifecycle rules, the Access application and policy, and the upload token.
+`wrangler deploy` owns the Worker: its code, its settings, its hostname and the
+DNS record. Wrangler builds the TypeScript anyway, and a new version of the
+Worker is then one command with no Terraform run and no bundle in the state. The
+price is one manual step, copying the settings below.
+
+## Before you start
+
+The same as for [r2-access](../r2-access/README.md#before-you-start), and Node
+22.18 or later. The Terraform token needs the same permissions. Wrangler signs in
+separately, with `npx wrangler login`.
+
+## 1. Apply
+
+```sh
+cp terraform.tfvars.example terraform.tfvars   # then fill it in
+terraform init
+terraform apply
+```
+
+At least one of the `allowed_*` lists must be set, or Terraform stops. The
+warning about the [state](../r2-access/README.md#apply) applies here too: it
+holds a token that can read every report.
+
+Access now guards the hostname, though nothing answers there yet. Keep this
+order: the Worker must not be deployed first.
+
+## 2. Deploy the Worker
+
+Get `cf-worker/` from a checkout of tf-diff-viz, or copy it next to this
+directory. Print the settings:
+
+```sh
+terraform output -raw wrangler_settings
+```
+
+Put `routes`, `r2_buckets` and `vars` into `cf-worker/wrangler.jsonc`, in place
+of the keys of the same name (`routes` is commented out there). Leave
+`workers_dev` and `preview_urls` at `false`: Access guards the hostname, not a
+`workers.dev` address. Then:
+
+```sh
+cd cf-worker
+npm ci
+npm run typecheck && npm test
+npx wrangler deploy
+```
+
+`ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` make the Worker check the Access token
+itself, so a request that got past Access is still refused. With only one of
+them set it refuses everything. `REPORT_SANDBOX` is explained in the
+[Worker's README](../../../cf-worker/README.md#review-marks-and-the-report-frame).
+
+## 3. Check that it is closed
+
+As in [r2-access](../r2-access/README.md#check-that-it-is-closed): the hostname
+must redirect to your team's sign-in page, and someone who is not on the list
+must be refused.
+
+## 4. Give the workflow its settings
+
+The [same commands](../r2-access/README.md#give-the-workflow-its-settings) as for
+r2-access. Copy one of the [R2 workflows](../../workflows) and switch
+`workspace-url` (and `report-url`) to the `/view/` form given in its comments.
+
+## Moving from r2-access
+
+The resources have the same names in both templates. Replace the `.tf` files,
+keep the state, drop `zone_id` and add `access_team_domain`, then apply: this
+removes the bucket's own domain and keeps the bucket, the token and the Access
+application. Deploy the Worker after that. It cannot take the hostname while the
+bucket still holds it, so the links are down in between.
+
+## Changing the hostname, or removing it all
+
+Set the new hostname and apply, then put it into `wrangler.jsonc` and deploy.
+Between the two the old hostname is without Access, and the Worker's own token
+check is what refuses requests there.
+
+To remove everything, delete the Worker first (`npx wrangler delete` in
+`cf-worker/`), then run `terraform destroy`. The bucket must be empty.
+
+The [notes](../r2-access/README.md#good-to-know) on deletion, provider warnings
+and jurisdictions apply here too. With a jurisdiction, set it on the binding in
+`wrangler.jsonc` as well.

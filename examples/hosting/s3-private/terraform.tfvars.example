@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars and fill in. Nothing here is a secret.
+region            = "eu-west-1"
+bucket_name       = "example-org-tf-diff-viz-reports"
+github_repository = "example-org/infrastructure"
+retention_days    = 30
+
+# The ARN of the GitHub OIDC provider, if the account already has one:
+# github_oidc_provider_arn = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
+
+# Only for links that work without an AWS sign-in; see README.md first.
+# presigned_link_hours = 12

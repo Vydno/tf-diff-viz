@@ -1,0 +1,8 @@
+# Keep the state in a remote backend, never in git. Do commit
+# .terraform.lock.hcl.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
