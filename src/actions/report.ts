@@ -1,6 +1,6 @@
 import * as core from "../gh/core";
 import { createClient } from "../gh/api";
-import { mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
 import type { ModulesInput } from "../core/modules";
@@ -60,6 +60,26 @@ function exportOutputs(report: WorkspaceReport, outDir: string): void {
   core.setOutput("has-changes", totalChanges(counts) > 0);
   core.setOutput("errored", report.errored);
   core.setOutput("summary", changeSentence(counts));
+}
+
+/**
+ * Keys in the bucket are written once, so a second report for the same
+ * workspace of the same run attempt is a mistake: two legs share a slug, and
+ * one plan would silently replace the other. Only a `site-dir` shared within
+ * one job shows it; legs in separate jobs cannot see each other.
+ */
+async function refuseTakenPath(siteDir: string, location: SiteLocation): Promise<void> {
+  const page = join(siteDir, ...location.prefix.split("/"), REPORT_FILENAME);
+  const taken = await access(page).then(
+    () => true,
+    () => false,
+  );
+  if (taken) {
+    throw new Error(
+      `site-dir already holds a report for the slug "${location.slug}" in this run (${page}). ` +
+        "Give every workspace its own `label` or `slug`.",
+    );
+  }
 }
 
 /**
@@ -145,6 +165,7 @@ async function run(): Promise<void> {
         slug: slugify(slug),
       })
     : undefined;
+  if (siteDir && site) await refuseTakenPath(siteDir, site);
 
   const showSensitive = booleanInput("show-sensitive", false);
   if (showSensitive) {

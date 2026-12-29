@@ -20,9 +20,8 @@ import {
   type WorkspaceReport,
 } from "../core/types";
 import { slugify, uniqueSlug } from "../core/util";
+import { VERSION } from "../core/version";
 import { HELP, UsageError, parseCliArgs, type CliOptions, type PlanTarget } from "./args";
-
-const VERSION = "0.1.0";
 
 /** Built at runtime so the source file stays free of control characters. */
 const ESC = String.fromCharCode(27);

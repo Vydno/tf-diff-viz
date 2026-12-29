@@ -392,6 +392,24 @@ describe("bundled actions", () => {
       expect(existsSync(join(failed.workdir, "site"))).toBe(false);
     });
 
+    it("refuses a second workspace with the same slug in one site-dir", () => {
+      const inputs = { plan: join(ROOT, "fixtures", "plan-sensitive.json"), check: "false", "out-dir": "out", "site-dir": "site" };
+      const first = runAction(REPORT_BUNDLE, { ...inputs, label: "prod eu" }, undefined, pullEnv);
+      expect(first.status).toBe(0);
+      const page = join(first.workdir, "site", first.outputs["site-path"]!, "index.html");
+      const before = readFileSync(page, "utf8");
+
+      const second = runAction(REPORT_BUNDLE, { ...inputs, label: "prod/eu" }, first.workdir, pullEnv);
+      expect(second.status).toBe(1);
+      expect(second.stdout).toContain('already holds a report for the slug "prod-eu"');
+      expect(readFileSync(page, "utf8")).toBe(before);
+      expect(readdirSync(join(first.workdir, "site", "index", "workspaces", "prod-eu"))).toHaveLength(1);
+
+      // A new attempt has a path of its own.
+      const retry = runAction(REPORT_BUNDLE, { ...inputs, label: "prod eu" }, first.workdir, { ...pullEnv, GITHUB_RUN_ATTEMPT: "4" });
+      expect(retry.status).toBe(0);
+    });
+
     it("puts a slug input where the aggregate's workspace-url links to", () => {
       const leg = runAction(REPORT_BUNDLE, {
         plan: join(ROOT, "fixtures", "plan-sensitive.json"),
