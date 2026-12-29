@@ -31,6 +31,16 @@ const ownCodeOnly = {
   },
 };
 
+/** src/core/hash.ts is `node:crypto`; its stand-in for browsers has the same exports. */
+const browserHash = {
+  name: "browser-hash",
+  setup(build) {
+    build.onResolve({ filter: /^\.{1,2}\/(.*\/)?hash$/ }, (args) =>
+      join(args.resolveDir, args.path) === join(ROOT, "src", "core", "hash") ? { path: join(ROOT, "src", "core", "sha256.ts") } : undefined,
+    );
+  },
+};
+
 export async function buildBrowser({ outfile = BROWSER_BUNDLE, minify = true } = {}) {
   await mkdir(dirname(outfile), { recursive: true });
   await build({
@@ -46,7 +56,7 @@ export async function buildBrowser({ outfile = BROWSER_BUNDLE, minify = true } =
     legalComments: "none",
     // One order of names whatever the visitor's language: src/core/collate.ts.
     define: { TF_DIFF_VIZ_LOCALE: '"en-US"' },
-    plugins: [ownCodeOnly],
+    plugins: [browserHash, ownCodeOnly],
     logLevel: "warning",
   });
 

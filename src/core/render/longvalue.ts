@@ -15,7 +15,7 @@
 import type { AttrChange } from "../types";
 import { formatJsonLines } from "../jsonfmt";
 import { diffLines, foldDiff, splitLines, type Segment } from "../linediff";
-import { utf8Length } from "../sha256";
+import { utf8Length } from "../hash";
 import { escapeHtml } from "../util";
 import { formatValue } from "./format";
 import { INLINE_VALUE_BUDGET, sr } from "./rows";

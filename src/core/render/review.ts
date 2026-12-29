@@ -20,7 +20,7 @@
  * a literal part. The digest lands in a data attribute only; the stylesheet
  * and script, and so the CSP hashes, do not change.
  */
-import { sha256Hex } from "../sha256";
+import { sha256Hex } from "../hash";
 import type { ReportMeta } from "../types";
 
 /** Shared with the client script, which only ever touches keys under it. */

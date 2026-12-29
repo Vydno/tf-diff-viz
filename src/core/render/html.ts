@@ -11,7 +11,7 @@ import {
   type ResourceChange,
   type WorkspaceReport,
 } from "../types";
-import { sha256Base64 } from "../sha256";
+import { sha256Base64 } from "../hash";
 import { cardFingerprint, reviewKey } from "./review";
 import { DEFAULT_SKIN, SKINS, SKIN_LABELS, type Skin } from "./skins";
 import { escapeHtml, safeHttpUrl, truncate } from "../util";

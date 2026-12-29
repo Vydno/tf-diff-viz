@@ -12,7 +12,7 @@ import {
 } from "../types";
 import { moduleAddress } from "../modules";
 import { grouped, plural } from "../outputs";
-import { utf8Length } from "../sha256";
+import { utf8Length } from "../hash";
 import { safeHttpUrl, truncate } from "../util";
 import { ACTION_GLYPH, ACTION_VERB, attrChangeText, attrGlyph, actionReasonText } from "./format";
 import { BUMP_LABEL, isMajor } from "./modules";
