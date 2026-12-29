@@ -6,7 +6,7 @@ that can block a merge — the review experience of Terraform Cloud, without
 leaving GitHub.
 
 <p align="center">
-  <img src="docs/images/report-light.png" alt="The Changes tab of a tf-diff-viz report" width="880">
+  <img src="docs/images/screenshot-mixed-changes-github-light-readme.png" alt="The Changes tab of a tf-diff-viz report" width="880">
 </p>
 
 <details>
@@ -332,6 +332,7 @@ are in [docs/hosting.md](docs/hosting.md).
   `workflow_run` split
 - [`examples/plans/`](examples/plans) — example plans to try the report on,
   with the terraform configurations they come from
+- [Screenshots and the demo clip](docs/media.md) — how they are made
 
 ## Compatibility
 
@@ -346,6 +347,7 @@ npm run typecheck
 npm test          # unit tests plus end-to-end runs of the built bundles and CLI
 npm run build     # esbuild -> dist/, aggregate/dist/, discover/dist/, bin/
 node scripts/preview.mjs   # render the fixtures to .preview/index.html
+npm run media     # screenshots and the demo clip, into media/ (docs/media.md)
 ```
 
 `dist/` is generated and committed, which is how JavaScript actions are
