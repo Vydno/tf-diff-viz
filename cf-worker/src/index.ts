@@ -16,7 +16,7 @@ import { isSha, isSlug, parseRawPath, parseViewPath, prScope, runKey } from "./l
 import { serveRaw } from "./raw";
 import { MetaCache, parseHomeCursor, Store } from "./store";
 import { STYLESHEET, STYLESHEET_PATH } from "./style";
-import { homePage, messagePage, namesPage, scopePage, viewPage, workspacePage } from "./views";
+import { homePage, messagePage, namesPage, otherAttemptPage, scopePage, viewPage, workspacePage } from "./views";
 
 export interface HandlerDeps {
   fetch: Fetcher;
@@ -106,14 +106,18 @@ async function route(request: Request, env: Env, deps: HandlerDeps, mode: Sandbo
 
   const ref = parseViewPath(path);
   if (ref) {
-    const [meta, hasReport, siblings, neighbours] = await Promise.all([
+    const [meta, hasReport, siblings, neighbours, attempts] = await Promise.all([
       store.readMeta(runKey(ref, "run.json"), ref),
       store.exists(runKey(ref, "index.html")),
       store.siblings(ref),
       store.neighbours(ref.slug, ref.run),
+      store.otherAttempts(ref),
     ]);
-    if (!hasReport && meta.status === "missing") return notFound();
-    return htmlResponse(viewPage({ ref, meta, hasReport, siblings, neighbours }, now, mode));
+    if (!hasReport && meta.status === "missing") {
+      const same = attempts.filter((leg) => leg.slug === ref.slug);
+      return same.length > 0 ? htmlResponse(otherAttemptPage(ref, same), 404) : notFound();
+    }
+    return htmlResponse(viewPage({ ref, meta, hasReport, siblings, neighbours, attempts }, now, mode));
   }
 
   return notFound();

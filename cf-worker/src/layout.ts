@@ -9,7 +9,10 @@
  *   runs/<scope>/<sha>/<run>/<slug>/run.json
  *   index/workspaces/<slug>/<inv>-<run>.json
  *
- * See docs/site-layout.md in the repository for the contract itself.
+ * See docs/site-layout.md in the repository for the contract itself. The
+ * action refuses to write a key outside this grammar: src/core/site.ts holds
+ * the same patterns, and both test suites run the edges in
+ * fixtures/site-layout-grammar.json.
  */
 
 /** `pr-<number>` (no leading zero) or `manual`. */
@@ -18,12 +21,8 @@ const SCOPE = String.raw`(?:pr-[1-9][0-9]{0,9}|manual)`;
 const SHA = String.raw`[0-9a-f]{40}`;
 /** `<run_id>-<attempt>`, both positive integers without leading zeros. */
 const RUN = String.raw`[1-9][0-9]{0,19}-[1-9][0-9]{0,3}`;
-/**
- * A workspace slug. tf-diff-viz writes `[a-z0-9-]` (see `slugify`); dots and
- * underscores are tolerated, but a slug always starts with a letter or digit,
- * so it can never be `.` or `..`.
- */
-const SLUG = String.raw`[a-z0-9][a-z0-9._-]{0,99}`;
+/** A workspace slug, as the action's `slugify` gives it. */
+const SLUG = String.raw`[a-z0-9][a-z0-9-]{0,79}`;
 /** 9999999999999 minus the epoch milliseconds of `createdAt`, 13 digits. */
 const INV = String.raw`[0-9]{13}`;
 
@@ -133,6 +132,12 @@ export function lastSegment(prefix: string): string {
   return trimmed.slice(trimmed.lastIndexOf("/") + 1);
 }
 
+/** `<run_id>-<attempt>` taken apart: a re-run keeps the id and raises the attempt. */
+export function splitRun(run: string): { id: string; attempt: number } {
+  const [id, attempt] = run.split("-") as [string, string];
+  return { id, attempt: Number(attempt) };
+}
+
 /** Run ids sort numerically: GitHub hands out run ids in increasing order. */
 export function compareRunsNewestFirst(a: string, b: string): number {
   const [aId, aAttempt] = a.split("-") as [string, string];
@@ -145,4 +150,9 @@ export function compareRunsNewestFirst(a: string, b: string): number {
 /** Epoch milliseconds encoded in an inverted index timestamp. */
 export function invToEpochMs(inv: string): number {
   return INV_BASE - Number(inv);
+}
+
+/** The inverted timestamp of a time, or undefined for one the layout cannot hold. */
+export function epochMsToInv(ms: number): string | undefined {
+  return ms >= 0 && ms <= INV_BASE ? String(INV_BASE - ms).padStart(13, "0") : undefined;
 }

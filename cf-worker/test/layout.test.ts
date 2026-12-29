@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   compareRunsNewestFirst,
+  epochMsToInv,
   invToEpochMs,
   parseIndexKey,
   parseRawPath,
@@ -11,6 +12,7 @@ import {
   runKey,
   viewPath,
 } from "../src/layout";
+import grammar from "../../fixtures/site-layout-grammar.json";
 import { SHA_A } from "./fake-bucket";
 
 const ref = { scope: "pr-12", sha: SHA_A, run: "123456-1", slug: "prod-eu" };
@@ -64,13 +66,13 @@ describe("layout grammar", () => {
     expect(parseRunKey(`runs/pr-1/${SHA_A}/${run}/a/index.html`)).toBeUndefined();
   });
 
-  it.each([".", "..", ".hidden", "-x", "_x", "Prod", "a b", "a%2Fb", "a/b", "", "x".repeat(101)])("refuses slug %j", (slug) => {
+  it.each([".", "..", ".hidden", "-x", "_x", "Prod", "a b", "a%2Fb", "a/b", "", "a.b", "a_b", "x".repeat(81)])("refuses slug %j", (slug) => {
     expect(parseRunKey(`runs/pr-1/${SHA_A}/1-1/${slug}/index.html`)).toBeUndefined();
     expect(parseViewPath(`/view/pr-1/${SHA_A}/1-1/${slug}`)).toBeUndefined();
   });
 
   it("accepts the slugs tf-diff-viz writes", () => {
-    for (const slug of ["prod", "prod-eu-west-1", "infra-aws", "0", "a.b_c"]) {
+    for (const slug of ["prod", "prod-eu-west-1", "infra-aws", "0"]) {
       expect(parseRunKey(`runs/pr-1/${SHA_A}/1-1/${slug}/index.html`)?.slug).toBe(slug);
     }
   });
@@ -95,7 +97,7 @@ describe("layout grammar", () => {
     for (const attempt of attempts) {
       const parsed = parseRawPath(pathname(attempt));
       // Either refused, or (after the URL parser resolved dot segments) a plain, valid key.
-      if (parsed) expect(runKey(parsed, parsed.file)).toMatch(/^runs\/pr-1\/a{40}\/1-1\/[a-z0-9][a-z0-9._-]*\/(index\.html|run\.json)$/);
+      if (parsed) expect(runKey(parsed, parsed.file)).toMatch(/^runs\/pr-1\/a{40}\/1-1\/[a-z0-9][a-z0-9-]*\/(index\.html|run\.json)$/);
     }
     expect(parseRawPath(pathname(attempts[0]!))).toBeUndefined();
     expect(parseRawPath(pathname(attempts[1]!))).toBeUndefined();
@@ -119,5 +121,37 @@ describe("layout grammar", () => {
     const ms = Date.parse("2026-12-01T10:00:00.000Z");
     const inv = String(9_999_999_999_999 - ms).padStart(13, "0");
     expect(invToEpochMs(inv)).toBe(ms);
+  });
+});
+
+// The same edges __tests__/site.test.ts runs through the action.
+describe("the grammar the action writes", () => {
+  const expand = (value: string) => value.replace(/\{(.)\*(\d+)\}/g, (_all, char: string, n: string) => char.repeat(Number(n)));
+  const parts = { slug: "a", scope: "pr-1", sha: SHA_A, run: "1-1" };
+
+  for (const kind of ["slug", "scope", "sha", "run"] as const) {
+    const accepted = (value: string) => {
+      const p = { ...parts, [kind]: value };
+      const dir = `${p.scope}/${p.sha}/${p.run}/${p.slug}`;
+      const results = [parseRunKey(`runs/${dir}/index.html`), parseViewPath(`/view/${dir}`), parseRawPath(`/runs/${dir}/index.html`)];
+      if (kind === "slug" || kind === "run") results.push(parseIndexKey(`index/workspaces/${p.slug}/9998234567890-${p.run}.json`) as never);
+      return results.map((r) => r?.[kind]);
+    };
+    it.each(grammar[kind].valid.map(expand))(`reads the ${kind} %j`, (value) => {
+      for (const got of accepted(value)) expect(got).toBe(value);
+    });
+    it.each(grammar[kind].invalid.map(expand))(`refuses the ${kind} %j`, (value) => {
+      for (const got of accepted(value)) expect(got).toBeUndefined();
+    });
+  }
+
+  it.each(grammar.inv.valid)("reads $inv as $createdAt", ({ createdAt, inv }) => {
+    expect(parseIndexKey(`index/workspaces/a/${inv}-1-1.json`)?.inv).toBe(inv);
+    expect(new Date(invToEpochMs(inv)).toISOString()).toBe(createdAt);
+    expect(epochMsToInv(Date.parse(createdAt))).toBe(inv);
+  });
+  it.each(grammar.inv.invalid)("refuses $inv", ({ createdAt, inv }) => {
+    expect(parseIndexKey(`index/workspaces/a/${inv}-1-1.json`)).toBeUndefined();
+    expect(epochMsToInv(Date.parse(createdAt))).toBeUndefined();
   });
 });

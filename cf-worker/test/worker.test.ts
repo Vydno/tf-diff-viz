@@ -127,8 +127,78 @@ describe("home", () => {
     expect(new Set(seen).size).toBe(75);
   });
 
+  /** Follow "Older" from the first page: the run cards of each page, as `run: slugs`. */
+  async function homePages(): Promise<string[][]> {
+    const pages: string[][] = [];
+    let path: string | undefined = "/";
+    while (path) {
+      expect(pages.length).toBeLessThan(50);
+      const { res, body }: { res: Response; body: string } = await get(path);
+      expect(res.status).toBe(200);
+      pages.push(
+        body
+          .split('<section class="run"')
+          .slice(1)
+          .map((card) => {
+            const views = hrefs(card).filter((h) => h.startsWith("/view/")).map((h) => h.split("/"));
+            return `${views[0]![4]}: ${views.map((v) => v[5]).sort().join(" ")}`;
+          }),
+      );
+      path = hrefs(body).find((h) => h.startsWith("/?after="));
+    }
+    return pages;
+  }
+
+  it("keeps a run whole when its jobs finished at different times", async () => {
+    // Every run plans "a" at once and "z" 100 minutes later, with 33 other runs between.
+    for (let i = 0; i < 90; i++) {
+      addRun(bucket, { scope: "pr-1", sha: SHA_A, run: `${1000 + i}-1`, slug: "a", createdAt: at(i * 3) });
+      addRun(bucket, { scope: "pr-1", sha: SHA_A, run: `${1000 + i}-1`, slug: "z", createdAt: at(i * 3 + 100) });
+    }
+    for (const shortPages of [undefined, 7]) {
+      bucket.shortPages = shortPages;
+      const pages = await homePages();
+      expect(pages.length).toBeGreaterThan(2);
+      expect(pages.flat()).toEqual(Array.from({ length: 90 }, (_, i) => `${1089 - i}-1: a z`));
+    }
+  });
+
+  it("shows a run once when one job came long after the others", async () => {
+    addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "1-1", slug: "a", createdAt: at(0) });
+    addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "1-1", slug: "b", createdAt: at(10_000) });
+    for (let i = 0; i < 100; i++) addRun(bucket, { scope: "pr-2", sha: SHA_B, run: `${100 + i}-1`, slug: "a", createdAt: at(1 + i) });
+    const pages = await homePages();
+    expect(pages.flat()).toHaveLength(101);
+    expect(new Set(pages.flat()).size).toBe(101);
+    expect(pages[0]![0]).toBe("1-1: a b");
+  });
+
+  it("does not lose a run whose newest index entry is missing", async () => {
+    addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "1-1", slug: "a", createdAt: at(0) });
+    addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "1-1", slug: "b", createdAt: at(10_000), noIndex: true });
+    for (let i = 0; i < 100; i++) addRun(bucket, { scope: "pr-2", sha: SHA_B, run: `${100 + i}-1`, slug: i % 2 ? "a" : "b", createdAt: at(1 + i) });
+    const all = (await homePages()).flat();
+    expect(all).toHaveLength(101);
+    expect(all.at(-1)).toBe("1-1: a b");
+  });
+
+  it("orders runs with the same time, and pages between them", async () => {
+    for (let i = 0; i < 60; i++) for (const slug of ["a", "b"]) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: `${100 + i}-1`, slug: `${slug}-${i % 5}`, createdAt: at(0) });
+    const all = (await homePages()).flat();
+    expect(all).toHaveLength(60);
+    expect(new Set(all).size).toBe(60);
+  });
+
+  it("lists a run larger than a page once, with links to all of it", async () => {
+    for (let i = 0; i < 130; i++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "5-1", slug: `ws-${String(i).padStart(3, "0")}`, createdAt: at(i) });
+    addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "4-1", slug: "ws-000", createdAt: at(-5) });
+    const all = (await homePages()).flat();
+    expect(all).toHaveLength(2);
+    expect(all[0]!.split(" ")).toHaveLength(131);
+  });
+
   it("refuses a malformed page link", async () => {
-    for (const after of ["x", "9999~1-1~a", `${inv(at(0))}~1-1~../x`, `${inv(at(0))}~1-1~a~b`]) {
+    for (const after of ["x", "9999~1-1", `${inv(at(0))}~1-1~a`, `${inv(at(0))}~../x`, `${inv(at(0))}~1`]) {
       const { res } = await get(`/?after=${encodeURIComponent(after)}`);
       expect(res.status).toBe(400);
     }
@@ -396,6 +466,81 @@ describe("raw report", () => {
   });
 });
 
+describe("an index entry whose run has expired", () => {
+  /** Drop a run's directory and leave its index entry. */
+  function expire(prefix: string): void {
+    for (const key of [...bucket.objects.keys()]) if (key.startsWith(prefix)) bucket.objects.delete(key);
+  }
+
+  it("is left out without a link, a note or an error", async () => {
+    seed();
+    expire(`runs/pr-12/${SHA_B}/`);
+    for (const path of ["/", "/workspace/prod", "/pr/12", `/view/pr-12/${SHA_A}/200-1/prod`, `/view/manual/${SHA_C}/400-1/prod`]) {
+      const { res, body } = await get(path);
+      expect(res.status, path).toBe(200);
+      expect(body, path).not.toContain("300-1");
+      expect(text(body), path).not.toContain("skipped");
+    }
+    expect(hrefs((await get("/")).body)).toContain(`/view/pr-12/${SHA_A}/200-1/prod`);
+  });
+
+  it("drops one workspace of a run and keeps the others", async () => {
+    seed();
+    expire(`runs/pr-12/${SHA_B}/300-1/staging/`);
+    const { body } = await get("/");
+    expect(hrefs(body)).toContain(`/view/pr-12/${SHA_B}/300-1/prod`);
+    expect(hrefs(body)).not.toContain(`/view/pr-12/${SHA_B}/300-1/staging`);
+  });
+
+  it("leaves empty pages when nothing is left", async () => {
+    seed();
+    expire("runs/");
+    expect(text((await get("/")).body)).toContain("No runs yet");
+    const { res, body } = await get("/workspace/prod");
+    expect(res.status).toBe(200);
+    expect(text(body)).toContain("No runs for this workspace.");
+  });
+});
+
+describe("re-run attempts", () => {
+  // Attempt 1 planned all three; "Re-run failed jobs" then ran only staging again.
+  beforeEach(() => {
+    for (const slug of ["network", "prod", "staging"]) addRun(bucket, { scope: "pr-12", sha: SHA_A, run: "200-1", slug, createdAt: at(0) });
+    addRun(bucket, { scope: "pr-12", sha: SHA_A, run: "200-2", slug: "staging", createdAt: at(9) });
+    // Another run whose id starts with the same digits.
+    addRun(bucket, { scope: "pr-12", sha: SHA_A, run: "2000-1", slug: "prod", createdAt: at(20) });
+  });
+
+  /** What the "Other attempts" line links to. */
+  async function others(path: string): Promise<string[]> {
+    const { body } = await get(path);
+    const nav = /<nav class="meta" aria-label="Other attempts of this run">.*?<\/nav>/s.exec(body)?.[0] ?? "";
+    return hrefs(nav);
+  }
+
+  it("links a re-run job to its earlier page and to the jobs that were not re-run", async () => {
+    expect(await others(`/view/pr-12/${SHA_A}/200-2/staging`)).toEqual([
+      `/view/pr-12/${SHA_A}/200-1/network`,
+      `/view/pr-12/${SHA_A}/200-1/prod`,
+      `/view/pr-12/${SHA_A}/200-1/staging`,
+    ]);
+  });
+
+  it("links an earlier page to the later attempt", async () => {
+    expect(await others(`/view/pr-12/${SHA_A}/200-1/staging`)).toEqual([`/view/pr-12/${SHA_A}/200-2/staging`]);
+    expect(await others(`/view/pr-12/${SHA_A}/200-1/prod`)).toEqual([]);
+    expect(await others(`/view/pr-12/${SHA_A}/2000-1/prod`)).toEqual([]);
+  });
+
+  it("points from an attempt without a page to the one that has it", async () => {
+    const { res, body } = await get(`/view/pr-12/${SHA_A}/200-2/prod`);
+    expect(res.status).toBe(404);
+    expect(text(body)).toContain("Attempt 2 of run 200 has no report for prod");
+    expect(hrefs(body).filter((h) => h.startsWith("/view/"))).toEqual([`/view/pr-12/${SHA_A}/200-1/prod`]);
+    expect((await get(`/view/pr-12/${SHA_A}/200-2/unknown`)).body).toContain("Not found");
+  });
+});
+
 describe("untrusted metadata", () => {
   const evil = '"><script>alert(1)</script><img src=x onerror=alert(2)>';
 
@@ -506,14 +651,16 @@ describe("cost per request", () => {
   }
 
   const pages: [string, number][] = [
-    // 1 list of workspaces, at most 2 lists per merged workspace, one get per entry.
-    ["/", 1 + 2 * LIMITS.homeWorkspaces + LIMITS.homeEntries],
+    // 1 list of workspaces, at most 2 lists per merged workspace, then for at most
+    // homeWorkspaces entries (a run is not split) one get and one list each, and
+    // one get and one head for each workspace the merge did not give.
+    ["/", 1 + 4 * LIMITS.homeWorkspaces + 2 * LIMITS.homeExtraReads],
     ["/pr", LIMITS.catalogueListPages],
     ["/workspace", LIMITS.catalogueListPages],
     ["/pr/1", LIMITS.scopeListPages + LIMITS.scopePageReads],
-    ["/workspace/ws-000", 1 + LIMITS.workspacePage],
-    // run.json, head of the report, siblings, neighbours (lists + 2 gets).
-    [`/view/pr-1/${SHA_A}/10000-1/ws-000`, 3 + LIMITS.neighbourListPages + 2],
+    ["/workspace/ws-000", 1 + 2 * LIMITS.workspacePage],
+    // run.json, head of the report, siblings, other attempts, neighbours (lists + 2 gets and heads).
+    [`/view/pr-1/${SHA_A}/10000-1/ws-000`, 4 + LIMITS.neighbourListPages + 4],
     [`/runs/pr-1/${SHA_A}/10000-1/ws-000/index.html`, 2],
   ];
 
