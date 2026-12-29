@@ -140,11 +140,13 @@ inputs:
   pr-number:
     description: >-
       Pull request number to act on. Required on `workflow_run`, where the
-      triggering pull request is not part of the event payload.
+      triggering pull request is not part of the event payload. With
+      `site-dir`, a number that cannot be a pull request's fails the step.
     required: false
   head-sha:
     description: >-
-      Commit the check run attaches to. Defaults to the pull request head.
+      Commit the check run attaches to, and the one `site-dir` files the page
+      under. Defaults to the pull request head.
       Set to `github.event.workflow_run.head_sha` on `workflow_run`.
     required: false
 
