@@ -1,0 +1,252 @@
+# tf-diff-viz runs: a Cloudflare Worker for your report bucket
+
+An optional, read-only Cloudflare Worker that sits in front of a **private R2
+bucket** of tf-diff-viz reports and adds Terraform-Cloud-like navigation:
+recent runs, per-pull-request and per-workspace history, and a run page that
+shows the report with links to the other workspaces of the same run and to the
+previous and next run of the same workspace.
+
+The single-plan report stays the self-sufficient unit. Each `index.html` works
+on its own, and the worker only frames it and links between reports. The
+worker never writes to the bucket, never runs Terraform, and has no apply
+button.
+
+```
+GitHub Actions ──(R2 API token, write)──▶ R2 bucket ◀──(binding: get, head, list)── Worker ◀── Cloudflare Access ◀── you
+```
+
+## Pages
+
+| Path | Shows | R2 calls at most |
+| --- | --- | --- |
+| `/` | Recent runs across all workspaces, newest first, grouped by run. `?after=` pages on. | 1 list + 2 lists per workspace (first 100 workspaces) + 40 gets = **241** |
+| `/pr` | Pull requests that have reports, highest number first | **3** lists |
+| `/pr/<n>` | The runs of one pull request, newest first, by commit; `?sha=<40 hex>` narrows to a commit, `?page=` pages on | 5 lists + 50 gets = **55** |
+| `/manual` | Runs started by hand (`workflow_dispatch`), like `/pr/<n>` | **55** |
+| `/workspace` | All workspaces | **3** lists |
+| `/workspace/<slug>` | One workspace's history, newest first; `?cursor=` pages on | 1 list + 25 gets = **26** |
+| `/view/<scope>/<sha>/<run>/<slug>` | The report in a frame, with the run's other workspaces, previous and next run, links to the PR, commit and Actions run | 1 get + 1 head + 1 list + 2 lists + 2 gets = **7** |
+| `/runs/<scope>/<sha>/<run>/<slug>/index.html` | The stored report, byte for byte, under its own policy. This is what the frame loads ("Open report alone"). | **2** gets |
+| `/runs/<scope>/<sha>/<run>/<slug>/run.json` | The stored metadata, as inert JSON | **1** get |
+| `/assets/style-<hash>.css` | The one stylesheet | none |
+
+Every other path is a 404, and only `GET` and `HEAD` are answered.
+
+## Bucket layout
+
+The worker reads the layout that the action's upload step writes. It is
+specified in [`docs/site-layout.md`](../docs/site-layout.md):
+
+```
+runs/<scope>/<sha>/<run>/<slug>/index.html
+runs/<scope>/<sha>/<run>/<slug>/run.json
+index/workspaces/<slug>/<inv>-<run>.json      (same bytes as run.json)
+```
+
+`<scope>` is `pr-<n>` or `manual`, `<sha>` is a full 40-hex commit, `<run>` is
+`<run_id>-<attempt>`, and `<inv>` is `9999999999999 − createdAt in ms`,
+zero-padded to 13 digits, so listing a workspace's index is newest first.
+
+The worker accepts a key only if every segment matches that grammar. It never
+builds a key from a request without checking it first. Keys that don't match
+are ignored when listing and are a 404 when requested.
+
+## Deploy
+
+You need a Cloudflare account with R2 and Zero Trust (Access), a domain on
+Cloudflare for the hostname, and Node 22.18 or later.
+
+### 1. Create the bucket and expire old reports
+
+```sh
+cd cf-worker
+npm ci
+npx wrangler login
+npx wrangler r2 bucket create tf-diff-viz-reports
+# Reports and their index entries go after 90 days. Use the same number for both
+# prefixes, or the index will list runs whose reports are gone.
+npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-runs runs/ --expire-days 90
+npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-index index/ --expire-days 90
+```
+
+Keep the bucket private: don't turn on its `r2.dev` URL or attach a public
+custom domain to it. The worker reads it through a binding, which needs
+neither.
+
+If a run page's report has already expired, the worker says so. If its
+`run.json` is gone, the report is still shown.
+
+### 2. Give the workflow a token that can write
+
+In the R2 section of the dashboard, create an R2 API token with **Object Read
+& Write** permission, limited to **this bucket only**. Store its access key ID
+and secret as GitHub Actions secrets, and use them in the upload step from
+[`docs/hosting.md`](../docs/hosting.md). The worker doesn't use this token.
+
+### 3. Point the worker at your bucket and hostname
+
+Edit `wrangler.jsonc`:
+
+- `r2_buckets[0].bucket_name`: the bucket from step 1.
+- `routes`: uncomment and set your hostname, for example
+  `[{ "pattern": "plans.example.com", "custom_domain": true }]`.
+  `workers_dev` and `preview_urls` are `false`, so the custom domain is the
+  only address the worker has. Keep it that way: Access protects a hostname,
+  and a `*.workers.dev` address would not be behind it.
+
+### 4. Put the hostname behind Cloudflare Access before the first deploy
+
+In Zero Trust, add a **self-hosted** Access application:
+
+1. Application domain: the hostname from step 3, whole domain (no path).
+2. Add a policy: **Action: Allow**, **Include → Emails / GitHub organization
+   team / identity-provider group**, for example your DevOps group. Anyone
+   not matched is refused by Access and never reaches the worker.
+3. Session duration: your choice. Shorter is safer for plan contents.
+4. Save, and copy the application's **Audience (AUD) tag** from its overview.
+
+Create the application first, so the hostname is never reachable without it.
+
+### 5. Optionally, have the worker check the Access token too
+
+Access already blocks unauthenticated requests at the edge. To also have the
+worker verify the `Cf-Access-Jwt-Assertion` header itself (signature against
+your team's keys, issuer, audience, expiry), set both variables in
+`wrangler.jsonc`:
+
+```jsonc
+"vars": {
+  "ACCESS_TEAM_DOMAIN": "https://<your-team>.cloudflareaccess.com",
+  "ACCESS_AUD": "<the AUD tag from step 4>"
+}
+```
+
+With both set, a request without a valid token gets a 403. With only one set,
+every request gets a 500, so a half-finished configuration fails closed rather
+than open. This protects against a route that bypasses Access by mistake,
+such as a second hostname or a policy that was removed.
+
+The team's signing keys are fetched from
+`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`. They are kept for
+10 minutes, and refetched sooner (at most every 30 seconds) when a token names
+a key that isn't known yet, which happens after Access rotates its keys.
+
+### 6. Deploy
+
+```sh
+npm run typecheck && npm test
+npx wrangler deploy
+```
+
+`npm run build` bundles the worker without deploying it. CI runs the same
+checks (`.github/workflows/cf-worker.yml`), and CI never deploys.
+
+## Review marks and the report frame
+
+A tf-diff-viz report keeps review marks in `localStorage`. How the run page
+frames the report decides whether those marks last, and `REPORT_SANDBOX`
+chooses between two modes.
+
+**`strict` (default).** The report runs in a sandbox with an opaque origin
+(`sandbox="allow-scripts allow-modals allow-popups
+allow-popups-to-escape-sandbox"`, and a `sandbox` directive in the report's
+own `Content-Security-Policy` header, so it applies even when the report is
+opened on its own). The report works fully, including filters, search,
+dialogs and links, but it cannot read or write anything of this site's
+origin. That covers the other reports, this site's storage and the worker's
+pages. It also means it cannot keep review marks: the report says *"This
+browser is not keeping these marks: they last until the page is closed."*
+
+**`same-origin`.** Adds `allow-same-origin`, so the report keeps review marks in
+this site's `localStorage`, shared by every report on the site and keyed by
+repository, commit and workspace as on GitHub Pages. In exchange, a report's
+script runs as this site. tf-diff-viz reports only run the one script their
+meta policy pins by hash, and plan values are escaped. But if someone with
+write access to the bucket uploads a different HTML file under a valid key, it
+could open and read other reports on the site. Browsers also log a console
+warning that a frame with both `allow-scripts` and `allow-same-origin` can
+leave its sandbox. Choose this mode if everyone who can write to the bucket is
+trusted as much as the people who read it.
+
+Either way, the worker's own pages run no script at all. Their policy is
+`default-src 'none'; style-src 'self'; img-src data:; frame-src 'self';
+frame-ancestors 'none'`, plus `base-uri` and `form-action 'none'`.
+
+## Security notes
+
+- **Untrusted input.** `run.json` and listing keys come from CI and are
+  treated as untrusted. Every key segment is checked against the layout
+  grammar. `run.json` must match its key (scope, commit, run, workspace,
+  `path`), have schema 1, integer counts and boolean flags, and be at most
+  16 KiB; otherwise it is skipped and the page says how many entries were
+  skipped. Labels are stripped of control and bidirectional characters and
+  shortened. Links are built only from validated fields. `runUrl` must be
+  plain `https` without credentials. PR and commit links are made only from a
+  well-formed `owner/repo`. Every value is HTML-escaped where it is inserted.
+- **No paths from the request reach the bucket unchecked.** The URL parser
+  resolves `..` and `%2e%2e` before the worker sees the path, and the result
+  must still match the grammar. A request outside it never touches R2.
+- **Stored metadata can't change headers.** The content type, cache policy
+  and security policy of a stored object are set by the worker. The object's
+  own `httpMetadata` is ignored.
+- **Caching.** Pages and errors are `no-store`. A report is `private,
+  max-age=86400, immutable` (its key never changes), except when its
+  `run.json` says it shows sensitive values unmasked, or when `run.json` is
+  missing. Those are `no-store`. A browser that already cached a report keeps
+  its copy for up to a day after Access signs the user out.
+- **Read-only by type.** The bucket binding is typed as `get`, `head` and
+  `list` only, so code that writes would not compile. A test checks that a
+  real `R2Bucket` fits that type.
+- **Headers on every response:** `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`;
+  pages also send `X-Frame-Options: DENY` and `Cross-Origin-Opener-Policy:
+  same-origin`.
+
+## Limits
+
+Each page makes a fixed maximum number of R2 calls, whatever the bucket holds
+(the table under *Pages*; constants in `src/limits.ts`). Anything that doesn't
+fit is paged, or the page says what it left out:
+
+- `/` merges the first 100 workspaces by name. With more, it says so, and the
+  workspace and pull request pages cover the rest.
+- `/pr/<n>` and `/manual` look at the first 5,000 keys of the scope, about
+  2,500 workspace reports. A larger scope says so, and the workspace pages
+  still show everything.
+- `/pr` and `/workspace` list up to 3,000 names.
+
+Cloudflare counts each R2 call as a subrequest. Workers Free allows 1,000
+subrequests to Cloudflare services per request, and Paid allows 10,000 by
+default, so the heaviest page (241) fits either plan. A Worker has at most six
+calls waiting for a response at once and queues the rest. With 100
+workspaces, the home page waits on about 17 rounds of `list`.
+
+R2 bills `list` as a Class A operation and `get`/`head` as Class B. A home
+page view with *W* workspaces costs about 1 + *W* Class A and 40 Class B
+operations. The other pages cost at most 5 Class A operations each. Parsed
+`run.json` files are cached in the worker's memory (2,000 per isolate; keys
+are immutable), so repeat views mostly cost list calls.
+
+## Local development
+
+```sh
+npm run seed                                   # placeholder reports in the local bucket
+node ../bin/tf-diff-viz.mjs ../fixtures/plan-mixed.json -o /tmp/report.html
+npm run seed -- /tmp/report.html               # or a real report for every run
+npm run dev                                    # http://localhost:8787
+```
+
+The seed script writes only to wrangler's local simulator under
+`.wrangler/state`. Access isn't involved locally. To try the token checks, set
+the two variables and send a header yourself.
+
+## What it does not do
+
+- No writes: no uploads, deletes or index rebuilds. The workflow owns the
+  bucket.
+- No Terraform: no plan, no apply, no state access, no locks.
+- No accounts or roles of its own. Who may look is decided by the Access
+  policy.
+- No search across plan contents. It never opens a plan; reports carry their
+  own search.
+- No client-side script on its pages, and no network requests from a report.

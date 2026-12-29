@@ -1,0 +1,7 @@
+node_modules/
+# `npm run build` (wrangler deploy --dry-run) output and wrangler's local state
+dist/
+.wrangler/
+# Local secrets for `wrangler dev`; never commit
+.dev.vars*
+.env*

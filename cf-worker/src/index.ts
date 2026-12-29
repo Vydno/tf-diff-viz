@@ -1,0 +1,164 @@
+/**
+ * tf-diff-viz runs: a read-only view over the reports the action uploads to
+ * R2. GET and HEAD only; the bucket is read with get, head and list.
+ *
+ *   /                                   recent runs, newest first
+ *   /pr, /workspace                     lists of pull requests and workspaces
+ *   /pr/<n>, /manual                    the runs of one scope (?sha= one commit)
+ *   /workspace/<slug>                   one workspace's history
+ *   /view/<scope>/<sha>/<run>/<slug>    a run's report, framed, with navigation
+ *   /runs/<scope>/<sha>/<run>/<slug>/   the stored report (and run.json), as is
+ */
+import { accessConfig, checkAccess, type AccessKeys, type Fetcher } from "./access";
+import type { Env } from "./env";
+import { DATA_CSP, headers, htmlResponse, sandboxMode, textResponse, withoutBody, type SandboxMode } from "./http";
+import { isSha, isSlug, parseRawPath, parseViewPath, prScope, runKey } from "./layout";
+import { serveRaw } from "./raw";
+import { MetaCache, parseHomeCursor, Store } from "./store";
+import { STYLESHEET, STYLESHEET_PATH } from "./style";
+import { homePage, messagePage, namesPage, scopePage, viewPage, workspacePage } from "./views";
+
+export interface HandlerDeps {
+  fetch: Fetcher;
+  now: () => number;
+  cache: MetaCache;
+  keyCaches?: Map<string, AccessKeys>;
+}
+
+const PAGE_NUMBER = /^[1-9][0-9]{0,4}$/;
+/** R2 cursors are opaque; accept printable ASCII of sane length and let R2 judge the rest. */
+const CURSOR = /^[\x21-\x7e]{1,1024}$/;
+
+function notFound(): Response {
+  return htmlResponse(messagePage("Not found", "There is nothing at this address."), 404);
+}
+
+function badRequest(message: string): Response {
+  return htmlResponse(messagePage("Bad request", message), 400);
+}
+
+async function route(request: Request, env: Env, deps: HandlerDeps, mode: SandboxMode): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const query = url.searchParams;
+  const store = new Store(env.BUCKET, deps.cache);
+  const now = deps.now();
+
+  if (path === STYLESHEET_PATH) {
+    return new Response(STYLESHEET, {
+      headers: headers({
+        "Content-Type": "text/css; charset=utf-8",
+        "Content-Security-Policy": DATA_CSP,
+        "Cache-Control": "private, max-age=31536000, immutable",
+      }),
+    });
+  }
+
+  if (path.startsWith("/runs/")) {
+    const raw = parseRawPath(path);
+    return raw ? serveRaw(request.method, raw, env.BUCKET, store, mode) : textResponse("Not found", 404);
+  }
+
+  if (path === "/") {
+    const afterParam = query.get("after");
+    const after = afterParam === null ? undefined : parseHomeCursor(afterParam);
+    if (afterParam !== null && !after) return badRequest("This page link is not valid.");
+    return htmlResponse(homePage(await store.home(after), now, after !== undefined));
+  }
+
+  if (path === "/pr" || path === "/pr/") {
+    const scopes = await store.scopes();
+    return htmlResponse(namesPage("prs", scopes.names, scopes.complete));
+  }
+
+  if (path === "/workspace" || path === "/workspace/") {
+    const slugs = await store.workspaceSlugs();
+    return htmlResponse(namesPage("workspaces", slugs.names, slugs.complete));
+  }
+
+  const scopeMatch = /^\/pr\/([^/]+)\/?$/.exec(path);
+  if (scopeMatch || path === "/manual" || path === "/manual/") {
+    const scope = scopeMatch ? prScope(scopeMatch[1]!) : "manual";
+    if (!scope) return notFound();
+    const sha = query.get("sha") ?? undefined;
+    const pageParam = query.get("page") ?? "1";
+    if ((sha !== undefined && !isSha(sha)) || !PAGE_NUMBER.test(pageParam)) return badRequest("This page link is not valid.");
+    const pageNumber = Number(pageParam);
+    return htmlResponse(scopePage(scope, sha, pageNumber, await store.scope(scope, sha, pageNumber), now));
+  }
+
+  const workspaceMatch = /^\/workspace\/([^/]+)\/?$/.exec(path);
+  if (workspaceMatch) {
+    const slug = workspaceMatch[1]!;
+    if (!isSlug(slug)) return notFound();
+    const cursor = query.get("cursor") ?? undefined;
+    if (cursor !== undefined && !CURSOR.test(cursor)) return badRequest("This page link is not valid.");
+    let data;
+    try {
+      data = await store.workspace(slug, cursor);
+    } catch (err) {
+      // An R2 cursor from an old or edited link is refused by R2 itself.
+      if (cursor !== undefined) return badRequest("This page link is not valid any more. Start again from the newest runs.");
+      throw err;
+    }
+    return htmlResponse(workspacePage(slug, data, now, cursor !== undefined));
+  }
+
+  const ref = parseViewPath(path);
+  if (ref) {
+    const [meta, hasReport, siblings, neighbours] = await Promise.all([
+      store.readMeta(runKey(ref, "run.json"), ref),
+      store.exists(runKey(ref, "index.html")),
+      store.siblings(ref),
+      store.neighbours(ref.slug, ref.run),
+    ]);
+    if (!hasReport && meta.status === "missing") return notFound();
+    return htmlResponse(viewPage({ ref, meta, hasReport, siblings, neighbours }, now, mode));
+  }
+
+  return notFound();
+}
+
+export function createHandler(overrides: Partial<HandlerDeps> = {}) {
+  const deps: HandlerDeps = {
+    fetch: (input, init) => fetch(input, init),
+    now: () => Date.now(),
+    cache: new MetaCache(),
+    ...overrides,
+  };
+
+  return async function handle(request: Request, env: Env): Promise<Response> {
+    const method = request.method;
+    if (method !== "GET" && method !== "HEAD") {
+      return textResponse("Method not allowed: this site is read-only.", 405, { Allow: "GET, HEAD" });
+    }
+
+    const access = await checkAccess(request, accessConfig(env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD), deps);
+    if (!access.ok) {
+      // A fixed reason, never the token or its claims.
+      console.warn(`access check failed: ${access.reason}`);
+      const text = access.status === 403 ? "Forbidden" : access.status === 503 ? "Cannot verify access right now" : "Access check is misconfigured";
+      return textResponse(text, access.status);
+    }
+
+    const mode = sandboxMode(env.REPORT_SANDBOX);
+    if (!mode) return textResponse('REPORT_SANDBOX must be "strict" or "same-origin"', 500);
+
+    let response: Response;
+    try {
+      response = await route(request, env, deps, mode);
+    } catch (err) {
+      console.error(`request failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 500));
+      response = htmlResponse(messagePage("Storage error", "The bucket could not be read. Try again in a moment."), 502);
+    }
+    return method === "HEAD" ? withoutBody(response) : response;
+  };
+}
+
+const handle = createHandler();
+
+export default {
+  fetch(request: Request, env: Env): Promise<Response> {
+    return handle(request, env);
+  },
+};
