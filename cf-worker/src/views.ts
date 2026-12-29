@@ -17,10 +17,10 @@ import {
   type Section,
 } from "./html";
 import { sandboxTokens, type SandboxMode } from "./http";
-import { rawPath, runKey, scopePath, viewPath, type RunRef } from "./layout";
+import { rawPath, runKey, scopePath, splitRun, viewPath, type RunRef } from "./layout";
 import { LIMITS } from "./limits";
 import { forgeLinks, type RunMeta } from "./meta";
-import type { HomePage, ListedNames, MetaResult, Neighbours, ScopePage, WorkspacePage } from "./store";
+import type { AttemptLeg, HomePage, ListedNames, MetaResult, Neighbours, ScopePage, WorkspacePage } from "./store";
 
 interface Group {
   scope: string;
@@ -29,10 +29,6 @@ interface Group {
   metas: RunMeta[];
   /** Workspaces of the run whose metadata is missing or unreadable. */
   unreadable: { slug: string; status: "missing" | "invalid" | "unread" }[];
-}
-
-function groupKey(ref: RunRef): string {
-  return `${ref.scope}/${ref.sha}/${ref.run}`;
 }
 
 function newest(metas: readonly RunMeta[]): RunMeta | undefined {
@@ -99,19 +95,14 @@ function skippedNote(count: number): Html {
 }
 
 export function homePage(data: HomePage, now: number, paged: boolean): string {
-  const groups = new Map<string, Group>();
-  let skipped = 0;
-  for (const { result } of data.entries) {
-    if (result.status !== "ok") {
-      skipped++;
-      continue;
+  const groups = data.runs.map(({ scope, sha, run, legs }) => {
+    const group: Group = { scope, sha, run, metas: [], unreadable: [] };
+    for (const { slug, result } of legs) {
+      if (result.status === "ok") group.metas.push(result.meta);
+      else group.unreadable.push({ slug, status: result.status });
     }
-    const m = result.meta;
-    const key = groupKey(m);
-    let g = groups.get(key);
-    if (!g) groups.set(key, (g = { scope: m.scope, sha: m.sha, run: m.run, metas: [], unreadable: [] }));
-    g.metas.push(m);
-  }
+    return group;
+  });
   const notes: Html[] = [];
   if (data.workspaces > data.merged) {
     notes.push(
@@ -120,9 +111,9 @@ export function homePage(data: HomePage, now: number, paged: boolean): string {
   }
   const body = main(html`<h1>Recent runs</h1>
 ${notes}
-${skippedNote(skipped)}
-${groups.size === 0 ? html`<p class="muted">${paged ? "No older runs." : "No runs yet. Reports appear here once the action uploads them."}</p>` : ""}
-${[...groups.values()].map((g) => runCard(g, now, true))}
+${skippedNote(data.skipped)}
+${groups.length === 0 ? html`<p class="muted">${data.next ? "No runs on this page." : paged ? "No older runs." : "No runs yet. Reports appear here once the action uploads them."}</p>` : ""}
+${groups.map((g) => runCard(g, now, true))}
 ${pager(paged ? "/" : undefined, data.next ? withQuery("/", { after: data.next }) : undefined)}`);
   return page({ title: "Recent runs", section: "runs", body });
 }
@@ -184,14 +175,8 @@ ${kind === "prs" && names.includes("manual") ? html`<p><a href="/manual">Manual 
 }
 
 export function workspacePage(slug: string, data: WorkspacePage, now: number, paged: boolean): string {
-  const label = data.entries.map((e) => e.result).find((r): r is { status: "ok"; meta: RunMeta } => r.status === "ok")?.meta.workspace ?? slug;
-  let skipped = 0;
-  const rows = data.entries.map(({ ref, result }) => {
-    if (result.status !== "ok") {
-      skipped++;
-      return html``;
-    }
-    const m = result.meta;
+  const label = data.metas[0]?.workspace ?? slug;
+  const rows = data.metas.map((m) => {
     return html`<tr>
 <td class="name"><a href="${viewPath(m)}">${scopeLabel(m.scope)} · ${m.sha.slice(0, 7)}</a></td>
 <td>${m.ref ? html`<span class="branch muted" title="${m.ref}">${m.ref}</span>` : ""}${m.actor ? html` <span class="muted">by ${m.actor}</span>` : ""}</td>
@@ -201,8 +186,8 @@ export function workspacePage(slug: string, data: WorkspacePage, now: number, pa
 </tr>`;
   });
   const body = main(html`<h1>${label}${label !== slug ? html` <span class="muted"><code>${slug}</code></span>` : ""}</h1>
-${skippedNote(skipped)}
-${data.entries.length === 0 ? html`<p class="muted">${paged ? "No older runs." : "No runs for this workspace."}</p>` : html`<div class="run"><table class="ws">${rows}</table></div>`}
+${skippedNote(data.skipped)}
+${rows.length === 0 ? html`<p class="muted">${data.next ? "No runs on this page." : paged ? "No older runs." : "No runs for this workspace."}</p>` : html`<div class="run"><table class="ws">${rows}</table></div>`}
 ${pager(paged ? `/workspace/${slug}` : undefined, data.next ? withQuery(`/workspace/${slug}`, { cursor: data.next }) : undefined)}`);
   return page({ title: label, section: "workspaces", body });
 }
@@ -213,12 +198,40 @@ export interface ViewData {
   hasReport: boolean;
   siblings: ListedNames;
   neighbours: Neighbours;
+  attempts: AttemptLeg[];
 }
 
 function neighbourLink(n: Neighbours["newer"], label: string, rel: string): Html {
-  if (!n || n.result.status !== "ok") return html``;
-  const m = n.result.meta;
-  return html`<a href="${viewPath(m)}" rel="${rel}" title="${m.createdMs !== undefined ? absoluteTime(m.createdMs) : m.run}">${label}</a>`;
+  if (!n) return html``;
+  return html`<a href="${viewPath(n)}" rel="${rel}" title="${n.createdMs !== undefined ? absoluteTime(n.createdMs) : n.run}">${label}</a>`;
+}
+
+/**
+ * Links to other attempts of the run: this workspace's pages, and the newest
+ * page of each workspace this attempt has none for. Only what is in the
+ * bucket: why an attempt has no page for a workspace is not recorded there.
+ */
+function attemptLinks(ref: RunRef, siblings: readonly string[], attempts: readonly AttemptLeg[]): Html {
+  const seen = new Set(siblings);
+  const links: Html[] = [];
+  for (const leg of attempts) {
+    const same = leg.slug === ref.slug;
+    if (!same && seen.has(leg.slug)) continue;
+    seen.add(leg.slug);
+    links.push(html` <a href="${viewPath({ ...ref, run: leg.run, slug: leg.slug })}">${same ? "" : `${leg.slug}, `}attempt ${leg.attempt}</a>`);
+  }
+  if (links.length === 0) return html``;
+  return html`<nav class="meta" aria-label="Other attempts of this run"><span>This is attempt ${splitRun(ref.run).attempt}. Also in this run:</span>${links}</nav>`;
+}
+
+/** A page asked for under an attempt that has none for the workspace, when another attempt does. */
+export function otherAttemptPage(ref: RunRef, attempts: readonly AttemptLeg[]): string {
+  const { id, attempt } = splitRun(ref.run);
+  const body = main(html`<h1>No report from attempt ${attempt}</h1>
+<p>Attempt ${attempt} of run ${id} has no report for <code>${ref.slug}</code>. Its job may not have been part of the re-run, or may have ended before the report. These attempts have one:</p>
+<ul>${attempts.map((leg) => html`<li><a href="${viewPath({ ...ref, run: leg.run })}">Attempt ${leg.attempt}</a></li>`)}</ul>
+<p><a href="/workspace/${ref.slug}">History of ${ref.slug}</a></p>`);
+  return page({ title: `No report from attempt ${attempt}`, body });
 }
 
 export function viewPage(data: ViewData, now: number, mode: SandboxMode): string {
@@ -259,6 +272,7 @@ ${
       )}</nav>`
     : ""
 }
+${attemptLinks(ref, tabs, data.attempts)}
 </div>
 ${
   data.hasReport

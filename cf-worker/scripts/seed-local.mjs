@@ -44,6 +44,7 @@ try {
       const dir = `runs/${scope}/${sha}/${run}/${slug}/`;
       const meta = {
         schema: 1,
+        version: "0.1.0",
         workspace: label,
         slug,
         scope,

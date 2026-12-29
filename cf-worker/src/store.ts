@@ -6,6 +6,7 @@
 import type { ListOptions, ReadOnlyBucket } from "./env";
 import {
   compareRunsNewestFirst,
+  epochMsToInv,
   isInv,
   isRun,
   isScope,
@@ -13,7 +14,9 @@ import {
   lastSegment,
   parseIndexKey,
   parseRunKey,
+  runKey,
   RUNS_PREFIX,
+  splitRun,
   WORKSPACE_INDEX_PREFIX,
   type IndexEntryRef,
   type RunRef,
@@ -55,8 +58,19 @@ export interface ListedNames {
   complete: boolean;
 }
 
+/** One run on the home page, with every workspace it has a page for. */
+export interface HomeRun {
+  scope: string;
+  sha: string;
+  run: string;
+  /** `unread` is a workspace beyond the page's read limit. */
+  legs: { slug: string; result: MetaResult | { status: "unread" } }[];
+}
+
 export interface HomePage {
-  entries: { ref: IndexEntryRef; result: MetaResult }[];
+  runs: HomeRun[];
+  /** Index entries that failed validation. */
+  skipped: number;
   workspaces: number;
   merged: number;
   /** The `after` value for the next page, when there is one. */
@@ -79,15 +93,25 @@ export interface ScopePage {
 }
 
 export interface WorkspacePage {
-  entries: { ref: IndexEntryRef; result: MetaResult }[];
+  /** The runs whose report is still in the bucket. */
+  metas: RunMeta[];
+  /** Index entries that failed validation. */
+  skipped: number;
   next: string | undefined;
 }
 
 export interface Neighbours {
-  newer?: { ref: IndexEntryRef; result: MetaResult };
-  older?: { ref: IndexEntryRef; result: MetaResult };
+  newer?: RunMeta;
+  older?: RunMeta;
   /** False when the search stopped at its limit, so a missing link proves nothing. */
   complete: boolean;
+}
+
+/** A page of the same run id under another attempt. */
+export interface AttemptLeg {
+  slug: string;
+  run: string;
+  attempt: number;
 }
 
 export class Store {
@@ -173,39 +197,139 @@ export class Store {
   }
 
   /**
-   * The newest index entries across workspaces. Each workspace's index lists
-   * newest first, so the newest `homeEntries` overall are among the newest
-   * `homeEntries` of each: one bounded list per workspace, then a merge.
-   * Entries are ordered by (inverted time, slug, key), a total order the
-   * listing can resume from exactly, so a page boundary between workspaces of
-   * the same run (which share a timestamp) drops nothing.
+   * The newest runs across workspaces, each whole. Every job of a run stamps
+   * its own `createdAt`, so the workspaces of one run sit at different places
+   * in the merged index, with other runs between them. A run therefore takes
+   * the place of its newest entry, and pages are cut between runs, in the
+   * order (inverted time of that entry, run).
+   *
+   * Each workspace's index lists newest first, so one bounded list per
+   * workspace and a merge give the next runs. What a run consists of comes
+   * from its directory under `runs/`, not from the merge: that finds the
+   * workspaces the merge did not reach, drops the ones whose pages have
+   * expired, and on a later page tells a run's older entries from a run that
+   * was not shown yet.
    */
   async home(after: HomeCursor | undefined): Promise<HomePage> {
     const want = LIMITS.homeEntries;
     const slugs = await this.workspaceSlugs(1);
     const merged = slugs.names.slice(0, LIMITS.homeWorkspaces);
-    let more = false;
+    /** The oldest time every cut-off listing reached; what is older may be missing entries. */
+    let horizon: string | undefined;
+    let cut = false;
     const perWorkspace = await Promise.all(
       merged.map(async (slug) => {
         const prefix = `${WORKSPACE_INDEX_PREFIX}${slug}/`;
-        const startAfter = homeStartAfter(prefix, slug, after);
-        const options: ListOptions = startAfter === undefined ? { prefix } : { prefix, startAfter };
-        const listed = await this.listKeys(options, want, 2);
-        if (listed.more) more = true;
-        return listed.keys.map(parseIndexKey).filter((e): e is IndexEntryRef => e !== undefined && e.slug === slug);
+        // `<inv>` alone sorts before every entry with that time.
+        const listed = await this.listKeys(after ? { prefix, startAfter: `${prefix}${after.inv}` } : { prefix }, want, 2);
+        const refs = listed.keys.map(parseIndexKey).filter((e): e is IndexEntryRef => e !== undefined && e.slug === slug);
+        const last = refs[refs.length - 1];
+        if (listed.more) cut = true;
+        if (listed.more && last && (horizon === undefined || last.inv < horizon)) horizon = last.inv;
+        return refs;
       }),
     );
-    const all = perWorkspace.flat().sort(compareEntries);
-    const page = all.slice(0, want);
-    if (all.length > want) more = true;
-    const entries = await Promise.all(page.map(async (ref) => ({ ref, result: await this.readIndexEntry(ref) })));
+
+    // The newest entry of each workspace of each run, and where the run sorts.
+    const candidates = new Map<string, HomeCandidate>();
+    for (const entry of perWorkspace.flat()) {
+      let c = candidates.get(entry.run);
+      if (!c) candidates.set(entry.run, (c = { run: entry.run, inv: entry.inv, entries: new Map() }));
+      if (entry.inv < c.inv) c.inv = entry.inv;
+      const known = c.entries.get(entry.slug);
+      if (!known || entry.inv < known.inv) c.entries.set(entry.slug, entry);
+    }
+    const ordered = [...candidates.values()].filter((c) => !after || comparePlaces(c, after) > 0).sort(comparePlaces);
+    // Past the horizon a listing not read to its end could still hold a newer run.
+    const sure = horizon === undefined ? ordered : ordered.filter((c) => c.inv < horizon!);
+    const usable = sure.length > 0 ? sure : ordered;
+
+    const page: HomeCandidate[] = [];
+    let reads = 0;
+    for (const c of usable) {
+      if (page.length > 0 && reads + c.entries.size > want) break;
+      page.push(c);
+      reads += c.entries.size;
+    }
+
+    let skipped = 0;
+    const found = await Promise.all(
+      page.map(async (c) => {
+        const metas: RunMeta[] = [];
+        for (const result of await Promise.all([...c.entries.values()].map((ref) => this.readIndexEntry(ref)))) {
+          if (result.status === "ok") metas.push(result.meta);
+          else if (result.status === "invalid") skipped++;
+        }
+        // One place, unless a workflow planned several commits or pull requests.
+        const places = new Map(metas.map((m) => [`${m.scope}/${m.sha}`, m]));
+        return Promise.all(
+          [...places.values()].map(async ({ scope, sha, run }) => ({
+            scope,
+            sha,
+            run,
+            metas: new Map(metas.filter((m) => m.scope === scope && m.sha === sha).map((m) => [m.slug, m])),
+            present: await this.listNames(`${RUNS_PREFIX}${scope}/${sha}/${run}/`, 1),
+          })),
+        );
+      }),
+    );
+
+    const mergedSlugs = new Set(merged);
+    let budget = LIMITS.homeExtraReads;
+    const runs = await Promise.all(
+      found.map(async (places) => {
+        const resolved = await Promise.all(
+          places.map(async ({ scope, sha, run, metas, present }): Promise<HomeRun> => {
+            const names = new Set(present.names.filter(isSlug));
+            // A listing cut short says nothing about the workspaces it left out.
+            if (!present.complete) for (const slug of metas.keys()) names.add(slug);
+            // Merged workspaces first: they decide whether the run was shown already.
+            const extra = [...names].filter((s) => !metas.has(s)).sort((a, b) => Number(mergedSlugs.has(b)) - Number(mergedSlugs.has(a)));
+            const reading = new Set(extra.slice(0, Math.max(0, budget)));
+            budget -= reading.size;
+            const legs = await Promise.all(
+              [...names].sort().map(async (slug): Promise<HomeRun["legs"][number]> => {
+                const meta = metas.get(slug);
+                if (meta) return { slug, result: { status: "ok", meta } };
+                if (!reading.has(slug)) return { slug, result: { status: "unread" } };
+                const ref = { scope, sha, run, slug };
+                return { slug, result: await this.readMeta(runKey(ref, "run.json"), ref) };
+              }),
+            );
+            return { scope, sha, run, legs };
+          }),
+        );
+        if (after && (await this.shownBefore(resolved, after, mergedSlugs))) return [];
+        return resolved.filter((r) => r.legs.length > 0);
+      }),
+    );
+
     const last = page[page.length - 1];
+    const more = cut || page.length < ordered.length;
     return {
-      entries,
+      runs: runs.flat(),
+      skipped,
       workspaces: slugs.names.length,
       merged: merged.length,
       next: more && last ? formatHomeCursor(last) : undefined,
     };
+  }
+
+  /**
+   * Whether an earlier home page showed this run: another merged workspace of
+   * it has an index entry above the cursor. The entry itself is looked up,
+   * since without it (expired, never uploaded) no page had put the run there.
+   */
+  private async shownBefore(places: readonly HomeRun[], after: HomeCursor, merged: ReadonlySet<string>): Promise<boolean> {
+    for (const { run, legs } of places) {
+      for (const { slug, result } of legs) {
+        if (result.status !== "ok" || result.meta.createdMs === undefined || !merged.has(slug)) continue;
+        const inv = epochMsToInv(result.meta.createdMs);
+        if (inv === undefined || comparePlaces({ inv, run }, after) > 0) continue;
+        if (await this.exists(`${WORKSPACE_INDEX_PREFIX}${slug}/${inv}-${run}.json`)) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -260,6 +384,16 @@ export class Store {
     return { runs: withResults, commits: [...commits.values()], pages: Math.max(1, pages.length), complete: !listed.more };
   }
 
+  /**
+   * The run an index entry points to, or undefined when its report is gone:
+   * `index/` can outlive `runs/`, and a link to nothing helps nobody.
+   */
+  private async liveIndexEntry(ref: IndexEntryRef): Promise<RunMeta | "invalid" | undefined> {
+    const result = await this.readIndexEntry(ref);
+    if (result.status !== "ok") return result.status === "invalid" ? "invalid" : undefined;
+    return (await this.exists(runKey(result.meta, "index.html"))) ? result.meta : undefined;
+  }
+
   /** One page of a workspace's history, newest first, with an R2 cursor for the next. */
   async workspace(slug: string, cursor: string | undefined): Promise<WorkspacePage> {
     const prefix = `${WORKSPACE_INDEX_PREFIX}${slug}/`;
@@ -268,14 +402,35 @@ export class Store {
     const refs = listing.objects
       .map((o) => parseIndexKey(o.key))
       .filter((e): e is IndexEntryRef => e !== undefined && e.slug === slug);
-    const entries = await Promise.all(refs.map(async (ref) => ({ ref, result: await this.readIndexEntry(ref) })));
-    return { entries, next: listing.truncated ? listing.cursor : undefined };
+    const entries = await Promise.all(refs.map((ref) => this.liveIndexEntry(ref)));
+    return {
+      metas: entries.filter((e): e is RunMeta => e !== undefined && e !== "invalid"),
+      skipped: entries.filter((e) => e === "invalid").length,
+      next: listing.truncated ? listing.cursor : undefined,
+    };
   }
 
   /** The workspaces of the same run. */
   async siblings(ref: RunRef): Promise<ListedNames> {
     const listed = await this.listNames(`${RUNS_PREFIX}${ref.scope}/${ref.sha}/${ref.run}/`, 1);
     return { names: listed.names.filter(isSlug).sort(), complete: listed.complete };
+  }
+
+  /**
+   * Pages of the same run id under other attempts, newest attempt first.
+   * "Re-run failed jobs" raises the attempt of the whole run but runs only
+   * the failed jobs, so the pages of the others stay under an earlier one.
+   */
+  async otherAttempts(ref: RunRef): Promise<AttemptLeg[]> {
+    const { id } = splitRun(ref.run);
+    const listed = await this.listKeys({ prefix: `${RUNS_PREFIX}${ref.scope}/${ref.sha}/${id}-` }, 1000, 1);
+    const legs: AttemptLeg[] = [];
+    for (const key of listed.keys) {
+      const other = parseRunKey(key);
+      if (!other || other.file !== "index.html" || other.run === ref.run) continue;
+      legs.push({ slug: other.slug, run: other.run, attempt: splitRun(other.run).attempt });
+    }
+    return legs.sort((a, b) => b.attempt - a.attempt || (a.slug < b.slug ? -1 : 1));
   }
 
   /**
@@ -314,7 +469,8 @@ export class Store {
     }
     const read = async (key: string | undefined) => {
       const ref = key === undefined ? undefined : parseIndexKey(key);
-      return ref ? { ref, result: await this.readIndexEntry(ref) } : undefined;
+      const live = ref ? await this.liveIndexEntry(ref) : undefined;
+      return live === "invalid" ? undefined : live;
     };
     const [newer, older] = await Promise.all([read(newerKey), read(olderKey)]);
     return { newer, older, complete: ended || olderKey !== undefined };
@@ -325,41 +481,33 @@ function scopeOrder(scope: string): number {
   return scope === "manual" ? Number.MAX_SAFE_INTEGER : Number(scope.slice(3));
 }
 
-/** Newest first: smaller inverted timestamp, then slug, then key (the listing order within a workspace). */
-function compareEntries(a: IndexEntryRef, b: IndexEntryRef): number {
-  if (a.inv !== b.inv) return a.inv < b.inv ? -1 : 1;
-  if (a.slug !== b.slug) return a.slug < b.slug ? -1 : 1;
-  return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-}
-
-/** Where the home page continues: the last entry shown, written `<inv>~<run>~<slug>`. */
+/** Where a run stands on the home page: the inverted time of its newest entry, then its name. */
 export interface HomeCursor {
   inv: string;
   run: string;
-  slug: string;
 }
 
-export function formatHomeCursor(entry: IndexEntryRef): string {
-  return `${entry.inv}~${entry.run}~${entry.slug}`;
+interface HomeCandidate extends HomeCursor {
+  /** The run's newest entry per workspace. */
+  entries: Map<string, IndexEntryRef>;
+}
+
+/** Newest first. The run settles ties, so the order is total. */
+function comparePlaces(a: HomeCursor, b: HomeCursor): number {
+  if (a.inv !== b.inv) return a.inv < b.inv ? -1 : 1;
+  return a.run < b.run ? -1 : a.run > b.run ? 1 : 0;
+}
+
+/** Where the home page continues: the last run considered, written `<inv>~<run>`. */
+export function formatHomeCursor(place: HomeCursor): string {
+  return `${place.inv}~${place.run}`;
 }
 
 export function parseHomeCursor(value: string): HomeCursor | undefined {
   const parts = value.split("~");
-  if (parts.length !== 3) return undefined;
-  const [inv, run, slug] = parts as [string, string, string];
-  return isInv(inv) && isRun(run) && isSlug(slug) ? { inv, run, slug } : undefined;
-}
-
-/**
- * Where a workspace's listing resumes after `after` in the merge order.
- * Index keys are `<inv>-<run>.json` and "." sorts after "-", so `<inv>.` is
- * past every entry with that timestamp, while `<inv>` comes before all of them.
- */
-function homeStartAfter(prefix: string, slug: string, after: HomeCursor | undefined): string | undefined {
-  if (!after) return undefined;
-  if (slug < after.slug) return `${prefix}${after.inv}.`;
-  if (slug > after.slug) return `${prefix}${after.inv}`;
-  return `${prefix}${after.inv}-${after.run}.json`;
+  if (parts.length !== 2) return undefined;
+  const [inv, run] = parts as [string, string];
+  return isInv(inv) && isRun(run) ? { inv, run } : undefined;
 }
 
 /** Split runs into pages of at most `scopePageRuns` runs and `scopePageReads` reads (one run at least). */

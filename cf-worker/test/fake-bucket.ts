@@ -139,6 +139,7 @@ export function runJson(spec: RunSpec): Record<string, unknown> {
   const pr = spec.scope.startsWith("pr-") ? Number(spec.scope.slice(3)) : null;
   return {
     schema: 1,
+    version: "0.1.0",
     workspace: spec.workspace ?? `infra/${spec.slug}`,
     slug: spec.slug,
     scope: spec.scope,
