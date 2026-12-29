@@ -330,6 +330,8 @@ are in [docs/hosting.md](docs/hosting.md).
   pull requests, blocking merges
 - [`examples/`](examples) — runnable workflows, including the fork-safe
   `workflow_run` split
+- [`examples/plans/`](examples/plans) — example plans to try the report on,
+  with the terraform configurations they come from
 
 ## Compatibility
 
