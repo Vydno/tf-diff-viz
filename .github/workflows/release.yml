@@ -89,7 +89,7 @@ jobs:
           name: release
           path: release-out
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30 # the longest a run waits for approval
 
   # Before the tag exists, so that an action that does not run never gets one.
   try-commit:
@@ -112,6 +112,10 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PRERELEASE: ${{ needs.build.outputs.prerelease }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@v8
         with:
           name: release
@@ -137,10 +141,7 @@ jobs:
 
       - name: GitHub holds every asset, byte for byte
         run: |
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
-            --jq '.assets[] | select(.name != "SHA256SUMS") | (.digest | ltrimstr("sha256:")) + "  " + .name' \
-            | LC_ALL=C sort > uploaded.txt
-          LC_ALL=C sort release-out/assets/SHA256SUMS | diff - uploaded.txt
+          node scripts/release-verify.mjs --tag "$TAG" --commit "$GITHUB_SHA" --assets release-out/assets
           url=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
           echo "Draft of $TAG: $url" >> "$GITHUB_STEP_SUMMARY"
 
@@ -157,16 +158,35 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       LATEST: ${{ needs.build.outputs.latest }}
     steps:
-      # Publishing a draft creates its tag at the draft's target.
-      - run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$LATEST"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: The tag is at the commit that was checked
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release-out
+
+      # The draft may have waited for days, and anyone with write access could
+      # change it. This compares it with this run's own files, not with a list
+      # that is part of the draft.
+      - name: The draft is still what this run built
+        id: verify
+        run: node scripts/release-verify.mjs --tag "$TAG" --commit "$GITHUB_SHA" --assets release-out/assets >> "$GITHUB_OUTPUT"
+
+      # By id, so that it is the draft just checked. Publishing creates the tag
+      # at the target. Skipped when a failed job is run again after publishing.
+      - name: Publish it
+        if: steps.verify.outputs.draft == 'true'
+        env:
+          ID: ${{ steps.verify.outputs.id }}
         run: |
-          at=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)
-          if [ "$at" != "$GITHUB_SHA" ]; then
-            echo "::error::$TAG is at $at, not at $GITHUB_SHA."
-            exit 1
-          fi
+          gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" \
+            -F draft=false -f target_commitish="$GITHUB_SHA" -f make_latest="$LATEST"
+
+      # For the moment between the two steps above. v1 has not moved yet.
+      - name: What was published is what this run built
+        run: node scripts/release-verify.mjs --published --tag "$TAG" --commit "$GITHUB_SHA" --assets release-out/assets
 
   try-tag:
     name: use the actions at the tag

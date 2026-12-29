@@ -151,7 +151,7 @@ const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8"
 const read = (file) => readFileSync(join(ROOT, file), "utf8");
 
 /** Asked of the remote: a clone may lack tags, or hold some that were never pushed. */
-const remoteTags = () => parseRemoteTags(git("ls-remote", "--tags", "origin"));
+export const remoteTags = () => parseRemoteTags(git("ls-remote", "--tags", "origin"));
 
 function isOnMain(commit) {
   try {

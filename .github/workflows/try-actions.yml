@@ -11,7 +11,7 @@ on:
   workflow_call:
     inputs:
       ref:
-        description: "Tag or commit to take the actions from"
+        description: "Tag or full commit SHA to take the actions from"
         required: true
         type: string
       sha:
@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Tag or commit to take the actions from, such as v1"
+        description: "Tag, such as v1, or full commit SHA to take the actions from"
         required: true
         type: string
 
@@ -42,18 +42,37 @@ jobs:
           REF: ${{ inputs.ref }}
           SHA: ${{ inputs.sha }}
         run: |
-          if [[ ! "$REF" =~ ^[0-9A-Za-z][0-9A-Za-z.-]*$ ]]; then
-            echo "::error::The ref has to be a tag or a commit."
+          if [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+            at=$REF
+          elif [[ "$REF" =~ ^[0-9A-Za-z][0-9A-Za-z.-]*$ ]]; then
+            # Asked for as a tag, so that a branch of that name is not taken.
+            # What a runner takes then is not ours to say, so there must be none.
+            branch=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$REF" --jq '.[].ref | select(. == "refs/heads/" + env.REF)')
+            if [ -n "$branch" ]; then
+              echo "::error::There is a branch called $REF as well as a tag. Rename the branch."
+              exit 1
+            fi
+            object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$REF" --jq '.object | .type + " " + .sha')
+            while [ "${object% *}" = "tag" ]; do # annotated
+              object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/${object#* }" --jq '.object | .type + " " + .sha')
+            done
+            if [ "${object% *}" != "commit" ]; then
+              echo "::error::$REF is not the tag of a commit."
+              exit 1
+            fi
+            at=${object#* }
+          else
+            echo "::error::The ref has to be a tag or a full commit SHA."
             exit 1
           fi
-          at=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
           echo "$REF is $at"
           if [ -n "$SHA" ] && [ "$at" != "$SHA" ]; then
             echo "::error::$REF resolves to $at, not to $SHA."
             exit 1
           fi
+          # By commit: the tag could move after the check.
           mkdir released
-          gh api "repos/$GITHUB_REPOSITORY/tarball/$REF" > "$RUNNER_TEMP/released.tar.gz"
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$at" > "$RUNNER_TEMP/released.tar.gz"
           tar -xzf "$RUNNER_TEMP/released.tar.gz" -C released --strip-components=1
 
       - name: Write a workspace map

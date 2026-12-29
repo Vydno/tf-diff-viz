@@ -65,8 +65,8 @@ GitHub does not let the workflow's token make a release of such a commit.
 | --- | --- | --- |
 | build | read | The tag is a version, equal to the one in `package.json`, `package-lock.json` and `tf-diff-viz --version`, and is not taken; the changelog has a section; the commit is on `main` (not asked of a pre-release). Types, tests, and a rebuild that changes no file. Builds the assets. |
 | try-commit | read | Runs the three actions from the commit. |
-| draft | write | Creates the draft and compares GitHub's hash of every asset with `SHA256SUMS`. A dry run ends here. |
-| publish | write | After approval, publishes the draft, which creates the tag. |
+| draft | write | Creates the draft and compares GitHub's hash of every asset with the files the run built. A dry run ends here. |
+| publish | write | After approval, compares the draft with the files the run built again, and its target and tag with the commit. Publishes it, which creates the tag, and compares once more. |
 | try-tag | read | Runs the three actions from the tag. |
 | major | write | Moves the major tag, if it should move. |
 | try-major | read | Runs the three actions from the major tag. |
@@ -81,10 +81,11 @@ there. Hence the check that a rebuild changes nothing, and never add
 `export-ignore` for those files.
 
 `uses:` takes no expression, so a workflow cannot name a tag it has just made. The
-*try* jobs (`.github/workflows/try-actions.yml`) download the archive of the ref
-from GitHub, check which commit it is, and run the actions from it on a fixture. A
-draft has no tag, so there they use the commit. To try any ref by hand, run the
-*try-actions* workflow.
+*try* jobs (`.github/workflows/try-actions.yml`) find the
+commit of the tag, download its archive from GitHub, and run the actions from it on
+a fixture. They fail if a branch has the same name as the tag. A
+draft has no tag, so there they use the commit. To try any
+tag or full commit SHA by hand, run the *try-actions* workflow.
 
 ### When the major tag moves
 
@@ -123,6 +124,32 @@ Do not repair the version. Put `v1` back, then release the next one.
 3. Fix it on `main` and release `v1.1.1`. That moves `v1` forward again.
 
 If the run failed at *try-tag*, `v1` has not moved, so start at step 2.
+
+### If the release was tampered with
+
+The *publish* job compares the release with the files its own run built. Do not
+edit the assets of a draft: that fails it too. Its log names every difference.
+
+- **Failed before publishing** (*The draft is still what this run built*): nothing
+  is public. Find out who changed the draft or made the tag, delete the draft, and
+  run the workflow again. If somebody made the tag at another commit, the version is
+  taken: release the next one.
+- **Failed after publishing** (*What was published is what this run built*): the
+  release is public with something this run did not build, and `v1` has not moved.
+  If the log shows only a failed request, run the failed job again: it compares and
+  does not publish twice. Otherwise hide the release at once, keeping it as evidence:
+
+  ```bash
+  gh release edit v1.1.0 --draft
+  gh release edit v1.0.0 --latest   # the last good one, if there is one
+  ```
+
+  The tag stays, and the version is not used again. Find out who changed it, take
+  away their access or token, and release the next version.
+
+The comparison ends with the run. Someone with write access can still replace an
+asset later; the hashes to check against are in the run's `release` artifact, which
+is kept for 30 days, and a rebuild of the tag gives the same ones.
 
 **Never move or delete a published full version**, such as `v1.1.0`, and never
 release other content under its number. People pin it because it does not change,

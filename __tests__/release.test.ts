@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
 import * as assets from "../scripts/release-assets.mjs";
 import { renderShowcase } from "../scripts/render-showcase";
 // @ts-expect-error plain JavaScript, without types
+import * as verify from "../scripts/release-verify.mjs";
+// @ts-expect-error plain JavaScript, without types
 import * as release from "../scripts/release-version.mjs";
 import { renderPlan } from "../src/browser/main";
 import { SKINS } from "../src/core/render/skins";
@@ -136,6 +138,45 @@ describe("releaseProblems", () => {
 describe("the command line", () => {
   it.each([["check"], ["check", "--tag", "v1.0.0$(id)"], ["major", "--tag", "v1"], ["publish", "--tag", "v1.0.0"]])("refuses %j %j %j", (...args) => {
     expect(() => execFileSync(process.execPath, [join(ROOT, "scripts", "release-version.mjs"), ...args], { stdio: "pipe" })).toThrow();
+  });
+});
+
+describe("releaseMismatches", () => {
+  const built = new Map([["a.html", "sha256:1"], ["SHA256SUMS", "sha256:2"]]);
+  const uploaded = [{ name: "SHA256SUMS", digest: "sha256:2" }, { name: "a.html", digest: "sha256:1" }];
+  const draft = { id: 1, draft: true, target_commitish: A };
+  const good = { tag: "v1.0.0", commit: A, releases: [draft], uploaded, built, tags: new Map() };
+  const mismatches = (change: object) => (verify.releaseMismatches({ ...good, ...change }) as string[]).join("\n");
+  const released = { releases: [{ ...draft, draft: false }], published: true };
+
+  it("finds none in a draft, or a release, of this run", () => {
+    expect(mismatches({})).toBe("");
+    expect(mismatches({ tags: new Map([["v1.0.0", A]]) })).toBe("");
+    expect(mismatches({ ...released, tags: new Map([["v1.0.0", A]]) })).toBe("");
+  });
+
+  it.each<[string, object, RegExp]>([
+    ["a replaced asset", { uploaded: [uploaded[0], { name: "a.html", digest: "sha256:9" }] }, /^a\.html has sha256:9/],
+    ["replaced checksums", { uploaded: [{ name: "SHA256SUMS", digest: "sha256:9" }, uploaded[1]] }, /^SHA256SUMS has/],
+    ["an asset GitHub has no digest of", { uploaded: [uploaded[0], { name: "a.html", digest: null }] }, /no digest/],
+    ["an added asset", { uploaded: [...uploaded, { name: "x.exe", digest: "sha256:3" }] }, /^x\.exe was not built/],
+    ["a removed asset", { uploaded: [uploaded[0]] }, /^a\.html is missing/],
+    ["nothing built", { uploaded: [], built: new Map() }, /nothing to compare/],
+    ["another target", { releases: [{ ...draft, target_commitish: "main" }] }, /^The draft is for main/],
+    ["a tag somewhere else", { tags: new Map([["v1.0.0", B]]) }, /^The tag v1\.0\.0 is at b+/],
+    ["no release", { releases: [] }, /^There are 0/],
+    ["a second draft", { releases: [draft, { ...draft, id: 2 }] }, /^There are 2/],
+    ["a draft that should be public", { published: true }, /still a draft/],
+    ["a release without its tag", released, /is missing, not at/],
+    ["a release with its tag elsewhere", { ...released, tags: new Map([["v1.0.0", B]]) }, /is at b+, not at/],
+  ])("finds %s", (_, change, message) => {
+    expect(mismatches(change)).toMatch(message);
+  });
+
+  it("reads the digests of every file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tfdv-release-verify-"));
+    writeFileSync(join(dir, "a"), "abc");
+    expect([...verify.localDigests(dir)]).toEqual([["a", "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"]]);
   });
 });
 
