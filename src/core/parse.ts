@@ -101,12 +101,8 @@ export interface ParseOptions {
   now?: () => Date;
 }
 
-export class PlanParseError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "PlanParseError";
-  }
-}
+/** Leaves `name` as "Error": the report action logs the stack, which starts with it. */
+export class PlanParseError extends Error {}
 
 export function classifyActions(actions: readonly string[] | undefined): {
   action: ChangeAction;

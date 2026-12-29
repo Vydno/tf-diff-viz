@@ -88,7 +88,10 @@ export function renderPlan(plan: string, options: RenderPlanOptions = {}): strin
   try {
     return render(plan, theme, options);
   } catch (error) {
-    throw documented(error);
+    const thrown = documented(error);
+    // A worker can pass on the name, not the class, which leaves it unset (parse.ts).
+    if (thrown instanceof PlanParseError) thrown.name = "PlanParseError";
+    throw thrown;
   }
 }
 
