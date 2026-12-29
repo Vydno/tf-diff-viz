@@ -1,0 +1,71 @@
+# The role the workflow uploads with. GitHub proves which repository a job runs
+# in through OIDC, so there is no long-lived AWS key to store or rotate.
+
+resource "aws_iam_openid_connect_provider" "github" {
+  count = var.github_oidc_provider_arn == null ? 1 : 0
+
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+}
+
+locals {
+  oidc_provider_arn = coalesce(var.github_oidc_provider_arn, one(aws_iam_openid_connect_provider.github[*].arn))
+}
+
+data "aws_iam_policy_document" "trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [local.oidc_provider_arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    # Only pull request runs of this one repository. GitHub gives a run from a
+    # fork no OIDC token, so forks cannot reach the role.
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repository}:pull_request"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "upload" {
+  statement {
+    sid       = "WriteReports"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.reports.arn}/runs/*", "${aws_s3_bucket.reports.arn}/index/*"]
+  }
+
+  # A presigned link carries the rights of whoever signed it, so a role that
+  # signs links to reports must be able to read them.
+  dynamic "statement" {
+    for_each = var.presigned_link_hours > 0 ? [1] : []
+
+    content {
+      sid       = "ReadReportsToSignLinks"
+      actions   = ["s3:GetObject"]
+      resources = ["${aws_s3_bucket.reports.arn}/runs/*"]
+    }
+  }
+}
+
+resource "aws_iam_role" "upload" {
+  name                 = "${substr(var.bucket_name, 0, 57)}-upload" # at most 64 characters
+  description          = "Uploads tf-diff-viz reports from ${var.github_repository}"
+  assume_role_policy   = data.aws_iam_policy_document.trust.json
+  max_session_duration = max(1, var.presigned_link_hours) * 3600
+}
+
+resource "aws_iam_role_policy" "upload" {
+  name   = "upload-reports"
+  role   = aws_iam_role.upload.id
+  policy = data.aws_iam_policy_document.upload.json
+}

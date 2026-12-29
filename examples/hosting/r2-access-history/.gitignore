@@ -1,0 +1,8 @@
+# The state holds the upload token: keep it in an encrypted remote backend,
+# never in git. Do commit .terraform.lock.hcl.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
