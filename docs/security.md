@@ -137,9 +137,22 @@ can read it can read them:
   artifact**, and never publish them to GitHub Pages or any public host. Upload
   `tf-diff-viz.json` on its own; it is masked.
 - **Whatever else is in `site-dir`.** The whole directory is published. The
-  action refuses one with anything beside its own tree, and does not write
-  through symbolic links, but keep it out of the checkout all the same; see
-  [site-layout.md](site-layout.md#what-may-be-in-site-dir).
+  action walks all of it and refuses anything that is not this run's own tree,
+  symbolic links above all
+  ([site-layout.md](site-layout.md#what-may-be-in-site-dir)). A pull request
+  cannot commit files that pass, since their path would hold the hash of the
+  commit they are in. Two things remain:
+  - **Code that runs in the same job.** An earlier step, a terraform provider
+    or a process either left running can write a page with a matching record,
+    replace the HTML of a page already written, or swap a file or directory for
+    a link after the action looked and before it or the sync uses it. The
+    action looks again right before it writes, and creates each page only
+    where no file or link is, but that narrows the gap and does not close it.
+    Do not run code you do not trust in the job that publishes, or before the
+    sync.
+  - **What is added after the last call.** The action does not see it. Keep
+    the sync right after the report step, with `--no-follow-symlinks`, and keep
+    the directory out of the checkout.
 - **Pull requests from forks.** Never turn the flag on for a run that plans a
   fork's code. That code decides what the plan contains, and the artifacts of
   the untrusted run are exactly what the

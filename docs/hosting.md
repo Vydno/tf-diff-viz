@@ -194,9 +194,11 @@ policy.
 
 The step uploads everything in `site-dir`, whoever put it there. Keep it under
 `runner.temp`, which is empty when a job starts. A directory in the checkout
-can hold files the pull request committed. The action refuses a directory
-with anything beside `runs/` and `index/` in it, and does not write through a
-symbolic link, but it does not look for files planted inside those two.
+can hold files the pull request committed. The action walks the whole
+directory and refuses it if it holds anything but this run's own pages, or any
+symbolic link ([details](site-layout.md#what-may-be-in-site-dir)). It cannot see
+what is added after it, so keep this step right behind it, and keep
+`--no-follow-symlinks`.
 
 On an event that does not carry the pull request (`issue_comment`,
 `workflow_run`, `workflow_dispatch`), give the report action `head-sha`, and

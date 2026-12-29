@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { branchName, invertedTime, runRecord, siteFiles, siteLocation, SiteLayoutError, type SiteContext } from "../src/core/site";
+import { branchName, invertedTime, layoutKind, readRunRecord, recordJson, runRecord, siteFiles, siteLocation, SiteLayoutError, type SiteContext } from "../src/core/site";
 import { emptyCounts } from "../src/core/types";
 import { assignWorkspaceUrls, workspaceUrlTemplate } from "../src/core/validate";
 import type { WorkspaceReport } from "../src/core/types";
@@ -157,6 +157,48 @@ describe("run.json", () => {
     expect(files[0]!.content).toBe("<!doctype html>");
     expect(files[1]!.content).toBe(`${JSON.stringify(record, null, 2)}\n`);
     expect(files[2]!.content).toBe(files[1]!.content);
+  });
+});
+
+describe("reading a tree back", () => {
+  const location = siteLocation(CONTEXT);
+  const input = {
+    workspace: "prod",
+    ref: "",
+    actor: "",
+    repository: "acme/infra",
+    runUrl: "",
+    createdAt: "2026-12-17T09:30:00.000Z",
+    counts: { ...emptyCounts(), create: 2, read: 4 },
+    sensitive: false,
+  };
+
+  it("knows a record it wrote, resources only forgotten among them", () => {
+    for (const counts of [input.counts, emptyCounts(), { ...emptyCounts(), forget: 3 }]) {
+      const record = runRecord(location, { ...input, counts });
+      expect(readRunRecord(location, recordJson(record))).toEqual(record);
+    }
+  });
+
+  it("does not know one from elsewhere, or with a total its counts are above", () => {
+    const record = runRecord(location, input);
+    expect(readRunRecord(siteLocation({ ...CONTEXT, slug: "other" }), recordJson(record))).toBeUndefined();
+    expect(readRunRecord(location, recordJson({ ...record, counts: { ...record.counts, total: 1 } }))).toBeUndefined();
+    expect(readRunRecord(location, recordJson({ ...record, createdAt: "yesterday" }))).toBeUndefined();
+    expect(readRunRecord(location, JSON.stringify(record))).toBeUndefined();
+    for (const text of ["", "null", "[]", "{"]) expect(readRunRecord(location, text)).toBeUndefined();
+  });
+
+  it("has a place for every file it writes and the directories above them, and for no other", () => {
+    for (const { path } of siteFiles(location, runRecord(location, input), "")) {
+      const parts = path.split("/");
+      expect(layoutKind(location, path)).toBe("file");
+      for (let i = 1; i < parts.length; i++) expect(layoutKind(location, parts.slice(0, i).join("/"))).toBe("directory");
+    }
+    expect(layoutKind(location, `runs/pr-12/${SHA}/4242-2/another`)).toBe("directory");
+    for (const path of ["", "run", "runs/pr-1", "foo/bar/baz/1-4242-2.json", "index/x", `runs/pr-12/${SHA}/4242-2/a..b`, `${location.prefix}a/index.html`, "index/workspaces/prod/a/1-4242-2.json"]) {
+      expect(layoutKind(location, path)).toBeUndefined();
+    }
   });
 });
 

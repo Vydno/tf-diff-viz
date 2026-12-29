@@ -165,7 +165,7 @@ outputs:
   model-file:
     description: "Absolute path to `tf-diff-viz.json`, the input for the aggregate action."
   site-dir:
-    description: "Absolute path to the `site-dir` tree, when `site-dir` is set."
+    description: "The `site-dir` input as an absolute path, links outside the workspace not resolved, when `site-dir` is set."
   site-path:
     description: "This workspace's prefix in the `site-dir` tree, `runs/<scope>/<sha>/<run>/<slug>/`, when `site-dir` is set."
   summary:

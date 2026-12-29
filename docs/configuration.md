@@ -22,7 +22,7 @@ Three actions, used together or separately:
 | `terraform-bin` | `terraform` | Set to `tofu` for OpenTofu. |
 | `out-dir` | `tf-diff-viz-report` | Where `index.html` and `tf-diff-viz.json` are written. |
 | `report-url` | | Public URL of this report, used as the check run target. |
-| `site-dir` | | Also write a ready-to-sync tree here: this run's `index.html` and a metadata-only `run.json` under `runs/<scope>/<sha>/<run>/<slug>/`, plus an `index/workspaces/<slug>/` entry. See [site-layout.md](site-layout.md). Needs the commit and run id, so it fails outside a workflow, and for a pull request the event does not carry (`issue_comment`, `workflow_run`) unless `head-sha` is given. Everything in the directory gets published: it may hold only this tree and no symbolic links, so use one under `${{ runner.temp }}`. |
+| `site-dir` | | Also write a ready-to-sync tree here: this run's `index.html` and a metadata-only `run.json` under `runs/<scope>/<sha>/<run>/<slug>/`, plus an `index/workspaces/<slug>/` entry. See [site-layout.md](site-layout.md). Needs the commit and run id, so it fails outside a workflow, and for a pull request the event does not carry (`issue_comment`, `workflow_run`) unless `head-sha` is given. Everything in the directory gets published: it may hold only what this run wrote there and no symbolic links, or the step fails, so use a new one under `${{ runner.temp }}`. |
 | `show-sensitive` | `false` | Show the values terraform marked sensitive, secrets among them, in the HTML report only (`out-dir` and `site-dir`). The model file, comment, job summary, check run, outputs and logs stay masked. Never with fork pull requests, never upload the HTML as an artifact; see [security.md](security.md#showing-sensitive-values-show-sensitive). |
 | `title` | `Terraform plan` | Report and job summary heading. |
 | `theme` | `github` | Colour theme the HTML report opens with: `github`, `terraform` or `aws`. The reader can switch in the page. |
@@ -46,7 +46,7 @@ Three actions, used together or separately:
 
 `slug`, `label`, `out-dir`, `report-file`, `model-file`, `summary`, `create`,
 `update`, `delete`, `replace`, `read`, `total`, `destructive`, `has-changes`,
-`errored`, `check-url`, and with `site-dir` also `site-dir` (absolute) and
+`errored`, `check-url`, and with `site-dir` also `site-dir` (as given, made absolute) and
 `site-path` (this workspace's `runs/<scope>/<sha>/<run>/<slug>/` prefix).
 
 ```yaml

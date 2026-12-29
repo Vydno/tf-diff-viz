@@ -10,7 +10,7 @@
  *
  * `run.json` describes the run and never holds a plan value, masked or not.
  */
-import { destructiveChanges, totalChanges, type Counts } from "./types";
+import { destructiveChanges, emptyCounts, totalChanges, type Counts } from "./types";
 
 /** `schema` of a `run.json`, raised only when a reader would misread it. */
 export const RUN_RECORD_SCHEMA = 1;
@@ -55,14 +55,24 @@ const DIGITS = /^[0-9]{1,20}$/;
  */
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
+function isSegment(value: string): boolean {
+  return SEGMENT.test(value) && !value.includes("..");
+}
+
 function segment(value: string, what: string): string {
-  if (!SEGMENT.test(value) || value.includes("..")) {
+  if (!isSegment(value)) {
     throw new SiteLayoutError(
       `site-dir: ${what} ${JSON.stringify(value)} cannot be a path segment. ` +
         "It must be 1 to 128 letters, digits, '.', '_' or '-', start with a letter or digit, and hold no '..'.",
     );
   }
   return value;
+}
+
+/** The location of another workspace of the same run. */
+export function siblingLocation(location: Omit<SiteLocation, "prefix">, slug: string): SiteLocation {
+  const { scope, pr, sha, run } = location;
+  return { scope, pr, sha, run, slug, prefix: `runs/${scope}/${sha}/${run}/${slug}/` };
 }
 
 /**
@@ -94,7 +104,7 @@ export function siteLocation(context: SiteContext): SiteLocation {
   const lowerSha = sha.toLowerCase();
   const run = `${runId}-${attempt}`;
   const slug = segment(context.slug, "the workspace slug");
-  return { scope, pr, sha: lowerSha, run, slug, prefix: `runs/${scope}/${lowerSha}/${run}/${slug}/` };
+  return siblingLocation({ scope, pr, sha: lowerSha, run, slug }, slug);
 }
 
 /**
@@ -168,6 +178,55 @@ export function runRecord(location: SiteLocation, input: RunRecordInput): RunRec
   };
 }
 
+/** The bytes of a `run.json`, and of its index entry: pretty-printed, with a final newline. */
+export function recordJson(record: RunRecord): string {
+  return `${JSON.stringify(record, null, 2)}\n`;
+}
+
+/**
+ * The record in a `run.json` found at `location`, or undefined when this code
+ * would not have written those bytes there: every derived field is worked out
+ * again, and the result has to come out the same.
+ */
+export function readRunRecord(location: SiteLocation, text: string): RunRecord | undefined {
+  try {
+    const found = JSON.parse(text) as RunRecord;
+    const { workspace, ref, actor, repository, runUrl, createdAt, sensitive } = found;
+    const { create, update, delete: deleted, replace, total } = found.counts;
+    if (![workspace, ref, actor, repository, runUrl, createdAt].every((value) => typeof value === "string")) return undefined;
+    // `total` also counts resources only forgotten, which the record does not list apart.
+    const forget = total - create - update - deleted - replace;
+    if (typeof sensitive !== "boolean" || ![create, update, deleted, replace, forget].every((n) => Number.isSafeInteger(n) && n >= 0)) return undefined;
+    invertedTime(createdAt);
+    const counts = { ...emptyCounts(), create, update, delete: deleted, replace, forget };
+    const record = runRecord(location, { workspace, ref, actor, repository, runUrl, createdAt, counts, sensitive });
+    return recordJson(record) === text ? record : undefined;
+  } catch {
+    // Not JSON, not an object, or a time that is none.
+    return undefined;
+  }
+}
+
+/**
+ * What the tree of this one run may hold at `path`, relative to `site-dir`:
+ * a directory, a file, or, when undefined, nothing. The slug may be any, since
+ * a job reports several workspaces; the rest of the path is the run's own.
+ */
+export function layoutKind(location: SiteLocation, path: string): "directory" | "file" | undefined {
+  const parts = path.split("/");
+  const runs = parts[0] === "runs";
+  const slug = parts[runs ? 4 : 2];
+  if (slug !== undefined && !isSegment(slug)) return undefined;
+  const sibling = siblingLocation(location, slug ?? location.slug);
+  const directory = runs ? sibling.prefix : runIndexPath(sibling, "").split("/").slice(0, 3).join("/") + "/";
+  if (directory.startsWith(`${path}/`)) return "directory";
+  if (!path.startsWith(directory)) return undefined;
+  const name = path.slice(directory.length);
+  // Whether `<inv>` is right is for the record it stands for to say.
+  const known = runs ? name === "index.html" || name === "run.json" : !name.includes("/") && name.endsWith(`-${location.run}.json`);
+  return known ? "file" : undefined;
+}
+
 /** One file of the tree: its path relative to `site-dir`, always with `/`. */
 export interface SiteFile {
   path: string;
@@ -179,9 +238,9 @@ export function runIndexPath(location: SiteLocation, inv: string): string {
   return `index/workspaces/${location.slug}/${inv}-${location.run}.json`;
 }
 
-/** The three files of one workspace's run, the record pretty-printed with a final newline. */
+/** The three files of one workspace's run. */
 export function siteFiles(location: SiteLocation, record: RunRecord, html: string): SiteFile[] {
-  const json = `${JSON.stringify(record, null, 2)}\n`;
+  const json = recordJson(record);
   return [
     { path: `${location.prefix}index.html`, content: html },
     { path: `${location.prefix}run.json`, content: json },

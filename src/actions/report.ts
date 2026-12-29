@@ -29,7 +29,7 @@ import { upsertCheckRun } from "../gh/checks";
 import { resolveRunContext } from "../gh/context";
 import { booleanInput, describeError, numberInput, stringInput, tokenInput } from "./inputs";
 import { loadPlan } from "./plan-input";
-import { checkSiteDir, writeSite } from "./site-dir";
+import { checkSiteDir, writeReal, writeSite } from "./site-dir";
 import { writeJobSummary } from "./summary";
 
 const MODEL_FILENAME = "tf-diff-viz.json";
@@ -123,7 +123,8 @@ async function run(): Promise<void> {
       })
     : undefined;
 
-  if (siteDir && site) await checkSiteDir(siteDir, outDir, site, label);
+  const outFiles = [join(outDir, MODEL_FILENAME), join(outDir, REPORT_FILENAME)];
+  if (siteDir && site) await checkSiteDir(siteDir, outDir, outFiles, site, label);
 
   const showSensitive = booleanInput("show-sensitive", false);
   if (showSensitive) {
@@ -200,9 +201,17 @@ async function run(): Promise<void> {
     theme,
   });
 
-  await mkdir(outDir, { recursive: true });
-  await writeFile(join(outDir, MODEL_FILENAME), `${JSON.stringify(report, null, 2)}\n`, "utf8");
-  await writeFile(join(outDir, REPORT_FILENAME), html, "utf8");
+  const model = `${JSON.stringify(report, null, 2)}\n`;
+  if (siteDir && site) {
+    // Checked again: terraform may have run since, and a link in out-dir could
+    // put the model or this page where another workspace's page is.
+    const real = await checkSiteDir(siteDir, outDir, outFiles, site, label);
+    for (const [i, content] of [model, html].entries()) await writeReal(real[i]!, content);
+  } else {
+    await mkdir(outDir, { recursive: true });
+    await writeFile(join(outDir, MODEL_FILENAME), model, "utf8");
+    await writeFile(join(outDir, REPORT_FILENAME), html, "utf8");
+  }
   core.info(`Wrote ${join(outDir, REPORT_FILENAME)}`);
 
   if (siteDir && site) {

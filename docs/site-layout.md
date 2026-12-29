@@ -65,16 +65,39 @@ is a new attempt, so it has a new `<run>` and replaces nothing.
 ## What may be in `site-dir`
 
 Everything in the directory is uploaded, not only what the action wrote, and
-the action says so in its log. It fails the step rather than write when:
+the action says so in its log. Before the plan is read, and again before it
+writes, it looks at every file and directory in `site-dir`, following no link.
+It fails the step, naming the path, when there is:
 
-- the directory holds anything beside `runs/` and `index/`, or `out-dir` is
-  the same directory or inside it;
-- the directory itself, or anything on the way from it to a file it writes, is
-  a symbolic link.
+- a symbolic link, a named pipe or any other special file, anywhere;
+- anything that is not in the layout above for this scope, commit and run,
+  whatever its slug: another pull request's directory, an earlier run or
+  attempt, a file beside `index.html`;
+- a page that does not come with the `run.json` the action would have written
+  there, or a record without its page, or without an index entry of the same
+  content, or an index entry without its record;
+- more than 10,000 files and directories, where it stops looking. A workspace
+  adds five, so that is about 2,000 workspaces in one job.
 
-It does not look at files that are already inside `runs/` or `index/`, since
-an earlier call in the job may have put them there. Use a directory that starts
-empty, such as one under `${{ runner.temp }}`, not one in the checkout.
+So several calls in one job can share a `site-dir` if they are for the same
+pull request, commit and run, one after another. A call that failed halfway
+through writing leaves a tree the next one refuses. Start from a directory that
+is empty or missing, such as one under `${{ runner.temp }}`: on a self-hosted
+runner, one that outlives the job still holds the last run, and is refused.
+
+It also looks at the way to the directory:
+
+- `site-dir` itself must not be a symbolic link, wherever it is.
+- No directory above it may be a symbolic link that lies in the workspace
+  (`GITHUB_WORKSPACE`, or the working directory when that is not set), since
+  the pull request may have committed it. Links outside the workspace are
+  followed: `/tmp` or a runner's work directory is often one.
+- `out-dir`, and the two files the action writes there, must not lead to
+  `site-dir` or into it, through links or without. `site-dir` inside `out-dir`
+  is allowed, as nothing else in `out-dir` is published by that.
+
+What it cannot tell is listed in
+[security.md](security.md#showing-sensitive-values-show-sensitive).
 
 ## `index.html`
 
@@ -130,7 +153,10 @@ two spaces, with a final newline. Keys in this order:
 
 The action sets two outputs when `site-dir` is given: `site-dir`, the
 directory as an absolute path, and `site-path`, this workspace's prefix
-`runs/<scope>/<sha>/<run>/<slug>/` with its trailing slash.
+`runs/<scope>/<sha>/<run>/<slug>/` with its trailing slash. `site-dir` is the
+path as it was given, made absolute, with links outside the workspace left in
+it. Sync that output rather than the input written out again, so both steps
+mean the same directory.
 
 ## Linking to it
 

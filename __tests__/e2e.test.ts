@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, existsSync, mkdirSync, copyFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, existsSync, mkdirSync, copyFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 
 const ROOT = resolve(__dirname, "..");
@@ -516,7 +516,7 @@ describe("bundled actions", () => {
         refused(site({}, cwd), "no record of whose it is");
       });
 
-      it("takes the same call again, and a re-run, neither of them refused", () => {
+      it("takes the same call again, and refuses to publish what another attempt left", () => {
         const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
         expect(site({}, cwd).status).toBe(0);
         const again = site({}, cwd);
@@ -527,10 +527,226 @@ describe("bundled actions", () => {
         expect(tree).toHaveLength(3);
         expect(readFileSync(join(cwd, "site", tree[0]!), "utf8")).toBe(readFileSync(join(cwd, "site", tree[2]!), "utf8"));
 
-        const rerun = site({}, cwd, { ...pullEnv, GITHUB_RUN_ATTEMPT: "4" });
+        // A re-run is another run, and starts from an empty directory on a runner.
+        const next = { ...pullEnv, GITHUB_RUN_ATTEMPT: "4" };
+        refused(site({}, cwd, next), /already holds .*"runs\/pr-12\/[0-9a-f]{40}\/9001-3"/);
+        const rerun = site({ "site-dir": "site-4" }, cwd, next);
         expect(rerun.status).toBe(0);
         expect(rerun.stdout).not.toContain("Replaced");
-        expect(files(join(cwd, "site"))).toHaveLength(6);
+        expect(files(join(cwd, "site"))).toEqual(tree);
+      });
+
+      it("takes a directory that is there and empty, and one several levels from being there", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        mkdirSync(join(cwd, "site"));
+        expect(site({}, cwd).status).toBe(0);
+        expect(site({ "site-dir": "a/b/site" }, cwd).status).toBe(0);
+        expect(files(join(cwd, "a", "b", "site"))).toEqual(files(join(cwd, "site")).map((file) => expect.stringMatching(file.startsWith("index") ? /^index/ : file)));
+      });
+
+      const RUN = `runs/pr-12/${SHA}/9001-3`;
+      /** A working directory whose site has what an earlier call wrote for "one". */
+      const withEarlier = () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        expect(site({ label: "one" }, cwd).status).toBe(0);
+        return cwd;
+      };
+      const plant = (path: string) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, "PLANTED-content");
+      };
+
+      it.each<[string, string, string, string?]>([
+        ["in runs", "runs/evil.html", "runs/evil.html"],
+        ["in another scope", `runs/x/evil.html`, "runs/x"],
+        ["in another pull request", `runs/pr-13/${SHA}/9001-3/one/index.html`, "runs/pr-13"],
+        ["in another commit", `runs/pr-12/${"f".repeat(40)}/9001-3/one/index.html`, `runs/pr-12/${"f".repeat(40)}`],
+        ["in another run", `runs/pr-12/${SHA}/9002-1/one/index.html`, `runs/pr-12/${SHA}/9002-1`],
+        ["below a name like a slug", `${RUN}/evil.html/x`, `${RUN}/evil.html/x`],
+        ["beside the workspaces", `${RUN}/evil.html`, "", "is in the way: it is not a directory"],
+        ["with a slug that is none", `${RUN}/-x/index.html`, `${RUN}/-x`],
+        ["beside a page", `${RUN}/one/evil.html`, `${RUN}/one/evil.html`],
+        ["below a page", `${RUN}/one/deep/evil.html`, `${RUN}/one/deep`],
+        ["in index", "index/evil.html", "index/evil.html"],
+        ["in the workspaces of index", "index/workspaces/evil/evil.html", "index/workspaces/evil/evil.html"],
+        ["in the index, for another run", "index/workspaces/one/8202000000000-9002-1.json", "index/workspaces/one/8202000000000-9002-1.json"],
+        ["in the index, for this run", "index/workspaces/one/0000000000000-9001-3.json", "index/workspaces/one/0000000000000-9001-3.json"],
+        ["in the index, for a workspace with no page", "index/workspaces/ghost/0000000000000-9001-3.json", "index/workspaces/ghost/0000000000000-9001-3.json"],
+      ])("refuses a file planted %s, and says which", (_name, at, named, message = `already holds "${named}", and everything in it would be published`) => {
+        const cwd = withEarlier();
+        plant(join(cwd, "site", at));
+        const before = files(join(cwd, "site"));
+        const run = site({}, cwd);
+        refused(run, message);
+        expect(run.stdout).toContain(`"${named || at}"`);
+        expect(run.stdout).not.toContain("PLANTED");
+        expect(files(join(cwd, "site"))).toEqual(before);
+      });
+
+      it("names three of many, on one line whatever they are called", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        for (const name of ["a\n::warning::x", "b", "c", "d", "e"]) plant(join(cwd, "site", "runs", name));
+        const run = site({}, cwd);
+        refused(run, /and 2 more, and everything/);
+        expect(run.stdout).not.toMatch(/^::warning::/m);
+      });
+
+      it.each<[string, (record: Record<string, unknown>) => unknown]>([
+        ["is not JSON", () => "PLANTED"],
+        ["is not a record", () => ({ workspace: "one", createdAt: "2026-12-17T09:30:00.000Z" })],
+        ["names another pull request", (record) => ({ ...record, pr: 13 })],
+        ["leads to another page", (record) => ({ ...record, path: "runs/x/evil.html" })],
+        ["has a key too many", (record) => ({ ...record, extra: "PLANTED" })],
+        ["has a value of another type", (record) => ({ ...record, actor: { PLANTED: 1 } })],
+      ])("refuses another workspace's page whose run.json %s", (_name, change) => {
+        const cwd = withEarlier();
+        const file = join(cwd, "site", RUN, "one", "run.json");
+        const planted = change(JSON.parse(readFileSync(file, "utf8")));
+        writeFileSync(file, typeof planted === "string" ? planted : `${JSON.stringify(planted, null, 2)}\n`);
+        const run = site({}, cwd);
+        refused(run, /slug "one" in this run .*no record of whose it is/);
+        expect(run.stdout).not.toContain("PLANTED");
+      });
+
+      it("refuses a record without its page, without its index entry, or with another", () => {
+        const pageless = withEarlier();
+        rmSync(join(pageless, "site", RUN, "one", "index.html"));
+        refused(site({}, pageless), "no record of whose it is");
+        const cwd = withEarlier();
+        const directory = join(cwd, "site", "index", "workspaces", "one");
+        const entry = join(directory, readdirSync(directory)[0]!);
+        writeFileSync(entry, "PLANTED");
+        refused(site({}, cwd), "has no index entry with the same content");
+        rmSync(entry);
+        refused(site({}, cwd), "has no index entry with the same content");
+      });
+
+      const LINK_AT = ["evil", "runs/evil", "runs/pr-12/evil", `runs/pr-12/${SHA}/evil`, `${RUN}/two`, `${RUN}/one/evil`, "index/evil", "index/workspaces/two", "index/workspaces/one/1-9001-3.json"];
+      it.each(LINK_AT.flatMap((at) => ["directory", "file", "nothing"].map((target) => [at, target] as const)))(
+        "refuses a symbolic link at %s to a %s, though it writes nothing there",
+        (at, target) => {
+          const cwd = withEarlier();
+          mkdirSync(join(cwd, "outside"));
+          writeFileSync(join(cwd, "outside", "file"), "untouched");
+          symlinkSync(join(cwd, "outside", target === "directory" ? "" : target === "file" ? "file" : "none"), join(cwd, "site", at));
+          const run = site({}, cwd);
+          refused(run, `"${at}" in `);
+          expect(run.stdout).toContain("is a symbolic link, and the action does not write through one");
+          expect(run.stdout).not.toContain("untouched");
+        },
+      );
+
+      it("refuses a named pipe, without waiting on it", (context) => {
+        const cwd = withEarlier();
+        try {
+          execFileSync("mkfifo", [join(cwd, "site", RUN, "one", "pipe")], { stdio: "ignore" });
+        } catch {
+          context.skip();
+        }
+        refused(site({}, cwd), `"${RUN}/one/pipe" in `);
+        rmSync(join(cwd, "site", RUN, "one", "run.json"));
+        execFileSync("mv", [join(cwd, "site", RUN, "one", "pipe"), join(cwd, "site", RUN, "one", "run.json")]);
+        refused(site({}, cwd), "is neither a file nor a directory");
+      });
+
+      it("refuses a file whose name is not UTF-8", (context) => {
+        const cwd = withEarlier();
+        try {
+          writeFileSync(Buffer.concat([Buffer.from(join(cwd, "site", RUN, "one") + "/"), Buffer.from([0xff, 0xfe])]), "PLANTED");
+        } catch {
+          context.skip(); // macOS takes no such name.
+        }
+        refused(site({}, cwd), "already holds");
+      });
+
+      it("gives up on a tree of more than 10,000 entries", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        const directory = join(cwd, "site", RUN);
+        for (let i = 0; i <= 10_000; i++) mkdirSync(join(directory, `w${i}`), { recursive: true });
+        refused(site({}, cwd), "holds more than 10000 files and directories");
+      }, 60_000);
+
+      describe("links above it", () => {
+        /** The real path, so that no link of the system's is in the way unless a test wants one. */
+        const make = () => realpathSync(mkdtempSync(join(tmpdir(), "tfdv-")));
+
+        it.each([
+          ["out of the workspace", (cwd: string) => join(cwd, "..", `${basename(cwd)}-outside`)],
+          ["elsewhere in the workspace", (cwd: string) => join(cwd, "elsewhere")],
+        ])("refuses a parent in the workspace that is a link %s", (_name, to) => {
+          const cwd = make();
+          mkdirSync(to(cwd));
+          symlinkSync(to(cwd), join(cwd, "build"));
+          for (const env of [{ GITHUB_WORKSPACE: cwd }, { GITHUB_WORKSPACE: undefined }]) {
+            for (const dir of ["build/site", "build/deep/site", join(cwd, "build", "site")]) {
+              const run = site({ "site-dir": dir }, cwd, { ...pullEnv, ...env });
+              refused(run, `${join(cwd, "build")} is a symbolic link`);
+            }
+          }
+          expect(readdirSync(to(cwd))).toEqual([]);
+        });
+
+        it("refuses one that leads nowhere yet, and one reached through a link outside the workspace", () => {
+          const cwd = make();
+          const outside = make();
+          symlinkSync(join(outside, "none"), join(cwd, "build"));
+          symlinkSync(join(cwd, "build"), join(outside, "via"));
+          for (const dir of ["build/site", join(outside, "via", "site")]) {
+            refused(site({ "site-dir": dir }, cwd, { ...pullEnv, GITHUB_WORKSPACE: cwd }), `${join(cwd, "build")} is a symbolic link`);
+          }
+          expect(readdirSync(outside)).toEqual(["via"]);
+        });
+
+        it("follows a link above it outside the workspace, and gives the path as it was given", () => {
+          const cwd = make();
+          const outside = make();
+          mkdirSync(join(outside, "real"));
+          symlinkSync(join(outside, "real"), join(outside, "temp"));
+          const given = join(outside, "temp", "site");
+          for (const label of ["one", "two", "two"]) {
+            const run = site({ "site-dir": given, label }, cwd, { ...pullEnv, GITHUB_WORKSPACE: cwd });
+            expect(run.status).toBe(0);
+            expect(run.outputs["site-dir"]).toBe(given);
+          }
+          expect(files(join(outside, "real", "site"))).toHaveLength(6);
+        });
+
+        it("takes a workspace that is itself behind a link", () => {
+          const real = make();
+          mkdirSync(join(real, "work"));
+          symlinkSync(join(real, "work"), join(real, "link"));
+          const cwd = join(real, "link");
+          const run = site({ "site-dir": join(cwd, "build", "site") }, cwd, { ...pullEnv, GITHUB_WORKSPACE: cwd });
+          expect(run.status).toBe(0);
+          expect(files(join(real, "work", "build", "site"))).toHaveLength(3);
+        });
+
+        it("refuses an out-dir that a link takes into it", () => {
+          const cwd = make();
+          symlinkSync(join(cwd, "site"), join(cwd, "out"));
+          refused(site({}, cwd), "site-dir must not hold out-dir");
+          refused(site({ "out-dir": "out/runs/deep" }, cwd), "site-dir must not hold out-dir");
+          expect(existsSync(join(cwd, "site"))).toBe(false);
+        });
+
+        it.each(["index.html", "tf-diff-viz.json"])("refuses an out-dir whose %s is a link into it", (name) => {
+          const cwd = withEarlier();
+          const page = join(cwd, "site", RUN, "one", "index.html");
+          const before = readFileSync(page, "utf8");
+          rmSync(join(cwd, "out", name));
+          symlinkSync(page, join(cwd, "out", name));
+          refused(site({}, cwd), "site-dir must not hold out-dir");
+          expect(readFileSync(page, "utf8")).toBe(before);
+        });
+
+        it("still writes an out-dir that is a link to anywhere else, and a site-dir inside out-dir", () => {
+          const cwd = make();
+          mkdirSync(join(cwd, "elsewhere"));
+          symlinkSync(join(cwd, "elsewhere"), join(cwd, "out"));
+          expect(site({}, cwd).status).toBe(0);
+          expect(readdirSync(join(cwd, "elsewhere")).sort()).toEqual(["index.html", "tf-diff-viz.json"]);
+          expect(site({ "out-dir": "report", "site-dir": "report/site" }, cwd).status).toBe(0);
+        });
       });
     });
 
