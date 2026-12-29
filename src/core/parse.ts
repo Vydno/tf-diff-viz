@@ -101,7 +101,12 @@ export interface ParseOptions {
   now?: () => Date;
 }
 
-export class PlanParseError extends Error {}
+export class PlanParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PlanParseError";
+  }
+}
 
 export function classifyActions(actions: readonly string[] | undefined): {
   action: ChangeAction;

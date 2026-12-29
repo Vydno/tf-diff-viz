@@ -4,7 +4,8 @@
  * a bundle that needs either fails here, without a browser.
  *
  * Reads `{ bundle, jobs: [{ plan, options }] }` on stdin and writes one
- * `{ html }` or `{ error, message }` per job.
+ * `{ html }` or `{ error, name, message }` per job: the class of the error, by
+ * `instanceof`, and what its `name` says, which is all a worker can pass on.
  */
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -19,12 +20,14 @@ for (const name of ["process", "Buffer", "global", "require", "setImmediate", "f
 }
 
 const { renderPlan, PlanParseError, ModulesFileError } = await import(href);
+// Written out: the bundle is minified, so the classes' own names are not these.
+const names = new Map([[PlanParseError, "PlanParseError"], [ModulesFileError, "ModulesFileError"], [TypeError, "TypeError"], [RangeError, "RangeError"], [Error, "Error"]]);
 const results = jobs.map(({ plan, options }) => {
   try {
     return { html: renderPlan(plan, options) };
   } catch (error) {
-    const kind = error instanceof PlanParseError ? "PlanParseError" : error instanceof ModulesFileError ? "ModulesFileError" : "Error";
-    return { error: kind, message: error.message };
+    const kind = [PlanParseError, ModulesFileError, TypeError, RangeError].find((type) => error instanceof type) ?? Error;
+    return { error: names.get(kind), name: error.name, message: error.message };
   }
 });
 stdout.write(JSON.stringify(results));

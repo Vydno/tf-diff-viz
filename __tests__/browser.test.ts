@@ -18,10 +18,10 @@ const work = mkdtempSync(join(tmpdir(), "tfdv-browser-"));
 const bundle = join(work, "bundle.mjs");
 const large = join(work, "large.json");
 
-type Result = { html?: string; error?: string; message?: string };
+type Result = { html?: string; error?: string; name?: string; message?: string };
 
 /** Render with the browser bundle, in a process without Node's globals. */
-function renderAll(jobs: { plan: string; options?: RenderPlanOptions }[], env: NodeJS.ProcessEnv = {}): Result[] {
+function renderAll(jobs: { plan: string; options?: RenderPlanOptions | undefined }[], env: NodeJS.ProcessEnv = {}): Result[] {
   const stdout = execFileSync(process.execPath, [join(__dirname, "browser-harness.mjs")], {
     input: JSON.stringify({ bundle, jobs }),
     encoding: "utf8",
@@ -127,6 +127,100 @@ describe("the browser bundle", () => {
     expect(base!.error).toBe("ModulesFileError");
     expect(big!.message).toContain("4 MiB");
     expect(theme!.message).toContain("Invalid theme");
+  });
+
+  // Letters no message of ours has in this order, so any piece of it is a leak.
+  const MARKER = "zqxjkvwzyq";
+  const leaks = (message: string) =>
+    Array.from({ length: MARKER.length - 2 }, (_, i) => MARKER.slice(i, i + 3)).filter((piece) => message.includes(piece));
+  const change = { actions: ["update"], before: { [MARKER]: MARKER }, after: {} };
+  const resource = { address: MARKER, mode: "managed", type: MARKER, name: MARKER, change };
+  const planWith = (over: object) => JSON.stringify({ format_version: "1.2", [MARKER]: MARKER, resource_changes: [resource], ...over });
+  const deep = `${"[".repeat(200_000)}"${MARKER}"${"]".repeat(200_000)}`;
+
+  it.each<[what: string, plan: string]>([
+    ["text that is not JSON", `${MARKER} = "${MARKER}"`],
+    ["JSON cut short", `{"password": "${MARKER}`],
+    ["a bare string", JSON.stringify(MARKER)],
+    ["a list", JSON.stringify([MARKER])],
+    ["null", "null"],
+    ["terraform state", JSON.stringify({ values: { [MARKER]: MARKER } })],
+    ["no resource_changes", JSON.stringify({ [MARKER]: MARKER })],
+    ["terraform_version a number", planWith({ terraform_version: 5 })],
+    ["terraform_version an object", planWith({ terraform_version: { toString: MARKER } })],
+    ["a null resource change", planWith({ resource_changes: [null, resource] })],
+    ["replace_paths a number", planWith({ resource_changes: [{ ...resource, change: { ...change, replace_paths: 5 } }] })],
+    ["a null provider", planWith({ configuration: { provider_config: { [MARKER]: null } } })],
+    ["address a number", planWith({ resource_changes: [{ ...resource, address: 5 }] })],
+    ["address an object", planWith({ resource_changes: [{ ...resource, address: { [MARKER]: MARKER } }, resource] })],
+    ["type a list", planWith({ resource_changes: [{ ...resource, type: [MARKER] }] })],
+    ["importing.id an object", planWith({ resource_changes: [{ ...resource, change: { ...change, importing: { id: { [MARKER]: MARKER } } } }] })],
+    ["actions an object", planWith({ resource_changes: [{ ...resource, change: { ...change, actions: { length: 1, 0: MARKER } } }] })],
+    ["a value nested without end", planWith({}).replace(`"${MARKER}"}`, `${deep}}`)],
+  ])("throws PlanParseError for %s, and quotes nothing", (_, plan) => {
+    const result = render(plan);
+    expect(result.html).toBeUndefined();
+    expect(result).toMatchObject({ error: "PlanParseError", name: "PlanParseError" });
+    expect(leaks(result.message!)).toEqual([]);
+  });
+
+  const entry = { Key: MARKER, Source: MARKER, Version: MARKER };
+  const file = (...entries: unknown[]) => JSON.stringify({ [MARKER]: MARKER, Modules: entries });
+  it.each<[what: string, text: string]>([
+    ["text that is not JSON", `${MARKER} = "${MARKER}"`],
+    ["JSON cut short", `{"password": "${MARKER}`],
+    ["a list", JSON.stringify([MARKER])],
+    ["no Modules", JSON.stringify({ [MARKER]: MARKER })],
+    ["an entry that is not an object", file(MARKER)],
+    ["a Key that is not a string", file({ ...entry, Key: [MARKER] })],
+    ["a long Key", file({ ...entry, Key: MARKER.repeat(200) })],
+    ["two entries for the root", file({ Key: "", Source: MARKER }, { Key: "", Source: MARKER })],
+    ["two entries for a key", file(entry, entry)],
+    ["a Source that is not a string", file({ ...entry, Source: [MARKER] })],
+    ["a long Source", file({ ...entry, Source: MARKER.repeat(100_000) })],
+    ["a Version that is not a string", file({ ...entry, Version: [MARKER] })],
+    ["a long Version", file({ ...entry, Version: MARKER.repeat(100) })],
+    ["too many entries", file(...Array.from({ length: 100_001 }, () => 0))],
+    ["too large a file", MARKER.repeat(500_000)],
+  ])("throws ModulesFileError for a modules file with %s, and quotes nothing", (_, text) => {
+    const good = JSON.stringify({ Modules: [] });
+    const results = renderAll([
+      { plan: planWith({}), options: { modules: text } },
+      { plan: planWith({}), options: { modules: good, baseModules: text } },
+    ]);
+    for (const [i, name] of ["modules", "baseModules"].entries()) {
+      const result = results[i]!;
+      expect(result).toMatchObject({ error: "ModulesFileError", name: "ModulesFileError" });
+      expect(result.message!.startsWith(name)).toBe(true);
+      expect(leaks(result.message!)).toEqual([]);
+    }
+  });
+
+  it("names a modules entry by its position", () => {
+    const { message } = render(planWith({}), { modules: file({ Key: "", Source: "" }, entry, entry) });
+    expect(message).toContain("modules: entry 3 ");
+  });
+
+  it("throws TypeError naming an option of the wrong type", () => {
+    const plan = read(fixture("plan-mixed.json"));
+    const names = ["title", "label", "theme", "modules", "baseModules", "directory"] as const;
+    const wrong = names.flatMap((name) => [5, {}, null].map((value) => ({ name, options: { [name]: value } as unknown as RenderPlanOptions })));
+    const results = renderAll(wrong.map(({ options }) => ({ plan, options })));
+    results.forEach((result, i) => {
+      expect(result).toMatchObject({ error: "TypeError", message: `renderPlan: \`${wrong[i]!.name}\` must be a string.` });
+    });
+    const rest = renderAll([
+      { plan: 5 as unknown as string },
+      { plan, options: null as unknown as RenderPlanOptions },
+      { plan, options: "aws" as unknown as RenderPlanOptions },
+      { plan },
+    ]);
+    expect(rest.slice(0, 3).map(({ error, message }) => [error, message])).toEqual([
+      ["TypeError", "renderPlan: `plan` must be a string, the text of `terraform show -json <plan>`."],
+      ["TypeError", "renderPlan: `options` must be an object."],
+      ["TypeError", "renderPlan: `options` must be an object."],
+    ]);
+    expect(rest[3]!.html).toContain("Terraform plan");
   });
 
   it("is the same bytes on every build, with the hash the script prints", () => {

@@ -15,7 +15,12 @@ onmessage = ({ data }) => {
   try {
     postMessage({ html: renderPlan(data.plan, { label: "prod", theme: "aws" }) });
   } catch (error) {
-    postMessage({ error: error.message });
+    // The class is lost on the way to the page, so its name goes along. The
+    // two named classes describe the visitor's text without quoting it, so
+    // their messages can be shown; anything else is a mistake in this code.
+    const known = error.name === "PlanParseError" || error.name === "ModulesFileError";
+    if (!known) console.error(error);
+    postMessage({ name: error.name, error: known ? error.message : "The plan could not be rendered." });
   }
 };
 ```
@@ -31,10 +36,20 @@ renderPlan(plan: string, options?: {
 }): string
 ```
 
-It is synchronous, so call it from a worker when plans can be large. It throws
-`PlanParseError` when the text is not a plan's JSON, `ModulesFileError` when a
-modules file is not one, and `Error` for an unknown theme. The module also
-exports those two classes, `THEMES` and `VERSION`.
+It is synchronous, so call it from a worker when plans can be large. The module
+also exports the two error classes below, `THEMES` and `VERSION`.
+
+| Thrown | When |
+| --- | --- |
+| `PlanParseError` | `plan` is not JSON, not a plan (terraform state, say), has a value of a type terraform never writes there, or is nested too deeply or too large to render. |
+| `ModulesFileError` | `modules` or `baseModules` is not a `modules.json`, is over 4 MiB, or `baseModules` is given without `modules`. Names an entry by its position. |
+| `TypeError` | An argument has the wrong type: `plan` or an option that is not a string, `options` that is not an object. |
+| `Error` | `theme` is not one of `THEMES`. The message repeats the name given. |
+
+No message quotes anything from `plan`, `modules` or `baseModules`: they can hold
+secrets, and an error ends up on a screen or in a log. The engine's own errors
+do quote their input, so they are replaced, not wrapped; there is no `cause`.
+Show messages as text (`textContent`) all the same.
 
 The CLI shows the directory of the plan file, which a browser does not know:
 pass it as `directory` to get the same page. Apart from the time it was
