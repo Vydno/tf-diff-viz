@@ -278,7 +278,7 @@ workflow-command, YAML-subset and glob code is in this repository
 (`src/gh/`, `src/discover/`). The build refuses to bundle anything from
 `node_modules`, so a dependency cannot slip in unnoticed. The [browser
 bundle](browser.md) is held to more: it may not import `node:` built-ins either,
-and makes no network requests. The four
+and the build fails if its code names Node's globals, `fetch` or the like. The four
 development dependencies (`typescript`, `esbuild`, `vitest`, `@types/node`)
 are used to build and test and never reach a runner.
 

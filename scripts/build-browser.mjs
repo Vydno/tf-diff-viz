@@ -17,6 +17,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { forbiddenReferences } from "./portable-code.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const BROWSER_BUNDLE = join(ROOT, "browser", "dist", "tf-diff-viz-browser.mjs");
@@ -62,6 +63,10 @@ export async function buildBrowser({ outfile = BROWSER_BUNDLE, minify = true } =
   });
 
   const bytes = await readFile(outfile);
+  const forbidden = forbiddenReferences(bytes.toString("utf8"));
+  if (forbidden.length > 0) {
+    throw new Error(`The browser bundle uses what a Web Worker lacks or this one must not have: ${forbidden.join(", ")}. Build with --no-minify to find it.`);
+  }
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const name = relative(process.cwd(), outfile);
   console.log(`${name.padEnd(28)} ${(bytes.length / 1024).toFixed(0)} kB  sha256 ${sha256}`);

@@ -145,6 +145,48 @@ describe("the browser bundle", () => {
     for (const list of Object.values(cspSources())) for (const source of list) expect(printed).toContain(source);
   });
 
+  it("refuses Node's globals, the network and code from text, but not their names in strings", async () => {
+    const path = join(ROOT, "scripts", "portable-code.mjs");
+    const { forbiddenReferences } = (await import(pathToFileURL(path).href)) as { forbiddenReferences(code: string): string[] };
+    const names = (code: string) => forbiddenReferences(code).map((found) => found.replace(/ \(.*/, ""));
+    for (const [code, name] of [
+      ['Buffer.from("x")', "Buffer"],
+      ["const k = process.env.K", "process"],
+      ['typeof process === "undefined"', "process"],
+      ['require("fs")', "require"],
+      ["f(__dirname, 1)", "__dirname"],
+      ["f(__filename, 1)", "__filename"],
+      ['fetch("/x")', "fetch"],
+      ["new XMLHttpRequest()", "XMLHttpRequest"],
+      ['new WebSocket("wss://x")', "WebSocket"],
+      ['importScripts("x")', "importScripts"],
+      ['eval("1")', "eval"],
+      ['new Function("return 1")()', "Function"],
+      ['(() => {}).constructor("return 1")()', ".constructor"],
+      ['import("./x.mjs")', "import"],
+      ['import x from "./x.mjs"', "import"],
+      ['export { x } from "./x.mjs"', "export from"],
+      ['globalThis["fetch"]("/x")', "globalThis"],
+      ["const s = `a ${fetch} b`", "fetch"],
+      ["const o = { fetch }", "fetch"],
+    ] as const) {
+      expect(names(code), code).toEqual([name]);
+    }
+    for (const code of [
+      "const s = \"window.fetch('x'); eval(1); import('x')\"",
+      "const s = `document.title = process.env`",
+      "// fetch(1)\nconst x = { process: 1, eval() {} }; x.process; x.fetch()",
+      "const r = /require\\(/",
+    ]) {
+      expect(names(code), code).toEqual([]);
+    }
+    // The bundle passed when it was built; it does hold the client script, as text.
+    const code = read(bundle);
+    expect(code).toContain("window.matchMedia");
+    expect(names(code)).toEqual([]);
+    expect(names(`${code}\nBuffer.from("x")`)).toEqual(["Buffer"]);
+  });
+
   // Letters no message of ours has in this order, so any piece of it is a leak.
   const MARKER = "zqxjkvwzyq";
   const leaks = (message: string) =>

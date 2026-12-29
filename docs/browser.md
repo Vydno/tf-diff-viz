@@ -156,5 +156,9 @@ npm run build:browser   # browser/dist/tf-diff-viz-browser.mjs; also part of npm
 
 The file is not committed. The action bundles are because GitHub runs an action
 straight from the repository; this one is meant to be published with a release.
-The build prints its SHA-256, and the same source and `package-lock.json` give
-the same bytes, so a published copy can be checked against a build of its tag.
+The build fails on an import, on Node's globals (`Buffer`, `process`), on
+anything that reaches the network (`fetch`, `WebSocket`) and on `eval`; it reads
+the parsed code, so the same words inside the report's embedded script, which is
+a string there, do not count (`scripts/portable-code.mjs`). It prints the file's
+SHA-256, and the same source and `package-lock.json` give the same bytes, so a
+published copy can be checked against a build of its tag.
