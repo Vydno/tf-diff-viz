@@ -1,0 +1,71 @@
+name: templates
+
+# Checks the copyable templates: terraform in examples/hosting/ and the example
+# workflows. Nothing is planned, applied or run, and no credentials are used.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "examples/hosting/**"
+      - "examples/workflows/**"
+      - "examples/*.yml"
+      - ".github/workflows/templates.yml"
+  pull_request:
+    paths:
+      - "examples/hosting/**"
+      - "examples/workflows/**"
+      - "examples/*.yml"
+      - ".github/workflows/templates.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: templates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  terraform:
+    name: terraform fmt, validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - run: terraform fmt -check -diff -recursive examples/hosting
+      - name: terraform validate, every template
+        run: |
+          for dir in examples/hosting/*/; do
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            echo "::endgroup::"
+          done
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The release binary, checked against the checksum the release publishes.
+      - name: Install actionlint
+        env:
+          VERSION: 1.7.12
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+      # The paths are given because the examples live outside .github/workflows/.
+      - run: |
+          "$RUNNER_TEMP/actionlint" -color \
+            examples/workflows/*.yml examples/*.yml .github/workflows/templates.yml
