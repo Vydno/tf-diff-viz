@@ -71,6 +71,9 @@ jobs:
           # One check run per workspace, all grouped in the PR checks box.
           check-name: terraform plan (${{ matrix.name }})
           fail-on: destroy
+          # Only the check run goes red. A failed step would end the job here,
+          # before the report reaches the comment.
+          fail-step: false
 
       - uses: actions/upload-artifact@v7
         with:
