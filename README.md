@@ -330,6 +330,8 @@ are in [docs/hosting.md](docs/hosting.md).
 - [Hosting](docs/hosting.md) — R2, S3, Pages, artifact-only
 - [Security](docs/security.md) — sensitive value handling, permissions, fork
   pull requests, blocking merges
+- [Versions](docs/versioning.md) — what stays the same within `v1`, and the
+  [changelog](CHANGELOG.md)
 - [`examples/`](examples) — runnable workflows, including the fork-safe
   `workflow_run` split
 
@@ -352,7 +354,8 @@ node scripts/preview.mjs   # render the fixtures to .preview/index.html
 distributed. CI rebuilds it on every pull request and fails if the committed
 bundle differs from a fresh build, so the shipped code always matches the
 reviewed source. `browser/dist/` is not committed; see
-[docs/browser.md](docs/browser.md).
+[docs/browser.md](docs/browser.md). How a release is made is in
+[docs/releasing.md](docs/releasing.md).
 
 ## License
 

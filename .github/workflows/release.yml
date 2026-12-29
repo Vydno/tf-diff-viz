@@ -1,0 +1,222 @@
+# Releases the commit it is run on. How to use it: docs/releasing.md
+#
+# Started by hand, not by pushing a tag. A pushed tag exists before anything is
+# checked: consumers can already resolve it, and when a check then fails it
+# would have to be moved or deleted. Here the tag is the last thing made, by
+# publishing a draft that a person has looked at, so a run that fails leaves
+# nothing behind. It also lets a ruleset forbid everyone, this workflow
+# included, to move or delete a version tag, and makes a dry run harmless: a
+# pre-release such as v1.0.0-rc.1 stops at the draft, and a draft has no tag.
+#
+# Anyone with write access can start it. What holds a release back is the
+# `release` environment and its reviewers, which have to be set up once.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag to release, equal to the version in package.json: v1.0.0, or v1.0.0-rc.1 for a dry run that stops at a draft"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One at a time: two releases would race for the major tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash # with pipefail, which the default shell lacks
+
+env:
+  # Only ever read as "$TAG". It is untrusted until the first job has parsed it.
+  TAG: ${{ inputs.version }}
+
+jobs:
+  build:
+    name: check the commit, build the assets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      prerelease: ${{ steps.check.outputs.prerelease }}
+      latest: ${{ steps.check.outputs.latest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # to see whether the commit is on main
+          persist-credentials: false
+
+      # No npm cache: what is released comes from the lockfile and the registry.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: The version, the changelog and the branch agree with the tag
+        id: check
+        run: node scripts/release-version.mjs check --tag "$TAG" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+
+      - name: The committed bundles are fresh
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::The build changed files of the commit. Run 'npm run build' and commit the result."
+            git status --short
+            exit 1
+          fi
+
+      # Absent until #27. The next step then says what is missing, and fails a
+      # full release for it.
+      - name: Record the screenshots and the clip
+        run: npm run media --if-present
+
+      - name: Build the assets and the manifest
+        run: |
+          node scripts/release-assets.mjs --tag "$TAG" | tee assets.log
+          { echo '```'; cat assets.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          node scripts/release-version.mjs notes --tag "$TAG" > release-out/notes.md
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release-out
+          if-no-files-found: error
+          retention-days: 7
+
+  # Before the tag exists, so that an action that does not run never gets one.
+  try-commit:
+    name: use the actions at the commit
+    needs: build
+    uses: ./.github/workflows/try-actions.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ github.sha }}
+      sha: ${{ github.sha }}
+
+  draft:
+    name: draft the release
+    needs: [build, try-commit]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to create the draft; drafts are also invisible without it
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PRERELEASE: ${{ needs.build.outputs.prerelease }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release-out
+
+      - name: The assets are the ones that were built
+        working-directory: release-out/assets
+        run: sha256sum --check --strict SHA256SUMS
+
+      - name: There is no release for this version yet
+        run: |
+          found=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.tag_name == env.TAG) | .html_url')
+          if [ -n "$found" ]; then
+            echo "::error::$TAG has a release or a draft already: $found. Delete it if it is a draft; a published one stays."
+            exit 1
+          fi
+
+      - name: Create the draft
+        run: |
+          args=(--draft --target "$GITHUB_SHA" --title "$TAG" --notes-file release-out/notes.md)
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${args[@]}" release-out/assets/*
+
+      - name: GitHub holds every asset, byte for byte
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[] | select(.name != "SHA256SUMS") | (.digest | ltrimstr("sha256:")) + "  " + .name' \
+            | LC_ALL=C sort > uploaded.txt
+          LC_ALL=C sort release-out/assets/SHA256SUMS | diff - uploaded.txt
+          url=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
+          echo "Draft of $TAG: $url" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: publish the release and its tag
+    needs: [build, draft]
+    if: needs.build.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    # Its reviewers look at the draft and approve; nothing is public before that.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LATEST: ${{ needs.build.outputs.latest }}
+    steps:
+      # Publishing a draft creates its tag at the draft's target.
+      - run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$LATEST"
+
+      - name: The tag is at the commit that was checked
+        run: |
+          at=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)
+          if [ "$at" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG is at $at, not at $GITHUB_SHA."
+            exit 1
+          fi
+
+  try-tag:
+    name: use the actions at the tag
+    needs: publish
+    uses: ./.github/workflows/try-actions.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ inputs.version }}
+      sha: ${{ github.sha }}
+
+  major:
+    name: move the major tag
+    needs: try-tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      action: ${{ steps.decide.outputs.action }}
+      name: ${{ steps.decide.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Decide from the tags there are now
+        id: decide
+        run: node scripts/release-version.mjs major --tag "$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Create it
+        if: steps.decide.outputs.action == 'create'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.decide.outputs.name }}
+        run: gh api --silent -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$NAME" -f sha="$GITHUB_SHA"
+
+      - name: Move it
+        if: steps.decide.outputs.action == 'move'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.decide.outputs.name }}
+        run: gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$NAME" -f sha="$GITHUB_SHA" -F force=true
+
+  try-major:
+    name: use the actions at the major tag
+    needs: major
+    if: needs.major.outputs.action != 'keep'
+    uses: ./.github/workflows/try-actions.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ needs.major.outputs.name }}
+      sha: ${{ github.sha }}

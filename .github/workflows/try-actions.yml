@@ -1,0 +1,96 @@
+# Runs the three actions as they are at a ref, the way a consumer gets them.
+#
+# `uses:` takes no expression, so a workflow cannot say
+# `Vydno/tf-diff-viz@<the tag just made>`. This downloads the archive of the ref
+# from GitHub, which is what a runner does for `uses:`, and runs the actions
+# from it. The archive holds only what is committed, so a missing bundle or a
+# file kept out of it fails here as it would for a consumer.
+name: try-actions
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Tag or commit to take the actions from"
+        required: true
+        type: string
+      sha:
+        description: "Commit the ref has to resolve to"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag or commit to take the actions from, such as v1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  use:
+    name: report, aggregate and discover
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download the ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          if [[ ! "$REF" =~ ^[0-9A-Za-z][0-9A-Za-z.-]*$ ]]; then
+            echo "::error::The ref has to be a tag or a commit."
+            exit 1
+          fi
+          at=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
+          echo "$REF is $at"
+          if [ -n "$SHA" ] && [ "$at" != "$SHA" ]; then
+            echo "::error::$REF resolves to $at, not to $SHA."
+            exit 1
+          fi
+          mkdir released
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$REF" > "$RUNNER_TEMP/released.tar.gz"
+          tar -xzf "$RUNNER_TEMP/released.tar.gz" -C released --strip-components=1
+
+      - name: Write a workspace map
+        run: |
+          printf '%s\n' 'workspaces:' \
+            '  - name: production' '    dir: envs/production' \
+            '  - name: staging' '    dir: envs/staging' > .tf-diff-viz.yml
+
+      - id: discover
+        uses: ./released/discover
+        with:
+          mode: all
+
+      - id: report
+        uses: ./released
+        with:
+          plan: released/fixtures/plan-mixed.json
+          label: production
+          check: false
+
+      - id: aggregate
+        uses: ./released/aggregate
+        with:
+          reports-dir: ${{ steps.report.outputs.out-dir }}
+          comment: none
+          check: false
+
+      - name: All three did their work
+        env:
+          COUNT: ${{ steps.discover.outputs.count }}
+          CREATE: ${{ steps.report.outputs.create }}
+          REPORT: ${{ steps.report.outputs.report-file }}
+          WORKSPACES: ${{ steps.aggregate.outputs.workspaces }}
+          COMBINED: ${{ steps.aggregate.outputs.report-file }}
+        run: |
+          test "$COUNT" = "2"
+          test "$CREATE" = "2"
+          test "$WORKSPACES" = "1"
+          test -s "$REPORT"
+          test -s "$COMBINED"
