@@ -9,14 +9,10 @@ of its release, so links in it have to be absolute.
 Pending merge. Each entry moves to the version it ships in once its pull
 request is merged.
 
-- **Private hosting** (#18): `show-sensitive` shows sensitive values in the HTML
-  report only, for reports behind an access policy; `site-dir` writes a tree
-  ready to sync to a bucket, one path per run and workspace; `workspace-url`
-  links each workspace to its own page.
 - **History Worker** (#17): an optional, read-only Cloudflare Worker that browses
   the reports in an R2 bucket by run, pull request and workspace.
-- **Browser bundle** (#32): the renderer as one ES module for a page or a Web
-  Worker, attached to each release.
+- **Screenshots and a demo clip** (#35): every tab of the example plans in each
+  theme, light and dark, attached to each release.
 - **Storage templates** (#23): Terraform for a private bucket to keep reports in,
   on Cloudflare R2 behind Access or on S3, with example workflows.
 
@@ -54,14 +50,26 @@ request and as an HTML report, without a service to host or sign up for.
 - Review marks per resource and module, with progress and keyboard shortcuts, kept
   in the reader's browser.
 
-### Command line
+### Private hosting
+
+- `site-dir` writes a tree ready to sync to a bucket, one path per run and
+  workspace, and `workspace-url` links each workspace to its own page.
+- `show-sensitive` shows sensitive values in the HTML report, for reports behind
+  an access policy. It is off unless set.
+
+### Command line and browser
 
 - `tf-diff-viz` renders the same report locally, from saved plans or by running
   `terraform plan` itself.
+- The renderer as one ES module for a page or a Web Worker, attached to the
+  release.
+- Example plans to try the report on, attached to the release together with their
+  reports. The terraform configurations they come from are in the repository.
 
 ### Security
 
 - Values terraform marks as sensitive are dropped while the plan is parsed, so
-  they reach no file or comment this tool writes.
+  they reach no file or comment this tool writes, except the HTML report when
+  `show-sensitive` is turned on.
 - No runtime dependencies. The committed bundles are rebuilt from source and
   compared on every pull request.

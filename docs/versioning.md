@@ -23,11 +23,14 @@ are not removed or renamed and do not change meaning.
 - **The report model** (`tf-diff-viz.json`): its `schema` number, now 2. Fields
   can be added under the same number; anything that breaks a reader raises it,
   and that waits for a new major version.
-- **The site layout**: the paths `site-dir` writes, and `run.json` with its
-  `schema` number. This holds from the release that adds `site-dir`.
+- **[The site layout](site-layout.md)**: the paths `site-dir` writes, and `run.json`
+  with its `schema` number. This holds from the release that adds `site-dir`.
 - **The browser bundle**: its file name and its exports, `renderPlan` with its
-  options, `PlanParseError`, `ModulesFileError`, `THEMES` and `VERSION`
-  ([browser.md](browser.md)). This holds from the release that adds it.
+  options, `PlanParseError`, `ModulesFileError`, `THEMES`, `VERSION` and
+  `cspSources` ([browser.md](browser.md)). Of `cspSources()` the shape is promised,
+  `style` and `script` with a list of CSP sources each. The hashes in it change with
+  the report, so read them from the version you use and do not copy them. This holds
+  from the release that adds the bundle.
 - **The release manifest**: its name, its `schema` number and the fields in
   [releasing.md](releasing.md#the-manifest).
 
