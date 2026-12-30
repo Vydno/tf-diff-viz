@@ -52,8 +52,14 @@ export interface Env {
   REPORT_SANDBOX?: string;
   /** Where links to runs, pull requests and commits may go: "https://github.com" (default) or a GitHub Enterprise Server origin. */
   GITHUB_ORIGIN?: string;
-  /** `https://<team>.cloudflareaccess.com`; with ACCESS_AUD turns on JWT checks. */
+  /** `https://<team>.cloudflareaccess.com`. Without this and ACCESS_AUD every request is refused. */
   ACCESS_TEAM_DOMAIN?: string;
   /** The Access application's audience (AUD) tag. */
   ACCESS_AUD?: string;
+  /**
+   * Exactly "true": the worker does not check Access tokens and serves whoever
+   * reaches it, so Access in front of it is the only check. Ignored when
+   * either of the two above is set.
+   */
+  ACCESS_IN_FRONT_IS_ONLY_CHECK?: string;
 }

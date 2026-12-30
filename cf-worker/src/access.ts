@@ -1,19 +1,21 @@
 /**
- * Optional check of the Cloudflare Access token.
+ * The check of the Cloudflare Access token.
  *
- * Access in front of the route is what keeps strangers out. When
- * ACCESS_TEAM_DOMAIN and ACCESS_AUD are both set, the worker also verifies the
- * `Cf-Access-Jwt-Assertion` header itself (RS256 signature against the team's
- * published keys, issuer, audience, expiry) and refuses every request without
- * a valid one, so a request that reached the worker some other way (a
- * forgotten workers.dev route, a misconfigured Access application) gets
- * nothing. With only one of the two set the worker refuses everything:
- * a half-done configuration should not quietly turn the check off.
+ * Access in front of the route keeps strangers out, and the worker verifies
+ * the `Cf-Access-Jwt-Assertion` header itself as well (RS256 signature against
+ * the team's published keys, issuer, audience, expiry), so a request that
+ * reached it some other way (a forgotten workers.dev route, a misconfigured or
+ * deleted Access application) gets nothing.
+ *
+ * That needs ACCESS_TEAM_DOMAIN and ACCESS_AUD. Without both, the worker
+ * refuses everything: a configuration that is missing or half done must not
+ * quietly turn the check off. Only ACCESS_IN_FRONT_IS_ONLY_CHECK="true" turns
+ * it off, and only while neither of the two is set.
  */
 
 export type AccessConfig =
   | { kind: "off" }
-  | { kind: "invalid" }
+  | { kind: "invalid"; reason: string }
   | { kind: "on"; issuer: string; audience: string };
 
 export type AccessResult = { ok: true } | { ok: false; status: 403 | 500 | 503; reason: string };
@@ -40,19 +42,32 @@ const FETCH_TIMEOUT_MS = 5000;
 
 const ALGORITHM = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 
-export function accessConfig(teamDomain: string | undefined, aud: string | undefined): AccessConfig {
+/** The one value of ACCESS_IN_FRONT_IS_ONLY_CHECK that turns the token check off. */
+const OPT_OUT = "true";
+
+/** The variables' names and what is wrong with them, never their values: the caller sees this text. */
+function invalid(problem: string): AccessConfig {
+  return { kind: "invalid", reason: `This Worker is not configured: ${problem}. See "Deploy" in cf-worker/README.md.` };
+}
+
+export function accessConfig(teamDomain: string | undefined, aud: string | undefined, inFrontIsOnlyCheck?: string): AccessConfig {
   const domain = (teamDomain ?? "").trim();
   const audience = (aud ?? "").trim();
-  if (domain === "" && audience === "") return { kind: "off" };
-  if (domain === "" || audience === "" || /\s/.test(audience) || audience.length > 512) return { kind: "invalid" };
+  if (domain === "" && audience === "") {
+    return inFrontIsOnlyCheck === OPT_OUT ? { kind: "off" } : invalid("set ACCESS_TEAM_DOMAIN and ACCESS_AUD");
+  }
+  if (domain === "") return invalid("ACCESS_AUD is set but ACCESS_TEAM_DOMAIN is missing");
+  if (audience === "") return invalid("ACCESS_TEAM_DOMAIN is set but ACCESS_AUD is missing");
+  if (/\s/.test(audience) || audience.length > 512) return invalid("ACCESS_AUD is not a valid audience tag");
+  const badDomain = invalid("ACCESS_TEAM_DOMAIN is not an address like https://<your-team>.cloudflareaccess.com");
   let url: URL;
   try {
     url = new URL(domain.includes("://") ? domain : `https://${domain}`);
   } catch {
-    return { kind: "invalid" };
+    return badDomain;
   }
   if (url.protocol !== "https:" || url.username || url.password || url.port || url.pathname !== "/" || url.search || url.hash) {
-    return { kind: "invalid" };
+    return badDomain;
   }
   return { kind: "on", issuer: url.origin, audience };
 }
@@ -214,7 +229,7 @@ export interface AccessDeps {
 
 export async function checkAccess(request: Request, config: AccessConfig, deps: AccessDeps): Promise<AccessResult> {
   if (config.kind === "off") return { ok: true };
-  if (config.kind === "invalid") return { ok: false, status: 500, reason: "ACCESS_TEAM_DOMAIN and ACCESS_AUD must be set together, and valid" };
+  if (config.kind === "invalid") return { ok: false, status: 500, reason: config.reason };
   const token = request.headers.get(HEADER);
   if (!token) return { ok: false, status: 403, reason: "missing token" };
   const caches = deps.keyCaches ?? KEY_CACHES;
