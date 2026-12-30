@@ -1,5 +1,7 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { exampleFiles, variants } from "../scripts/example-variants.mjs";
 import { parseYaml } from "../src/discover/yaml";
@@ -217,6 +219,94 @@ describe("storage workflows", () => {
     });
     expect(select).toBeGreaterThan(at("terraform init"));
     expect(select).toBeLessThan(at("terraform plan"));
+  });
+});
+
+/**
+ * The trusted half has write permissions and handles an artifact that a fork
+ * wrote, so what decides where it writes has to come from the event.
+ */
+describe("fork-safe.yml", () => {
+  const untrusted = read("examples/fork-safe.yml");
+  const trusted = variants(untrusted, "examples/fork-safe.yml").find(({ name }) => name === "terraform-plan-comment")!.source;
+  const steps = allSteps(trusted).map(({ step }) => step);
+  const using = (action: string): Node => node(steps.find((step) => String(step["uses"]).startsWith(action))?.["with"], action);
+  const lookup = steps.find((step) => step["id"] === "pr");
+
+  it("takes the commit from the event and the pull request from the lookup", () => {
+    const given = using("Vydno/tf-diff-viz/aggregate@");
+    expect(given["head-sha"]).toBe("${{ github.event.workflow_run.head_sha }}");
+    expect(given["pr-number"]).toBe("${{ steps.pr.outputs.number }}");
+  });
+
+  it("looks the pull request up by values of the event only", () => {
+    expect(lookup?.["env"]).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      HEAD_OWNER: "${{ github.event.workflow_run.head_repository.owner.login }}",
+      HEAD_REPO_ID: "${{ github.event.workflow_run.head_repository.id }}",
+      HEAD_BRANCH: "${{ github.event.workflow_run.head_branch }}",
+      HEAD_SHA: "${{ github.event.workflow_run.head_sha }}",
+    });
+  });
+
+  it("has no script that touches the artifact", () => {
+    const dir = String(using("actions/download-artifact@")["path"]);
+    expect(dir).not.toBe("undefined");
+    expect(steps.map((step) => String(step["run"] ?? "")).filter((run) => run.includes(dir))).toEqual([]);
+    // Nor does the untrusted half offer it the two values.
+    expect(untrusted).not.toMatch(/> *\S*(?:pr-number|head-sha)/);
+  });
+
+  it("puts no expression into a script, in either half", () => {
+    const scripts = [untrusted, trusted].flatMap((source) => allSteps(source).map(({ step }) => String(step["run"] ?? "")));
+    expect(scripts.filter((run) => run.includes("${{"))).toEqual([]);
+  });
+
+  /** Run the lookup with a `gh` that prints `answer` in place of asking GitHub. */
+  function find(answer: string, env: Record<string, string> = {}): { status: number | null; stdout: string; output: string; args: string } {
+    if (typeof lookup?.["run"] !== "string") throw new Error("there is no lookup step");
+    const dir = mkdtempSync(join(tmpdir(), "fork-safe-"));
+    try {
+      writeFileSync(join(dir, "gh"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$GH_ARGS"\nprintf "%s" "$GH_ANSWER"\n', { mode: 0o755 });
+      for (const name of ["output", "args"]) writeFileSync(join(dir, name), "");
+      const { status, stdout } = spawnSync("bash", ["-e", "-c", lookup["run"]], {
+        encoding: "utf8",
+        env: {
+          PATH: `${dir}${delimiter}${process.env["PATH"]}`,
+          GH_ANSWER: answer,
+          GH_ARGS: join(dir, "args"),
+          GITHUB_OUTPUT: join(dir, "output"),
+          GITHUB_REPOSITORY: "acme/infra",
+          HEAD_OWNER: "fork",
+          HEAD_REPO_ID: "42",
+          HEAD_BRANCH: "$(exit 9)`exit 9`",
+          HEAD_SHA: "a".repeat(40),
+          ...env,
+        },
+      });
+      return { status, stdout, output: readFileSync(join(dir, "output"), "utf8"), args: readFileSync(join(dir, "args"), "utf8") };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("uses the one pull request that matches", () => {
+    const { status, output, args } = find("12\n");
+    expect({ status, output }).toEqual({ status: 0, output: "number=12\n" });
+    expect(args.split("\n")).toEqual(expect.arrayContaining(["repos/acme/infra/pulls", "state=open", "head=fork:$(exit 9)`exit 9`"]));
+    for (const field of ["HEAD_REPO_ID", "HEAD_BRANCH", "HEAD_SHA"]) expect(args).toContain(`== env.${field}`);
+  });
+
+  it.each([
+    ["no match", "", {}, "No open pull request"],
+    ["two matches", "12\n13\n", {}, "More than one"],
+    ["a deleted head repository", "12\n", { HEAD_REPO_ID: "" }, "names no head repository"],
+    ["a commit with a second line", "12\n", { HEAD_SHA: `${"a".repeat(40)}\nnumber=1` }, "no full commit id"],
+  ])("stops on %s", (_, answer, env, message) => {
+    const { status, stdout, output } = find(answer, env);
+    expect({ status, output }).toEqual({ status: 1, output: "" });
+    expect(stdout).toContain(`::error::`);
+    expect(stdout).toContain(message);
   });
 });
 
