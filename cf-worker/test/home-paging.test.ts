@@ -465,6 +465,18 @@ describe("entries that lead nowhere", () => {
     expect(calls).toBeLessThanOrEqual(BOUND);
   });
 
+  it("cannot raise the cost of a page with workspace names, one name at a time", async () => {
+    const bucket = new FakeBucket();
+    honest(bucket, 3);
+    // More names than the whole page has calls.
+    for (let k = 0; k < BOUND + 100; k++) bucket.putText(`index/workspaces/-junk${k}/x`, "x");
+    bucket.shortPages = 1;
+    const { text, calls } = await open(bucket);
+    expect(calls).toBeLessThanOrEqual(BOUND);
+    expect(bucket.listed.filter((o) => o.delimiter)).toHaveLength(1 + LIMITS.homeNameCalls);
+    expect(text).toContain("This bucket has 0+ workspaces");
+  });
+
   it("gives a link that works when a listing comes back empty and cut", async () => {
     const bucket = new FakeBucket();
     honest(bucket, 1);
