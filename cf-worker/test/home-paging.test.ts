@@ -559,6 +559,15 @@ describe("the cursor", () => {
     expect((await open(bucket, forged)).cards).toEqual(all);
   });
 
+  it("cannot name an entry of a workspace the page does not merge", async () => {
+    const bucket = new FakeBucket();
+    for (let w = 0; w < LIMITS.homeWorkspaces; w++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "5-1", slug: ws(w), createdAt: at(0) });
+    // The entry is there and names the run, but no page of the worker's would have shown the run for it.
+    addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "5-1", slug: "zz", createdAt: at(60) });
+    const { cards } = await open(bucket, `${NEWER}~1-1~zz.${inv(at(60))}.5-1.${inv(at(60))}`);
+    expect(runsOf(cards)).toEqual(["pr-1/5-1"]);
+  });
+
   it("cannot raise the cost of a page", async () => {
     const { bucket } = overlapping(LIMITS.homeCarried, 130, LIMITS.homeCarried);
     const [first] = [await open(bucket)];
