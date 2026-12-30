@@ -33,20 +33,26 @@ At least one of the `allowed_*` lists must be set, or Terraform stops. The
 warning about the [state](../r2-access/README.md#apply) applies here too: it
 holds a token that can read every report.
 
+On GitHub Enterprise Server, set `github_origin` to your server's origin. The
+Worker leaves out links to runs, pull requests and commits on any other origin
+than this one, and empty means github.com.
+
 Access now guards the hostname, though nothing answers there yet. Keep this
 order: the Worker must not be deployed first.
 
 ## 2. Deploy the Worker
 
-Get `cf-worker/` from a checkout of tf-diff-viz, or copy it next to this
-directory. Print the settings:
+Get a checkout of tf-diff-viz. A copy of `cf-worker/` alone is not enough: its
+tests run the report action from the same checkout. In this template's
+directory, print the settings:
 
 ```sh
 terraform output -raw wrangler_settings
 ```
 
-Put `routes`, `r2_buckets` and `vars` into `cf-worker/wrangler.jsonc`, in place
-of the keys of the same name (`routes` is commented out there). Leave
+Put `routes`, `r2_buckets` and `vars` into the checkout's
+`cf-worker/wrangler.jsonc`, in place of the keys of the same name (`routes` is
+commented out there). `vars` holds every variable the Worker has. Leave
 `workers_dev` and `preview_urls` at `false`: Access guards the hostname, not a
 `workers.dev` address. Then:
 
@@ -59,8 +65,14 @@ npx wrangler deploy
 
 `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` make the Worker check the Access token
 itself, so a request that got past Access is still refused. With only one of
-them set it refuses everything. `REPORT_SANDBOX` is explained in the
-[Worker's README](../../../cf-worker/README.md#review-marks-and-the-report-frame).
+them set it refuses everything.
+
+Leave `REPORT_SANDBOX` at `strict` if any workflow uses `show-sensitive`. With
+`same-origin`, one hostile file in the bucket could collect the unmasked values
+of every report its reader can open and send them out. The Worker's README has
+[both modes](../../../cf-worker/README.md#review-marks-and-the-report-frame) and
+[what a hostile report can do](../../../cf-worker/README.md#what-a-hostile-report-can-do)
+in each.
 
 ## 3. Check that it is closed
 

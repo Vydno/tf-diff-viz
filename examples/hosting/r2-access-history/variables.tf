@@ -28,6 +28,17 @@ variable "access_team_domain" {
   }
 }
 
+variable "github_origin" {
+  description = "Where the Worker's links to runs, pull requests and commits may go. Empty for github.com; for GitHub Enterprise Server its origin, for example https://github.example.com."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.github_origin == "" || can(regex("^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?$", var.github_origin))
+    error_message = "github_origin must be empty or look like https://github.example.com, without a path or a trailing slash."
+  }
+}
+
 variable "bucket_name" {
   description = "Name of the R2 bucket to create."
   type        = string

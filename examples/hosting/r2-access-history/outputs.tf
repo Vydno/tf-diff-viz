@@ -34,7 +34,8 @@ output "wrangler_settings" {
       bucket_name = cloudflare_r2_bucket.reports.name
     }]
     vars = {
-      REPORT_SANDBOX     = "strict"
+      REPORT_SANDBOX     = "strict" # keep it with show-sensitive, see README.md
+      GITHUB_ORIGIN      = var.github_origin
       ACCESS_TEAM_DOMAIN = var.access_team_domain
       ACCESS_AUD         = cloudflare_zero_trust_access_application.reports.aud
     }
