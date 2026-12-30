@@ -61,6 +61,12 @@ In a workflow of your own, keep three things from them:
   `head-sha`, and `pr-number` where the event has no number. With a number and
   no commit it fails.
 
+Private storage hides the HTML pages, not the plan. The workflows also put the
+masked plan in the pull request comment, the job summary and the check runs, a
+matrix keeps it as an artifact, and `terraform plan` prints its own output to the
+job log. In a public repository everyone can read those, with the ARNs, account
+IDs and resource names in them, however private the bucket is.
+
 ## Cloudflare R2 behind Access
 
 The cheapest option with real privacy. R2 charges nothing for egress, and
