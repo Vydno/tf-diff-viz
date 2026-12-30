@@ -19,6 +19,7 @@ import { gunzipSync } from "node:zlib";
 import { DEFAULT_SKIN, type Skin } from "../../src/core/render/skins";
 import { findChrome, launch, limit, type Page } from "./chrome";
 import { CLIP_PLAN, CLIP_VIEW, encodeClip, ffmpegVersion, findFfmpeg, FPS, recordClip } from "./clip";
+import { findLocal, localTraces } from "./local";
 import { CLIP, MANIFEST_FILE, manifestText, OUTPUT_DIR, README_SHOTS, SIZES, screenshotName, shotsFor, SKIN_ORDER, type Manifest } from "./matrix";
 
 const ROOT = process.cwd();
@@ -83,9 +84,8 @@ function renderReport(plan: string, skin: Skin): string {
 
   const html = readFileSync(out, "utf8");
   if (!html.includes(`dir <code>${reportDir(plan)}</code>`)) throw new Error(`${plan}: the report does not show ${reportDir(plan)} as its directory`);
-  for (const local of [ROOT, work, process.env.HOME]) {
-    if (local && local !== "/" && html.includes(local)) throw new Error(`${plan}: the report shows a local path, ${local}`);
-  }
+  const local = findLocal(html, localTraces(ROOT, work));
+  if (local) throw new Error(`${plan}: the report shows ${local}, which is of this machine`);
   return `${plan}/${skin}.html`;
 }
 

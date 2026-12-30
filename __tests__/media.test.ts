@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { findLocal } from "../scripts/media/local";
 import { MODES, README_SHOTS, SIZES, SKIN_ORDER, manifestText, screenshotName, shotsFor, type Manifest, type ScreenshotEntry } from "../scripts/media/matrix";
 import { DEFAULT_SKIN, SKINS } from "../src/core/render/skins";
 
@@ -62,6 +63,35 @@ describe("the manifest", () => {
   it("refuses a name used twice and one GitHub would change", () => {
     expect(() => manifestText(manifest("a.png", "a.png"))).toThrow('two files are called "a.png"');
     for (const name of ["a b.png", "a/b.png", "A.png", "../a.png", "a.exe"]) expect(() => manifestText(manifest(name))).toThrow("not a safe name");
+  });
+});
+
+describe("what a report tells about the machine", () => {
+  const local = { paths: ["/Users/mkowalski/src/R&D/tf diff"], names: ["mkowalski"] };
+  const [path, name] = [local.paths[0]!, local.names[0]!];
+
+  it.each([
+    ["as it is", "<code>/Users/mkowalski/src/R&D/tf diff/plan.json</code>"],
+    ["in another case", "/users/MKowalski/src/r&d/TF diff"],
+    ["in HTML", "/Users/mkowalski/src/R&amp;D/tf diff"],
+    ["in HTML by number", "&#x2F;Users&#47;mkowalski/src/R&#38;D/tf diff"],
+    ["in JSON", String.raw`"\/Users\/mkowalski\/src\/R\u0026D\/tf diff"`],
+    ["in a URL", "file=%2FUsers%2Fmkowalski%2Fsrc%2FR%26D%2Ftf%20diff"],
+  ])("finds a path %s", (_, html) => {
+    expect(findLocal(html, { ...local, names: [] })).toBe(path);
+  });
+
+  it("finds the name of an account on its own", () => {
+    for (const html of ["by mkowalski.", "mkowalski@laptop", "%2Fhome%2FMKowalski%2F"]) expect(findLocal(html, local)).toBe(name);
+  });
+
+  it("is not alarmed by a longer path or name", () => {
+    expect(findLocal("/Users/mkowalski2/src mkowalskis", { paths: ["/Users/mkowalski"], names: [name] })).toBeUndefined();
+  });
+
+  it("leaves out what is too short or too common to tell anything", () => {
+    const html = "cd /w/plan as root, node or osa; see /root/x and the runner";
+    expect(findLocal(html, { paths: ["/w", "/root/", "/"], names: ["root", "node", "osa", "runner", ""] })).toBeUndefined();
   });
 });
 

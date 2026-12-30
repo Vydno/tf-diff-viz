@@ -63,8 +63,15 @@ variable:
 | `MEDIA_CALL_TIMEOUT` | 60 | One answer from Chrome, or one page load |
 | `MEDIA_RUN_TIMEOUT` | 900 | The whole run |
 
-The run also fails when `examples/plans/` lacks the plan of the clip or of a
-README image, or a directory in it has no plan.
+The run also fails when:
+
+- `examples/plans/` lacks the plan of the clip or of a README image, or a
+  directory in it has no plan;
+- a report shows the repository's path, the temporary or home directory, or the
+  name of the account, also when it is escaped for HTML, JSON or a URL. A path
+  of one directory, such as `/w` or `/root`, is not looked for, nor is a name
+  under five letters or one that systems share, such as `runner`: those turn up
+  in a report by chance.
 
 ## What it writes
 
