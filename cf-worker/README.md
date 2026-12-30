@@ -291,15 +291,23 @@ fit is paged, or the page says what it left out:
   says so when there are more.
 - `/pr` and `/workspace` list up to 3,000 names.
 
-Cloudflare counts each R2 call as a subrequest. Workers Free allows 1,000
-subrequests to Cloudflare services per request, and Paid allows 10,000 by
-default, so the heaviest page (501) fits either plan. A Worker has at most six
+[Cloudflare's limits page](https://developers.cloudflare.com/workers/platform/limits/)
+(read on 2026-12-30) calls a subrequest "any request a Worker makes using the
+Fetch API or to Cloudflare services like R2, KV, or D1". Per invocation it
+allows 50 "subrequests" on Workers Free and 10,000 on Paid, and, in a row of its
+own, 1,000 "subrequests to internal services" on Free and by default 10,000 on
+Paid. The heaviest page (501) fits either plan if R2 bindings count as internal
+services, which the page does not spell out. It also gives a request on Free
+10 ms of CPU time. The home page's CPU time has not been measured against
+that. A Worker has at most six
 calls waiting for a response at once and queues the rest. With 100
 workspaces, the home page waits on about 17 rounds of `list`.
 
 R2 bills `list` as a Class A operation and `get`/`head` as Class B. A home
 page view with *W* workspaces costs about 1 + *W* Class A operations, plus one
-for each run it shows, and 40 Class B. The other pages cost at most 5 Class A
+for each run it shows. Its Class B operations are one for each workspace of the
+runs it shows, plus one for each run the link carried: about 40 when runs have
+up to 40 workspaces, 130 for a run of 130, and always fewer than 300. The other pages cost at most 5 Class A
 operations each. Parsed `run.json` files are cached in the worker's memory
 (2,000 per isolate, each for a minute, since a key can be written again), so
 repeat views within that minute mostly cost list calls.
