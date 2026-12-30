@@ -1,15 +1,25 @@
+import { Session, type Profiler } from "node:inspector";
+import { join, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import { setFlagsFromString } from "node:v8";
+
 /**
- * How a piece of work's time grows with its size, for tests that guard
- * against quadratic behaviour without depending on how fast or how busy the
- * machine is. `prepare(n)` builds the input for size n, untimed, and returns
- * the work to time.
+ * How a piece of work grows with its size, for tests that guard against
+ * quadratic behaviour. It counts what the code runs instead of timing it, so
+ * the result is the same on a busy machine as on an idle one: V8's block
+ * coverage says how often each function, loop body and branch under `src/`
+ * ran, and the sum of those is the count.
  *
- * The two samples last about as long, so that a busy machine slows both
- * alike: `factor` runs at size n in a row, against one run at `factor` times
- * n. Each sample is taken once to warm up, then `runs` times, the two taking
- * turns, and the best of each is kept. `ratio` is the large sample's time
- * over the small one's (raised to `floor` ms, so a near-zero time cannot make
- * it large): about 1 for work linear in n, about `factor` for quadratic work.
+ * `prepare(n)` builds the input for size n, uncounted, and returns the work
+ * to count, at size n and at `factor` times n. `ratio` is the large count
+ * over `factor` times the small one: about 1 for work linear in n, up to
+ * `factor` for quadratic work.
+ *
+ * Two limits. A built-in counts as the one block that calls it, however long
+ * it runs: a callback given to `find` or `filter` is counted, the scan inside
+ * `includes`, `join` or a spread is not. And V8 counts blocks only in
+ * functions first called after counting began, which is when this module
+ * loads: import it before anything from `src/`. `growth` throws otherwise.
  */
 export interface Growth {
   small: number;
@@ -17,23 +27,62 @@ export interface Growth {
   ratio: number;
 }
 
-export function growth(prepare: (n: number) => () => unknown, n: number, factor: number, { runs = 5, floor = 5 } = {}): Growth {
+const SOURCE = pathToFileURL(join(__dirname, "..", "src") + sep).href;
+
+const session = new Session();
+session.connect();
+session.post("Profiler.enable");
+startCoverage();
+
+export function growth(prepare: (n: number) => () => unknown, n: number, factor: number): Growth {
   const one = prepare(n);
-  const small = () => {
-    for (let i = 0; i < factor; i++) one();
-  };
-  const large = prepare(n * factor);
-  small();
-  large();
-  let best = { small: Infinity, large: Infinity };
-  for (let i = 0; i < runs; i++) {
-    best = { small: Math.min(best.small, time(small)), large: Math.min(best.large, time(large)) };
+  const many = prepare(n * factor);
+  // Optimized code does not count function calls, and when V8 optimizes a
+  // function depends on timing. So the optimizers are off while counting, and
+  // starting coverage again drops the code optimized before. Maglev stays off:
+  // whether it was on differs between Node versions and cannot be asked.
+  setFlagsFromString("--no-maglev");
+  setFlagsFromString("--no-opt");
+  try {
+    startCoverage();
+    one(); // so that what is worked out once and kept is in neither count
+    const small = count(one);
+    const large = count(many);
+    return { small, large, ratio: large / (small * factor) };
+  } finally {
+    setFlagsFromString("--opt");
   }
-  return { ...best, ratio: best.large / Math.max(best.small, floor) };
 }
 
-function time(work: () => unknown): number {
-  const started = performance.now();
+function startCoverage(): void {
+  session.post("Profiler.startPreciseCoverage", { callCount: true, detailed: true }, (error) => {
+    if (error) throw error;
+  });
+}
+
+/** How many blocks under `src/` the work runs. */
+function count(work: () => unknown): number {
+  takeCoverage(); // sets every count back to zero
   work();
-  return performance.now() - started;
+  const called = takeCoverage()
+    .filter((script) => script.url.startsWith(SOURCE))
+    .flatMap((script) => script.functions)
+    .filter((fn) => fn.ranges[0]!.count > 0);
+  if (called.length === 0) throw new Error(`nothing under ${SOURCE} ran, so there is nothing to count`);
+  const uncounted = called.filter((fn) => !fn.isBlockCoverage).map((fn) => fn.functionName || "(anonymous)");
+  if (uncounted.length > 0) {
+    throw new Error(`no block counts for ${uncounted.join(", ")}: import scaling.ts before anything from src/`);
+  }
+  return called.flatMap((fn) => fn.ranges).reduce((sum, range) => sum + range.count, 0);
+}
+
+/** The counts since the last call. The session is in-process, so its callback runs before `post` returns. */
+function takeCoverage(): Profiler.ScriptCoverage[] {
+  let result: Profiler.ScriptCoverage[] | undefined;
+  session.post("Profiler.takePreciseCoverage", (error, taken) => {
+    if (error) throw error;
+    result = taken.result;
+  });
+  if (!result) throw new Error("the inspector gave no coverage");
+  return result;
 }

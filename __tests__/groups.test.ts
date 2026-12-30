@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { growth } from "./scaling"; // before src/: see there
 import { parsePlan } from "../src/core/parse";
 import { renderHtml } from "../src/core/render/html";
 import { CLIENT_SOURCE } from "../src/core/render/client";
@@ -15,7 +16,6 @@ import {
 } from "../src/core/render/groups";
 import { addCounts, emptyCounts, type AggregateReport, type AttrChange, type ChangeAction, type ResourceChange, type WorkspaceReport } from "../src/core/types";
 import { generateLargePlan } from "../scripts/gen-large-plan";
-import { growth } from "./scaling";
 
 const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(join(__dirname, "..", "fixtures", name), "utf8"));
@@ -160,7 +160,7 @@ describe("layoutChanges", () => {
     expect(groups[0]!.types[0]!.typeHint).toBe(`most changed: path (${n}), tags (${n})`);
   });
 
-  it("renders many module instances of one type in time linear in their number", () => {
+  it("renders many module instances of one type with work linear in their number", () => {
     const prepare = (n: number) => {
       const plan = {
         format_version: "1.2",
@@ -179,11 +179,11 @@ describe("layoutChanges", () => {
       const report = aggregate([ws]);
       return () => renderHtml(report);
     };
-    // A page of 4,000 instances takes about as long as eight pages of 500
-    // (a ratio near 1), however busy the machine. Working out the type's
-    // hint over every instance for each of them gives over 5 here.
+    // A page of 4,000 instances runs about eight times the code a page of 500
+    // does (a ratio near 1). Working out the type's hint over every instance
+    // for each of them gives over 7 here.
     const { ratio } = growth(prepare, 500, 8);
-    expect(ratio).toBeLessThan(3);
+    expect(ratio).toBeLessThan(1.5);
   }, 60_000);
 
   it("gives no hint when nothing repeats or there is a single resource", () => {

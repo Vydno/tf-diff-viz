@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { growth } from "./scaling"; // before src/: see there
 import { driftOutcome, driftOutcomes, driftTouch, plannedChanges, restoresPrior, sameValue, type Missing } from "../src/core/drift";
 import { parsePlan } from "../src/core/parse";
 import {
@@ -32,7 +33,6 @@ import {
 import { pathToString } from "../src/core/util";
 import { sanitizeWorkspaceReport } from "../src/core/validate";
 import { generateLargePlan } from "../scripts/gen-large-plan";
-import { growth } from "./scaling";
 
 /* ------------------------------------------------------------------ *
  * building blocks
@@ -295,12 +295,11 @@ describe("driftOutcome", () => {
         out = drift.map((d) => driftOutcome(d, index, NONE, cache));
       };
     };
-    // 10,000 entries once take about as long as 1,250 entries eight times
-    // (a ratio near 1), however busy the machine. Looking each address up by
-    // going through the planned changes in turn gives over 2 here, and
-    // more the longer the lists.
+    // 10,000 entries run about eight times the code 1,250 do (a ratio near 1).
+    // Looking each address up by going through the planned changes in turn
+    // gives over 2 here, and more the longer the lists.
     const { ratio } = growth(prepare, 1_250, 8);
-    expect(ratio).toBeLessThan(1.6);
+    expect(ratio).toBeLessThan(1.5);
     expect(out).toHaveLength(10_000);
     expect(new Set(out)).toEqual(new Set(["untouched"]));
   }, 60_000);
