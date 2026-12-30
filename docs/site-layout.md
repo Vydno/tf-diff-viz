@@ -7,8 +7,11 @@ same bucket without overwriting each other, as long as the workspaces of a run
 have [different slugs](#one-slug-per-workspace).
 
 This layout is a contract: anything that reads the bucket, such as the
-Cloudflare Worker in `cf-worker/`, depends on it. The code is
-`src/core/site.ts`.
+Cloudflare Worker in [`cf-worker/`](../cf-worker/README.md), depends on it.
+The action's side is `src/core/site.ts`, the Worker's is
+`cf-worker/src/layout.ts` and `meta.ts`. `cf-worker/test/action.test.ts` runs
+the action and reads its tree with the Worker, so a change on one side alone
+fails CI.
 
 ```
 runs/<scope>/<sha>/<run>/<slug>/index.html
@@ -27,11 +30,21 @@ first, with no need to walk `runs/`.
 | `<scope>` | `pr-<number>` when the run has a pull request number (the `pr-number` input, or else the triggering pull request), otherwise `manual` |
 | `<sha>` | the full 40-character commit the plan is for, in lowercase: the `head-sha` input if given, or else the pull request's head commit from the event (never the ephemeral merge commit), or else, for a run without a pull request, `GITHUB_SHA` |
 | `<run>` | `<GITHUB_RUN_ID>-<GITHUB_RUN_ATTEMPT>`, the attempt `1` when the runner does not say |
-| `<slug>` | the workspace slug in the form the aggregate action gives it: the `slug` input, or the label, through the same `slugify` (`[a-z0-9-]`, at most 80 characters) |
+| `<slug>` | the workspace slug in the form the aggregate action gives it: the `slug` input, or the label, through the same `slugify` |
 | `<inv>` | `9999999999999 - Date.parse(createdAt)`, left-padded with zeros to 13 digits, so a plain lexicographic listing is newest first |
 
-Every segment must be 1 to 128 of `A-Z a-z 0-9 . _ -`, start with a letter
-or digit, and hold no `..`. A slug always meets that once slugified.
+Each segment has one grammar. The action fails the step rather than write a
+key outside it, and the Worker ignores such a key in a listing and answers
+404 for it. The edges are in `fixtures/site-layout-grammar.json`, which the
+tests of both sides run.
+
+| Segment | Grammar |
+| --- | --- |
+| `<scope>` | `manual` or `pr-[1-9][0-9]{0,9}` |
+| `<sha>` | `[0-9a-f]{40}` |
+| `<run>` | `[1-9][0-9]{0,19}-[1-9][0-9]{0,3}` |
+| `<slug>` | `[a-z0-9][a-z0-9-]{0,79}` |
+| `<inv>` | `[0-9]{13}`, so `createdAt` lies between 1970-01-01T00:00:00.000Z and 2286-11-20T17:46:39.999Z |
 
 If the commit or the run id cannot be found, or is malformed, `site-dir`
 fails the step with an error rather than write to a path the run does not
@@ -43,13 +56,17 @@ It also fails, at the same point, when the pull request's number is known but
 its commit is not: the event is not about that pull request's code
 (`issue_comment`, or `workflow_run` and `workflow_dispatch` with `pr-number`)
 and there is no `head-sha`. `GITHUB_SHA` is then a commit of the default
-branch, not the one planned. Pass `head-sha`.
+branch, not the one planned. Pass `head-sha`. A `pr-number` that is not a
+pull request's in plain digits, such as `0`, `1.5` or `1e3`, fails too, rather
+than file the run under `manual` or another number. An empty one counts as not
+given.
 
 ## One slug per workspace
 
 Two workspaces of one run that share a slug share a path. Labels that differ
 only in case or punctuation do: `Prod_EU` and `prod-eu` are both `prod-eu`.
-Give every workspace its own label or `slug`.
+Give every workspace its own label or `slug`, different within the first 80
+characters of the slug.
 
 - In one job, where several calls of the action write to the same `site-dir`,
   the second workspace fails the step before its plan is read.
@@ -61,6 +78,21 @@ Give every workspace its own label or `slug`.
 The same workspace, by its label, reported again in the same job and run
 attempt replaces its own page and its index entry, with a warning. A re-run
 is a new attempt, so it has a new `<run>` and replaces nothing.
+
+## When a key is written again
+
+A new run, or a new attempt of a run, gets keys of its own, so most keys are
+written once. A page and its `run.json` can still be replaced in the bucket:
+
+- by a matrix leg whose workspace has the same slug, as above;
+- by a job that reports a workspace twice and syncs after each call. The first
+  call's index entry then stays in the bucket too, and the history lists the
+  run twice, as the Worker's home page can when the two entries are far apart.
+  Sync once, after the last call.
+
+So a reader must not keep a page or a record for good. The Worker keeps a
+parsed record for at most a minute, and lets the browser store no report and
+no `run.json`.
 
 ## What may be in `site-dir`
 
@@ -80,7 +112,8 @@ It fails the step, naming the path, when there is:
   adds five, so that is about 2,000 workspaces in one job.
 
 So several calls in one job can share a `site-dir` if they are for the same
-pull request, commit and run, one after another. A call that failed halfway
+pull request, commit and run, one after another, and use one version of the
+action: a record another version wrote with other fields is refused. A call that failed halfway
 through writing leaves a tree the next one refuses. Start from a directory that
 is empty or missing, such as one under `${{ runner.temp }}`: on a self-hosted
 runner, one that outlives the job still holds the last run, and is refused.
@@ -99,6 +132,43 @@ It also looks at the way to the directory:
 What it cannot tell is listed in
 [security.md](security.md#showing-sensitive-values-show-sensitive).
 
+## One run, several times
+
+`createdAt`, and `<inv>` with it, is taken by each call of the action.
+Workspaces of one run therefore have different times, minutes or hours apart
+in a matrix, and other runs may lie between them in the index. What the
+workspaces of a run share is `<scope>/<sha>/<run>`. A reader must group by
+that and never by time. The Worker's home page puts a run where its newest
+workspace is, shows it whole, and cuts pages only between runs.
+
+## Re-run attempts
+
+"Re-run failed jobs" raises the attempt for the whole run but runs only the
+jobs that failed. The others write nothing, so their pages stay under the
+earlier attempt, and a link built from the new attempt misses them. The action
+does not copy or alias them: it runs in the jobs that are re-run and knows
+nothing of the others.
+
+The Worker closes the gap when it reads, because attempts of one run differ
+only after the `-` in `<run>`. A run page links to the other attempts, and to
+the workspaces only they have. A `/view/` link to an attempt with no page for
+the workspace answers 404 with links to the attempts that have one. It does
+not redirect: the bucket does not say whether the job was left out of the
+re-run or failed before its report, and an older plan should not pass for the
+new one. Without the Worker, re-run all jobs instead.
+
+## Expiry
+
+`runs/` and `index/` must expire together: give both prefixes a lifecycle rule
+with the same number of days. The objects of one run are uploaded in one sync,
+so they then go at about the same time.
+
+If `index/` outlives `runs/`, its entries point at pages that are gone. The
+Worker leaves such entries out without a note, so the history gets shorter
+rather than full of dead links, but it still pays for reading them. If `runs/`
+outlives `index/`, the pages still open and pull request pages still list
+them, but the home and workspace pages do not.
+
 ## `index.html`
 
 `index.html` is the same HTML the action writes to `out-dir`, byte for byte.
@@ -115,6 +185,7 @@ two spaces, with a final newline. Keys in this order:
 ```json
 {
   "schema": 1,
+  "version": "0.1.0",
   "workspace": "prod / eu-west-1",
   "slug": "prod-eu-west-1",
   "scope": "pr-12",
@@ -136,11 +207,12 @@ two spaces, with a final newline. Keys in this order:
 
 | Key | Meaning |
 | --- | --- |
-| `schema` | `1`. Raised only if a reader of an older layout would misread the record |
-| `workspace` | the display label, as in the report |
+| `schema` | `1`. Raised only if a reader of an older layout would misread the record. A new key does not raise it: readers ignore keys they do not know |
+| `version` | the version of tf-diff-viz that wrote the record and the page |
+| `workspace` | the display label, as in the report, at most 120 characters |
 | `slug`, `scope`, `sha`, `run` | the path segments above |
 | `pr` | the pull request number, `null` when `scope` is `manual` |
-| `ref` | the branch: the pull request's head branch, or, for a run without a pull request, the workflow's branch without `refs/heads/`; `""` for a tag or any other ref, and when the event does not carry the pull request (`pr-number`, `issue_comment`), as its branch is not known then |
+| `ref` | the branch, at most 200 characters: the pull request's head branch, or, for a run without a pull request, the workflow's branch without `refs/heads/`; `""` for a tag or any other ref, and when the event does not carry the pull request (`pr-number`, `issue_comment`), as its branch is not known then |
 | `actor` | `GITHUB_ACTOR`, `""` when unset |
 | `repository` | `owner/repo` |
 | `runUrl` | the workflow run's page, `""` when it cannot be built |
@@ -150,6 +222,12 @@ two spaces, with a final newline. Keys in this order:
 | `destructive` | something is deleted or replaced, like the `destructive` output above 0 |
 | `sensitive` | whether `index.html` shows sensitive values unmasked |
 | `path` | `index.html` of this run, relative to the root of the tree |
+
+A longer `workspace` or `ref` is cut and ends in `…`. After it, a cut
+`workspace` has a space and the first 16 hex digits of the SHA-256 of the whole
+label, so two long labels that start alike stay different. They are labels only.
+The Worker does not read a record over 16 KiB; these limits keep every record
+far below that.
 
 The action sets two outputs when `site-dir` is given: `site-dir`, the
 directory as an absolute path, and `site-path`, this workspace's prefix
@@ -166,6 +244,14 @@ tree:
 
 ```yaml
 workspace-url: https://plans.example.com/runs/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}/index.html
+```
+
+With the Worker in front of the bucket, use `/view/` in place of `/runs/` and
+drop `/index.html`, so that links also survive
+[a partial re-run](#re-run-attempts):
+
+```yaml
+workspace-url: https://plans.example.com/view/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}
 ```
 
 `{slug}` is filled in with each workspace's slug, and must be in the path or

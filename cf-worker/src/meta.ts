@@ -7,7 +7,8 @@
  * scope, commit, run, slug, the pull request number that goes with the scope,
  * counts, flags, and a `path` equal to the key the report sits under); fields
  * that are only displayed (branch, actor, repository, run URL, time) are
- * dropped one by one when they look wrong, without losing the entry.
+ * dropped one by one when they look wrong, without losing the entry. Unknown
+ * keys are ignored, so the action can add a field without raising `schema`.
  */
 import { isRun, isScope, isSha, isSlug, prNumber, runKey, type RunRef } from "./layout";
 
@@ -40,10 +41,15 @@ export interface RunMeta extends RunRef {
   sensitive: boolean;
 }
 
+/** The longest labels shown; the action cuts them to the same lengths. */
+export const MAX_WORKSPACE_CHARS = 120;
+export const MAX_REF_CHARS = 200;
+
 const COUNT_KEYS = ["create", "update", "delete", "replace", "total"] as const;
 const MAX_COUNT = 10_000_000;
 
-const ACTOR = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/;
+/** A GitHub login. Enterprise-managed users have an `_` in theirs, apps end in `[bot]`. */
+const ACTOR = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}(?:\[bot\])?$/;
 const REPOSITORY = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
@@ -165,9 +171,9 @@ export function parseRunMeta(text: string, expect: Partial<RunRef>, forge: strin
   const time = createdAt(data["createdAt"]);
   return {
     ...ref,
-    workspace: cleanText(data["workspace"], 120) || slug,
+    workspace: cleanText(data["workspace"], MAX_WORKSPACE_CHARS) || slug,
     pr,
-    ref: cleanText(data["ref"], 200),
+    ref: cleanText(data["ref"], MAX_REF_CHARS),
     actor: str(data["actor"], ACTOR),
     repository: str(data["repository"], REPOSITORY),
     runUrl: forgeUrl(data["runUrl"], forge),

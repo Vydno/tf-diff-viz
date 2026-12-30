@@ -19,13 +19,13 @@ GitHub Actions ──(R2 API token, write)──▶ R2 bucket ◀──(binding:
 
 | Path | Shows | R2 calls at most |
 | --- | --- | --- |
-| `/` | Recent runs across all workspaces, newest first, grouped by run. `?after=` pages on. | 1 list + 2 lists per workspace (first 100 workspaces) + 40 gets = **241** |
+| `/` | Recent runs across all workspaces, newest first. A run stands where its newest workspace is and is never split between pages. `?after=` pages on. | 1 list + 200 lists of workspace indexes (first 100 workspaces) + 300 gets and lists for the runs themselves = **501**; [usually far fewer](#limits) |
 | `/pr` | Pull requests that have reports, highest number first | **3** lists |
 | `/pr/<n>` | The runs of one pull request, newest first, by commit; `?sha=<40 hex>` narrows to a commit, `?page=` pages on | 5 lists + 50 gets = **55** |
 | `/manual` | Runs started by hand (`workflow_dispatch`), like `/pr/<n>` | **55** |
 | `/workspace` | All workspaces | **3** lists |
-| `/workspace/<slug>` | One workspace's history, newest first; `?cursor=` pages on | 1 list + 25 gets = **26** |
-| `/view/<scope>/<sha>/<run>/<slug>` | The report in a frame, with the run's other workspaces, previous and next run, links to the PR, commit and Actions run | 1 get + 1 head + 1 list + 2 lists + 2 gets = **7** |
+| `/workspace/<slug>` | One workspace's history, newest first; `?cursor=` pages on | 1 list + 25 gets + 25 heads = **51** |
+| `/view/<scope>/<sha>/<run>/<slug>` | The report in a frame, with the run's other workspaces, previous and next run, other attempts, links to the PR, commit and Actions run | 5 lists + 3 gets + 3 heads = **11** |
 | `/runs/<scope>/<sha>/<run>/<slug>/index.html` | The stored report, byte for byte, under its own policy. This is what the frame loads ("Open report alone"). | **1** get |
 | `/runs/<scope>/<sha>/<run>/<slug>/run.json` | The stored metadata, as inert JSON | **1** get |
 | `/assets/style-<hash>.css` | The one stylesheet | none |
@@ -43,13 +43,24 @@ runs/<scope>/<sha>/<run>/<slug>/run.json
 index/workspaces/<slug>/<inv>-<run>.json      (same bytes as run.json)
 ```
 
-`<scope>` is `pr-<n>` or `manual`, `<sha>` is a full 40-hex commit, `<run>` is
-`<run_id>-<attempt>`, and `<inv>` is `9999999999999 − createdAt in ms`,
-zero-padded to 13 digits, so listing a workspace's index is newest first.
+That document has the grammar of each segment, the fields of `run.json` and
+the rules around it: when a key can be written again, how runs and attempts
+belong together, and that both prefixes expire together. The worker accepts a key only if every segment matches the grammar.
+It never builds a key from a request without checking it first. Keys that
+don't match are ignored when listing and are a 404 when requested.
 
-The worker accepts a key only if every segment matches that grammar. It never
-builds a key from a request without checking it first. Keys that don't match
-are ignored when listing and are a 404 when requested.
+Two consequences show on the pages:
+
+- **Partial re-runs.** After "Re-run failed jobs", the jobs that weren't
+  re-run have their pages under the earlier attempt. A run page links to the
+  other attempts and to the workspaces only they have. A `/view/` link to an
+  attempt without a page for the workspace is a 404 that links to the attempts
+  that have one.
+- **Expired runs.** An index entry whose report is gone is left out of the
+  home and workspace pages without a note.
+
+`test/action.test.ts` runs the committed report action (`../dist`) and reads
+its tree with the worker, so the two can't drift apart unnoticed.
 
 ## Deploy
 
@@ -64,7 +75,7 @@ npm ci
 npx wrangler login
 npx wrangler r2 bucket create tf-diff-viz-reports
 # Reports and their index entries go after 90 days. Use the same number for both
-# prefixes, or the index will list runs whose reports are gone.
+# prefixes: docs/site-layout.md ("Expiry") says what happens otherwise.
 npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-runs runs/ --expire-days 90
 npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-index index/ --expire-days 90
 ```
@@ -73,8 +84,8 @@ Keep the bucket private: don't turn on its `r2.dev` URL or attach a public
 custom domain to it. The worker reads it through a binding, which needs
 neither.
 
-If a run page's report has already expired, the worker says so. If its
-`run.json` is gone, the report is still shown.
+If a run page's report has already expired but its `run.json` hasn't, the
+worker says so. If its `run.json` is gone, the report is still shown.
 
 ### 2. Give the workflow a token that can write
 
@@ -293,34 +304,79 @@ fit is paged, or the page says what it left out:
 
 - `/` merges the first 100 workspaces by name. With more, it says so, and the
   workspace and pull request pages cover the rest.
+- `/` shows every run once, and a run id that reported for two pull requests or
+  commits once under each. To do that, the link to older runs names the runs
+  already shown that have older entries. Following the worker's own links, an
+  index entry is left out only after it was read, on this page or a newer one,
+  and only if the pull request, commit and run it names were shown. A run is
+  shown again, never lost, in three cases:
+  - More than 60 such runs are open where a page ends (fewer if their names fill
+    the link's 4,000 characters).
+  - The first report of a workspace reported twice is over 40 entries further
+    down that workspace's index.
+  - The run is expiring: one workspace's page is gone, its index entry is not,
+    and that entry is over 40 entries down that workspace's index. This can
+    happen while the pages of a long matrix run expire.
+- The link to older runs (`?after=`) is plain text, neither signed nor encrypted.
+  It holds only times, run ids and workspace slugs, and each has to match the
+  layout's grammar. The time up to which a run's entries count as read is
+  believed as written, so a hand-edited link can leave a run out of the page it
+  opens. It does so only for whoever opens that link, reveals nothing, and
+  can't make a page cost more than its maximum.
+- A page of `/` has no runs and still links to older ones only where its calls
+  went to index entries that lead to no report or to runs already shown, or
+  where its lists returned nothing but other keys.
+- Keys outside the layout can hide the index entries behind them that are of the
+  same millisecond, once a page can't list past them: from 9,040 such keys in
+  one workspace, or from 1,040 in each of 100 workspaces (plus one for each run
+  the link carries). Entries of other times are not affected.
+- Someone who can write to the bucket can still hide runs from `/`, and the
+  worker can't prevent it. They can overwrite or delete a run's index entries, or
+  add 100 workspace names that sort before the real ones, in which case `/` says
+  that it merged only the first 100. `/pr/<n>` and `/workspace/<slug>` depend on
+  neither that link nor the merge, and `/pr/<n>` doesn't read the index at all.
+- `/` looks at the first 1,000 keys of a run, about 500 workspaces. When there
+  are more, the card says that workspaces are missing and links to the run page,
+  which lists up to 1,000.
 - `/pr/<n>` and `/manual` look at the first 5,000 keys of the scope, about
   2,500 workspace reports. A larger scope says so, and the workspace pages
   still show everything.
 - `/view/...` looks for the previous and next run in the first 2,000 entries
   of the workspace's index, and shows tabs for up to 1,000 workspaces. It says
-  so when it stopped before the end.
+  so when it stopped before the end. It looks for other attempts in the first
+  1,000 keys of the run id, about 500 workspace reports over all attempts, and
+  says so when there are more.
 - `/pr` and `/workspace` list up to 3,000 names.
 
-Cloudflare counts each R2 call as a subrequest. Workers Free allows 1,000
-subrequests to Cloudflare services per request, and Paid allows 10,000 by
-default, so the subrequests of the heaviest page (241) fit either plan. A
-Worker has at most six calls waiting for a response at once and queues the
-rest. With 100 workspaces, the home page waits on about 17 rounds of `list`.
+[Cloudflare's limits page](https://developers.cloudflare.com/workers/platform/limits/)
+(read on 2026-12-30) calls a subrequest "any request a Worker makes using the
+Fetch API or to Cloudflare services like R2, KV, or D1". Per invocation it
+allows 50 "subrequests" on Workers Free and 10,000 on Paid, and, in a row of its
+own, 1,000 "subrequests to internal services" on Free and by default 10,000 on
+Paid. The subrequests of the heaviest page (501) fit either plan if R2 bindings
+count as internal services, which the page does not spell out. A Worker has at
+most six calls waiting for a response at once and queues the rest. With 100
+workspaces, the home page waits on about 17 rounds of `list`.
 
 CPU time is a separate limit, and **it has not been measured on Cloudflare**.
-Workers Free allows 10 ms of CPU per request. In a rough run in Node on a
-laptop, the two heaviest pages (`/` with 100 workspaces, and `/pr/<n>` with
-5,000 keys) came near or over that, so Free may not be enough for a large
-bucket. If Cloudflare reports that the Worker exceeded its CPU limit (error
-1102), move to Workers Paid, which allows far more, or lower
-`homeWorkspaces`, `scopeListPages` and `scopePageReads` in `src/limits.ts`.
+Workers Free allows 10 ms of CPU per request. Measured in Node on a laptop
+(Apple M5 Pro), the home page with 60 runs took about 11 ms of CPU for 100
+workspaces and 7 ms for 20 as the first request of a new process, and about
+2 ms and 0.5 ms once the code was warm. In a rougher run there, `/pr/<n>` with
+5,000 keys also came near or over 10 ms. So Free may not be enough for a bucket
+with around 100 workspaces or a pull request with thousands of keys. If
+Cloudflare reports that the Worker exceeded its CPU limit (error 1102), move to
+Workers Paid, which allows far more, or lower `homeWorkspaces`,
+`scopeListPages` and `scopePageReads` in `src/limits.ts`.
 
 R2 bills `list` as a Class A operation and `get`/`head` as Class B. A home
-page view with *W* workspaces costs about 1 + *W* Class A and 40 Class B
-operations. The other pages cost at most 5 Class A operations each. Parsed
-`run.json` files are cached in the worker's memory (2,000 per isolate; keys
-are rarely written again, and each file is read again after a minute), so
-repeat views mostly cost list calls.
+page view with *W* workspaces costs about 1 + *W* Class A operations, plus one
+for each run it shows. Its Class B operations are one for each workspace of the
+runs it shows, plus one for each run the link carried: about 40 when runs have
+up to 40 workspaces, 130 for a run of 130, and always fewer than 300. The other pages cost at most 5 Class A
+operations each. Parsed `run.json` files are cached in the worker's memory
+(2,000 per isolate, each for a minute, since a key can be written again), so
+repeat views within that minute mostly cost list calls.
 
 ## Local development
 

@@ -72,6 +72,7 @@ h2 { font-size: 16px; font-weight: 600; margin: 24px 0 8px; }
 .note { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); color: var(--muted); }
 
 .run { margin: 0 0 12px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.run .note { margin: 8px 12px; }
 .run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 8px 12px; background: var(--surface-alt); border-bottom: 1px solid var(--border); }
 .run-head .scope { font-weight: 600; color: var(--text); }
 .run-head .when { margin-left: auto; color: var(--muted); }

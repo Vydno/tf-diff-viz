@@ -5,21 +5,49 @@
  * README.md ("Limits") explains the resulting per-page cost.
  */
 export const LIMITS = {
-  /** `/`: index entries (one run.json read each) per page. */
+  /**
+   * `/`: index entries per page. Runs are never split, so a single run with
+   * more workspaces than this has a page to itself.
+   */
   homeEntries: 40,
-  /** `/`: workspaces whose index is merged; one list call each (two if R2 returns a short page). */
+  /** `/`: workspaces whose index is merged. */
   homeWorkspaces: 100,
+  /**
+   * `/`: list calls over those indexes: one each, and the rest for the ones
+   * that hold the page back (R2 returned a short page, or junk), within so
+   * many rounds of parallel calls.
+   */
+  homeListCalls: 200,
+  homeListRounds: 10,
+  /**
+   * `/`: how many of those list calls may go to the names of the workspaces
+   * instead, after the one that has its own. It leaves one for each index.
+   */
+  homeNameCalls: 100,
+  /**
+   * `/`: every other call but the list of workspaces: a get for each run the
+   * cursor carries and for each record, a list for each run's directory. The
+   * first run needs at most two for each merged workspace, so whatever the
+   * cursor carries, a page gets past it: homeCarried + 2 * homeWorkspaces.
+   */
+  homeCalls: 300,
+  /** `/`: runs its cursor may carry, and the length of that cursor. */
+  homeCarried: 60,
+  homeCursorChars: 4000,
   /** `/pr/<n>` and `/manual`: list calls over the scope (1000 keys each, two keys per workspace run). */
   scopeListPages: 5,
   /** `/pr/<n>` and `/manual`: run.json reads and runs per page. */
   scopePageReads: 50,
   scopePageRuns: 15,
-  /** `/workspace/<slug>`: index entries (and run.json reads) per page. */
+  /** `/workspace/<slug>`: index entries per page, each one read and one head of its report. */
   workspacePage: 25,
   /** `/pr` and `/workspace`: list calls (up to 1000 names each). */
   catalogueListPages: 3,
   /** `/view/...`: list calls spent looking for the previous and next run of the workspace. */
   neighbourListPages: 2,
+  /** `/view/...`: keys of the run id looked at for other attempts, and list calls for them (the second only past junk or a short page). */
+  attemptKeys: 1000,
+  attemptListPages: 2,
   /** Parsed run.json files kept in memory per isolate, and for how long: a key can be written again. */
   metaCacheEntries: 2000,
   metaCacheMs: 60_000,

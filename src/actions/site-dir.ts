@@ -21,6 +21,7 @@ import {
   runIndexPath,
   siblingLocation,
   siteFiles,
+  workspaceLabel,
   type RunRecord,
   type SiteLocation,
 } from "../core/site";
@@ -188,7 +189,7 @@ async function earlierReports(siteDir: string, location: SiteLocation): Promise<
     const record = text === undefined ? undefined : readRunRecord(at, text);
     if (!record) {
       throw new Error(
-        `site-dir already holds a page for the slug "${slug}" in this run (${at.prefix} in ${siteDir}), and no record of whose it is: it needs both index.html and the run.json this action writes. ${ELSEWHERE}`,
+        `site-dir already holds a page for the slug "${slug}" in this run (${at.prefix} in ${siteDir}), and no record of whose it is: it needs both index.html and the run.json this action writes. Another version of the action may have written it: use one version in the whole job. ${ELSEWHERE}`,
       );
     }
     const index = runIndexPath(at, invertedTime(record.createdAt));
@@ -202,6 +203,7 @@ async function earlierReports(siteDir: string, location: SiteLocation): Promise<
   return reports;
 }
 
+/** `workspace` is the label as `run.json` holds it, cut when it is long. */
 function refuseOther(earlier: RunRecord | undefined, workspace: string, location: SiteLocation): void {
   if (earlier === undefined || earlier.workspace === workspace) return;
   throw new Error(
@@ -230,7 +232,7 @@ export async function checkSiteDir(siteDir: string, outDir: string, outFiles: st
     }
     real.push(to);
   }
-  refuseOther((await earlierReports(site, location)).get(location.slug), workspace, location);
+  refuseOther((await earlierReports(site, location)).get(location.slug), workspaceLabel(workspace), location);
   return real.slice(1);
 }
 

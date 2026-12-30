@@ -86,8 +86,12 @@ describe("run.json validation", () => {
     expect(forgeLinks(meta!)).toEqual({});
   });
 
-  it("keeps bot actors", () => {
-    expect(parse({ actor: "dependabot[bot]" })?.actor).toBe("dependabot[bot]");
+  it.each(["dependabot[bot]", "octocat", "jane-doe_acme", "a".repeat(39), ""])("keeps the actor %j", (actor) => {
+    expect(parse({ actor })?.actor).toBe(actor);
+  });
+
+  it("ignores keys it does not know, so a field can be added under schema 1", () => {
+    expect(parse({ version: "9.9.9", later: { a: [1] } })).toEqual(parse({ version: undefined }));
   });
 
   it("cleans labels of control and bidirectional characters", () => {

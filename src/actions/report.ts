@@ -23,7 +23,7 @@ import {
   type AggregateReport,
   type WorkspaceReport,
 } from "../core/types";
-import { SiteLayoutError, branchName, runRecord, siteLocation } from "../core/site";
+import { SiteLayoutError, branchName, checkPrNumber, runRecord, siteLocation } from "../core/site";
 import { slugify } from "../core/util";
 import { upsertCheckRun } from "../gh/checks";
 import { resolveRunContext } from "../gh/context";
@@ -88,6 +88,8 @@ async function run(): Promise<void> {
   const outDir = resolve(stringInput("out-dir", "tf-diff-viz-report"));
   const failOn = parseFailOn(stringInput("fail-on"));
 
+  const siteInput = stringInput("site-dir");
+  if (siteInput) checkPrNumber(stringInput("pr-number"));
   const runContext = resolveRunContext({
     prNumber: numberInput("pr-number", 0) || undefined,
     headSha: stringInput("head-sha") || undefined,
@@ -102,14 +104,7 @@ async function run(): Promise<void> {
 
   // Where the site tree goes, worked out before the plan is read, so a run
   // that cannot name its own path fails before terraform runs.
-  const siteInput = stringInput("site-dir");
   const siteDir = siteInput ? resolve(siteInput) : undefined;
-  if (siteDir && runContext.headShaIsWorkflows) {
-    throw new SiteLayoutError(
-      `site-dir: the commit of pull request #${runContext.prNumber} is not known. This event does not carry it, and ${runContext.headSha || "GITHUB_SHA"} is the workflow's own. ` +
-        "Set `head-sha` to the commit the plan is for.",
-    );
-  }
   const site = siteDir
     ? siteLocation({
         prNumber: runContext.prNumber,
@@ -122,6 +117,12 @@ async function run(): Promise<void> {
         slug: slugify(slug),
       })
     : undefined;
+  if (siteDir && runContext.headShaIsWorkflows) {
+    throw new SiteLayoutError(
+      `site-dir: the commit of pull request #${runContext.prNumber} is not known. This event does not carry it, and ${runContext.headSha || "GITHUB_SHA"} is the workflow's own. ` +
+        "Set `head-sha` to the commit the plan is for.",
+    );
+  }
 
   const outFiles = [join(outDir, MODEL_FILENAME), join(outDir, REPORT_FILENAME)];
   if (siteDir && site) await checkSiteDir(siteDir, outDir, outFiles, site, label);

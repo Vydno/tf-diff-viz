@@ -10,10 +10,21 @@
  *
  * `run.json` describes the run and never holds a plan value, masked or not.
  */
+import { createHash } from "node:crypto";
+
 import { destructiveChanges, emptyCounts, totalChanges, type Counts } from "./types";
+import { VERSION } from "../version";
 
 /** `schema` of a `run.json`, raised only when a reader would misread it. */
 export const RUN_RECORD_SCHEMA = 1;
+
+/**
+ * The longest `workspace` and `ref` in a `run.json`, in characters. They are
+ * labels, the Worker shows no more of them than this, and a bound here keeps
+ * every record far below the size it refuses to read.
+ */
+export const MAX_WORKSPACE_CHARS = 120;
+export const MAX_REF_CHARS = 200;
 
 /** `<inv>` counts down from this, so a plain listing is newest first. */
 const INVERTED_FROM = 9_999_999_999_999;
@@ -46,27 +57,32 @@ export class SiteLayoutError extends Error {
   override name = "SiteLayoutError";
 }
 
-const SHA = /^[0-9a-f]{40}$/i;
-const DIGITS = /^[0-9]{1,20}$/;
-/**
- * One path segment: what a slug may hold, and no more. Stricter than "no
- * slash, no dot-dot, not empty", so a key reads the same in a bucket, a URL
- * and a shell.
+/*
+ * The grammar of the path segments. The Worker refuses a key outside it, so
+ * cf-worker/src/layout.ts holds the same patterns, and both test suites run
+ * the edges in fixtures/site-layout-grammar.json.
  */
-const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const SHA = /^[0-9a-f]{40}$/;
+const PR_NUMBER = /^[1-9][0-9]{0,9}$/;
+const RUN_ID = /^[1-9][0-9]{0,19}$/;
+const ATTEMPT = /^[1-9][0-9]{0,3}$/;
+/** What `slugify` gives, and nothing else. */
+const SLUG = /^[a-z0-9][a-z0-9-]{0,79}$/;
 
-function isSegment(value: string): boolean {
-  return SEGMENT.test(value) && !value.includes("..");
-}
+/** A `version` as package.json may give it. */
+const RELEASE = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]{1,64})?$/;
 
-function segment(value: string, what: string): string {
-  if (!isSegment(value)) {
+/**
+ * `pr-number` as it was given, for a run with `site-dir`. It names a directory
+ * here, so it has to be spelled like one: 0 would file the run under `manual`
+ * and 1e3 under a pull request nobody wrote.
+ */
+export function checkPrNumber(given: string): void {
+  if (given !== "" && !PR_NUMBER.test(given)) {
     throw new SiteLayoutError(
-      `site-dir: ${what} ${JSON.stringify(value)} cannot be a path segment. ` +
-        "It must be 1 to 128 letters, digits, '.', '_' or '-', start with a letter or digit, and hold no '..'.",
+      `site-dir: the \`pr-number\` ${JSON.stringify(given)} is not a pull request number. Give it as plain digits, or leave it empty for a run without one.`,
     );
   }
-  return value;
 }
 
 /** The location of another workspace of the same run. */
@@ -80,7 +96,7 @@ export function siblingLocation(location: Omit<SiteLocation, "prefix">, slug: st
  * run id fails rather than give a path the run does not own.
  */
 export function siteLocation(context: SiteContext): SiteLocation {
-  const sha = context.headSha?.trim() ?? "";
+  const sha = context.headSha?.trim().toLowerCase() ?? "";
   if (!SHA.test(sha)) {
     throw new SiteLayoutError(
       `site-dir needs the full 40-character commit sha the plan is for, and got ${sha === "" ? "none" : JSON.stringify(sha)}. ` +
@@ -88,23 +104,32 @@ export function siteLocation(context: SiteContext): SiteLocation {
     );
   }
   const runId = context.runId?.trim() ?? "";
-  if (!DIGITS.test(runId)) {
+  if (!RUN_ID.test(runId)) {
     throw new SiteLayoutError(
       `site-dir needs the workflow run id (GITHUB_RUN_ID), and got ${runId === "" ? "none" : JSON.stringify(runId)}. Run it inside a GitHub workflow.`,
     );
   }
   // Every run has an attempt from 1; a runner too old to say is on its first.
   const attempt = context.runAttempt?.trim() || "1";
-  if (!DIGITS.test(attempt)) {
-    throw new SiteLayoutError(`site-dir: GITHUB_RUN_ATTEMPT ${JSON.stringify(attempt)} is not a number.`);
+  if (!ATTEMPT.test(attempt)) {
+    throw new SiteLayoutError(`site-dir: GITHUB_RUN_ATTEMPT ${JSON.stringify(attempt)} is not a whole number from 1 to 9999.`);
+  }
+  const pr = context.prNumber ?? null;
+  // Never filed under `manual` instead: that would hide the run from its pull request.
+  if (pr !== null && !PR_NUMBER.test(String(pr))) {
+    throw new SiteLayoutError(`site-dir: ${pr} is not a pull request number.`);
+  }
+  const { slug } = context;
+  if (!SLUG.test(slug)) {
+    throw new SiteLayoutError(
+      `site-dir: the workspace slug ${JSON.stringify(slug)} cannot be a path segment. ` +
+        "It must be 1 to 80 lowercase letters, digits or '-', and start with a letter or digit.",
+    );
   }
 
-  const pr = context.prNumber !== undefined && Number.isSafeInteger(context.prNumber) && context.prNumber > 0 ? context.prNumber : null;
   const scope = pr === null ? "manual" : `pr-${pr}`;
-  const lowerSha = sha.toLowerCase();
   const run = `${runId}-${attempt}`;
-  const slug = segment(context.slug, "the workspace slug");
-  return siblingLocation({ scope, pr, sha: lowerSha, run, slug }, slug);
+  return siblingLocation({ scope, pr, sha, run, slug }, slug);
 }
 
 /**
@@ -117,6 +142,27 @@ export function invertedTime(createdAt: string): string {
     throw new SiteLayoutError(`site-dir: ${JSON.stringify(createdAt)} is not a usable time.`);
   }
   return String(INVERTED_FROM - ms).padStart(INVERTED_DIGITS, "0");
+}
+
+/** Cut a label to `max` characters, never through the middle of one. */
+function label(value: string, max: number): string {
+  const chars = Array.from(value);
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : value;
+}
+
+/** Hex digits of a cut workspace label's digest: 64 bits, so no two meet by accident. */
+const LABEL_DIGEST_CHARS = 16;
+
+/**
+ * `workspace` as `run.json` holds it. A label that has to be cut ends in a
+ * digest of all of it, so that two workspaces whose long labels start alike
+ * are still two, here and on the Worker's pages. Compare a label with a
+ * record's only in this form; it is its own.
+ */
+export function workspaceLabel(value: string): string {
+  if (Array.from(value).length <= MAX_WORKSPACE_CHARS) return value;
+  const digest = createHash("sha256").update(value).digest("hex").slice(0, LABEL_DIGEST_CHARS);
+  return `${label(value, MAX_WORKSPACE_CHARS - LABEL_DIGEST_CHARS - 1)} ${digest}`;
 }
 
 /** What `run.json` says beyond the location; values that are absent are "" or null. */
@@ -135,6 +181,8 @@ export interface RunRecordInput {
 /** The metadata of one workspace in one run: no plan values, in a fixed key order. */
 export interface RunRecord {
   schema: number;
+  /** The version of tf-diff-viz that wrote the record and the page. */
+  version: string;
   workspace: string;
   slug: string;
   scope: string;
@@ -159,12 +207,13 @@ export function runRecord(location: SiteLocation, input: RunRecordInput): RunRec
   const total = totalChanges(counts);
   return {
     schema: RUN_RECORD_SCHEMA,
-    workspace: input.workspace,
+    version: VERSION,
+    workspace: workspaceLabel(input.workspace),
     slug: location.slug,
     scope: location.scope,
     pr: location.pr,
     sha: location.sha,
-    ref: input.ref,
+    ref: label(input.ref, MAX_REF_CHARS),
     actor: input.actor,
     repository: input.repository,
     run: location.run,
@@ -186,20 +235,22 @@ export function recordJson(record: RunRecord): string {
 /**
  * The record in a `run.json` found at `location`, or undefined when this code
  * would not have written those bytes there: every derived field is worked out
- * again, and the result has to come out the same.
+ * again, and the result has to come out the same. Only `version` may differ,
+ * since one job may use two versions of the action.
  */
 export function readRunRecord(location: SiteLocation, text: string): RunRecord | undefined {
   try {
     const found = JSON.parse(text) as RunRecord;
-    const { workspace, ref, actor, repository, runUrl, createdAt, sensitive } = found;
+    const { version, workspace, ref, actor, repository, runUrl, createdAt, sensitive } = found;
     const { create, update, delete: deleted, replace, total } = found.counts;
+    if (typeof version !== "string" || !RELEASE.test(version)) return undefined;
     if (![workspace, ref, actor, repository, runUrl, createdAt].every((value) => typeof value === "string")) return undefined;
     // `total` also counts resources only forgotten, which the record does not list apart.
     const forget = total - create - update - deleted - replace;
     if (typeof sensitive !== "boolean" || ![create, update, deleted, replace, forget].every((n) => Number.isSafeInteger(n) && n >= 0)) return undefined;
     invertedTime(createdAt);
     const counts = { ...emptyCounts(), create, update, delete: deleted, replace, forget };
-    const record = runRecord(location, { workspace, ref, actor, repository, runUrl, createdAt, counts, sensitive });
+    const record = { ...runRecord(location, { workspace, ref, actor, repository, runUrl, createdAt, counts, sensitive }), version };
     return recordJson(record) === text ? record : undefined;
   } catch {
     // Not JSON, not an object, or a time that is none.
@@ -216,7 +267,7 @@ export function layoutKind(location: SiteLocation, path: string): "directory" | 
   const parts = path.split("/");
   const runs = parts[0] === "runs";
   const slug = parts[runs ? 4 : 2];
-  if (slug !== undefined && !isSegment(slug)) return undefined;
+  if (slug !== undefined && !SLUG.test(slug)) return undefined;
   const sibling = siblingLocation(location, slug ?? location.slug);
   const directory = runs ? sibling.prefix : runIndexPath(sibling, "").split("/").slice(0, 3).join("/") + "/";
   if (directory.startsWith(`${path}/`)) return "directory";

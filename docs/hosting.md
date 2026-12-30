@@ -195,7 +195,8 @@ another, and `index/workspaces/<slug>/` lists every run of a workspace, newest
 first. Two workspaces of one run do overwrite each other if their labels make
 the same slug (`Prod_EU` and `prod-eu`), so keep the slugs apart; the
 aggregate action warns when they are not
-([details](site-layout.md#one-slug-per-workspace)). A Cloudflare Worker in `cf-worker/` (a separate pull request)
+([details](site-layout.md#one-slug-per-workspace)). The Cloudflare Worker in
+[`cf-worker/`](../cf-worker/README.md)
 can serve this layout and browse the run history behind the same Access
 policy.
 
@@ -224,13 +225,16 @@ Set up Cloudflare like this:
   Object Read & Write on this bucket alone. Anyone who holds it can read every
   page.
 - **Expire old runs.** An R2 lifecycle rule on `runs/` and `index/`, for
-  example 30 days, stops old secrets piling up. Shorter is safer.
+  example 30 days, stops old secrets piling up. Shorter is safer. Use the
+  same number of days for both: they
+  [expire together](site-layout.md#expiry).
 
 One caveat about reruns. "Re-run failed jobs" raises `github.run_attempt` for
 the whole run but leaves the legs that passed alone, so their pages stay under
 the previous attempt and the comment's links to them break. Re-run all jobs
-instead, or point `workspace-url` at the Worker, which can find a workspace's
-latest page itself.
+instead, or point `workspace-url` at the Worker's `/view/` pages, which link to
+the attempt that has the page. See
+[site-layout.md](site-layout.md#re-run-attempts).
 
 ## Private S3 with a presigned URL
 

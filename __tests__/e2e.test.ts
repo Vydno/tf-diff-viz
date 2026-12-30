@@ -509,6 +509,79 @@ describe("bundled actions", () => {
         expect(files(join(cwd, "site"))).toHaveLength(3);
       });
 
+      it("knows a workspace again by a label longer than run.json holds", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        const label = `prod ${"\u{1F600}y".repeat(150)}`;
+        const slug = "prod";
+        const first = site({ label, slug }, cwd);
+        expect(first.status).toBe(0);
+        const record = JSON.parse(readFileSync(join(cwd, "site", first.outputs["site-path"]!, "run.json"), "utf8"));
+        expect(Array.from(record.workspace)).toHaveLength(120);
+        const again = site({ label, slug }, cwd);
+        expect(again.status).toBe(0);
+        expect(again.stdout).toContain("::warning::Replaced the page this run had already written for");
+        // Another call finds the tree in order, and another label is still another workspace.
+        expect(site({ label: "other" }, cwd).status).toBe(0);
+        refused(site({ label: `x${label}`, slug }, cwd), 'already holds a report for the slug "prod" in this run');
+        expect(files(join(cwd, "site"))).toHaveLength(6);
+      });
+
+      it("refuses a second workspace whose long label differs only where run.json cuts it", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        const long = `infra/${"x".repeat(130)}`;
+        const first = site({ label: `${long}/dev`, slug: "same" }, cwd);
+        expect(first.status).toBe(0);
+        const page = join(cwd, "site", first.outputs["site-path"]!, "index.html");
+        const before = readFileSync(page, "utf8");
+        // The slug comes from the first 80 characters, so labels alone can meet like this too.
+        refused(site({ label: `${long}/prod`, slug: "same" }, cwd), 'already holds a report for the slug "same" in this run');
+        expect(readFileSync(page, "utf8")).toBe(before);
+        expect(site({ label: `${long}/dev`, slug: "same" }, cwd).status).toBe(0);
+        expect(files(join(cwd, "site"))).toHaveLength(3);
+      });
+
+      it("takes a page from another version of the action", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        expect(site({ label: "one" }, cwd).status).toBe(0);
+        for (const file of files(join(cwd, "site")).filter((path) => path.endsWith(".json"))) {
+          const path = join(cwd, "site", file);
+          writeFileSync(path, readFileSync(path, "utf8").replace(/"version": "[^"]*"/, '"version": "99.0.0-rc.1"'));
+        }
+        expect(site({ label: "two" }, cwd).status).toBe(0);
+        expect(site({ label: "one" }, cwd).status).toBe(0);
+        expect(files(join(cwd, "site"))).toHaveLength(6);
+      });
+
+      it.each(["1.5", "10000000000", "0", "00", "012", "1e3", "0x10", "+12", "12.0"])("refuses the pull request number %s before the plan is read", (number) => {
+        refused(site({ "pr-number": number, "head-sha": SHA }), "is not a pull request number");
+        refused(site({ "pr-number": number }), "is not a pull request number");
+        refused(site({ "pr-number": number }, undefined, event({})), "is not a pull request number");
+      });
+
+      it("takes an empty pr-number for one not given", () => {
+        for (const number of ["", " "]) {
+          expect(site({ "pr-number": number }).outputs["site-path"]).toBe(`runs/pr-12/${SHA}/9001-3/prod/`);
+          expect(site({ "pr-number": number }, undefined, event({})).outputs["site-path"]).toBe(`runs/manual/${"1".repeat(40)}/9001-1/prod/`);
+        }
+        expect(site({ "pr-number": " 13 ", "head-sha": SHA }, undefined, event({})).outputs["site-path"]).toBe(`runs/pr-13/${SHA}/9001-1/prod/`);
+      });
+
+      it.each([["0", 12], ["1e3", 1000], ["0x10", 16]])("reads the pull request number %s as before without site-dir", (number, expected) => {
+        const run = site({ "site-dir": "", "pr-number": number });
+        expect(run.status).toBe(0);
+        expect(JSON.parse(readFileSync(join(run.workdir, "out", "tf-diff-viz.json"), "utf8")).meta.prNumber).toBe(expected);
+      });
+
+      it("says that another version may have written a record it does not know", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        expect(site({ label: "one" }, cwd).status).toBe(0);
+        for (const file of files(join(cwd, "site")).filter((path) => path.endsWith(".json"))) {
+          const path = join(cwd, "site", file);
+          writeFileSync(path, readFileSync(path, "utf8").replace(/ *"version": "[^"]*",\n/, ""));
+        }
+        refused(site({ label: "two" }, cwd), "Another version of the action may have written it: use one version in the whole job.");
+      });
+
       it("refuses a page it cannot tell the workspace of", () => {
         const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
         const directory = join(cwd, "site", "runs", "pr-12", SHA, "9001-3", "prod");
@@ -563,9 +636,11 @@ describe("bundled actions", () => {
         ["in another pull request", `runs/pr-13/${SHA}/9001-3/one/index.html`, "runs/pr-13"],
         ["in another commit", `runs/pr-12/${"f".repeat(40)}/9001-3/one/index.html`, `runs/pr-12/${"f".repeat(40)}`],
         ["in another run", `runs/pr-12/${SHA}/9002-1/one/index.html`, `runs/pr-12/${SHA}/9002-1`],
-        ["below a name like a slug", `${RUN}/evil.html/x`, `${RUN}/evil.html/x`],
-        ["beside the workspaces", `${RUN}/evil.html`, "", "is in the way: it is not a directory"],
+        ["below a name like a slug", `${RUN}/evil/x`, `${RUN}/evil/x`],
+        ["beside the workspaces", `${RUN}/evil.html`, `${RUN}/evil.html`],
+        ["beside the workspaces, named like one", `${RUN}/evil`, "", "is in the way: it is not a directory"],
         ["with a slug that is none", `${RUN}/-x/index.html`, `${RUN}/-x`],
+        ["with a slug the Worker would not read", `${RUN}/a_b/index.html`, `${RUN}/a_b`],
         ["beside a page", `${RUN}/one/evil.html`, `${RUN}/one/evil.html`],
         ["below a page", `${RUN}/one/deep/evil.html`, `${RUN}/one/deep`],
         ["in index", "index/evil.html", "index/evil.html"],
@@ -598,6 +673,8 @@ describe("bundled actions", () => {
         ["names another pull request", (record) => ({ ...record, pr: 13 })],
         ["leads to another page", (record) => ({ ...record, path: "runs/x/evil.html" })],
         ["has a key too many", (record) => ({ ...record, extra: "PLANTED" })],
+        ["has a version that is none", (record) => ({ ...record, version: "PLANTED" })],
+        ["has a longer label than the action writes", (record) => ({ ...record, workspace: "x".repeat(121) })],
         ["has a value of another type", (record) => ({ ...record, actor: { PLANTED: 1 } })],
       ])("refuses another workspace's page whose run.json %s", (_name, change) => {
         const cwd = withEarlier();
