@@ -20,8 +20,11 @@ concurrency:
 
 jobs:
   plan:
-    # Never for a pull request from a fork: its code must not get the cloud
-    # role or the bucket's keys, and must not publish anything.
+    # Skips a pull request from a fork. By default it gets no secrets and no OIDC
+    # token, so the steps below could only fail. This line saves the run; it does
+    # not stop a fork, whose pull request can change this file too. For that, keep
+    # both "Send ... to workflows from pull requests" settings off: see
+    # examples/workflows/README.md in tf-diff-viz.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
@@ -59,10 +62,15 @@ jobs:
           # Not in the checkout: everything in this directory is published.
           site-dir: ${{ runner.temp }}/tf-diff-viz-bucket
           report-url: ${{ vars.PLANS_URL }}/runs/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/production/index.html
+          # The History Worker's page instead. This is a plain URL, not a template
+          # like workspace-url below, so it ends in the slug itself.
+          # OPTION history-worker: uncomment the next line and delete `report-url` above
+          # report-url: ${{ vars.PLANS_URL }}/view/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/production
           # WARNING: the next line puts secrets in the published page. Turn it
           # on only after the Access policy is in place, you have checked that
           # it refuses a stranger, and everyone it lets in may see the secrets.
           # Read docs/security.md first.
+          # OPTION show-sensitive: uncomment the next line
           # show-sensitive: true
 
       # The bucket's keys come after terraform, so the plan never runs with
@@ -95,7 +103,8 @@ jobs:
           reports-dir: ${{ steps.report.outputs.out-dir }}
           workspace-url: ${{ vars.PLANS_URL }}/runs/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}/index.html
           # With the History Worker, link to its pages instead, here and in
-          # report-url above:
+          # report-url above.
+          # OPTION history-worker: uncomment the next line and delete `workspace-url` above
           # workspace-url: ${{ vars.PLANS_URL }}/view/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}
           # To block the merge on a destroy, set `fail-on: destroy` here, after
           # the upload, so the page is published either way.

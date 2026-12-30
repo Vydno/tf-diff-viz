@@ -1,0 +1,203 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { exampleFiles, variants } from "../scripts/example-variants.mjs";
+import { parseYaml } from "../src/discover/yaml";
+
+/**
+ * The example workflows against the actions they use. actionlint checks the
+ * workflow syntax, but it cannot see the inputs of `Vydno/tf-diff-viz@v1`, and
+ * GitHub only warns about an unknown one: a typo in `show-sensitive` or
+ * `site-dir` would go unnoticed.
+ */
+
+const ROOT = join(__dirname, "..");
+
+type Node = Record<string, unknown>;
+
+/**
+ * Read a workflow or action file with the repository's own strict parser, which
+ * throws on anything outside its subset. That subset has no block scalars, so
+ * each `key: |` or `key: >-` first becomes one quoted line. Line numbers in an
+ * error are those of the shortened text.
+ */
+function readYaml(source: string): Node {
+  const out: string[] = [];
+  const lines = source.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    const block = /^( *(?:- )*)([\w-]+): *[|>][+-]?$/.exec(line);
+    if (!block) {
+      out.push(line);
+      continue;
+    }
+    const indent = (block[1] as string).length;
+    const text: string[] = [];
+    while (i + 1 < lines.length && (lines[i + 1] === "" || /^ */.exec(lines[i + 1] as string)![0].length > indent)) {
+      text.push((lines[++i] as string).trim());
+    }
+    out.push(`${block[1]}${block[2]}: ${JSON.stringify(text.join("\n"))}`);
+  }
+  return node(parseYaml(out.join("\n")), "the file");
+}
+
+function node(value: unknown, what: string): Node {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${what} is not a mapping`);
+  return value as Node;
+}
+
+interface Action {
+  inputs: Set<string>;
+  required: string[];
+  outputs: Set<string>;
+}
+
+function readAction(path: string): Action {
+  const action = readYaml(readFileSync(join(ROOT, path), "utf8"));
+  const inputs = node(action["inputs"], `${path}: inputs`);
+  return {
+    inputs: new Set(Object.keys(inputs)),
+    required: Object.keys(inputs).filter((name) => node(inputs[name], name)["required"] === true),
+    outputs: new Set(Object.keys(node(action["outputs"], `${path}: outputs`))),
+  };
+}
+
+const ACTIONS = new Map<string, Action>([
+  ["Vydno/tf-diff-viz@v1", readAction("action.yml")],
+  ["Vydno/tf-diff-viz/aggregate@v1", readAction("aggregate/action.yml")],
+  ["Vydno/tf-diff-viz/discover@v1", readAction("discover/action.yml")],
+]);
+
+/** Every string in a parsed value, keys left out. */
+function strings(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (typeof value !== "object" || value === null) return [];
+  return Object.values(value).flatMap(strings);
+}
+
+function references(value: unknown, context: "steps" | "needs"): [string, string][] {
+  const pattern = new RegExp(`\\b${context}\\.([\\w-]+)\\.outputs\\.([\\w-]+)`, "g");
+  return strings(value).flatMap((text) => [...text.matchAll(pattern)].map((m) => [m[1], m[2]] as [string, string]));
+}
+
+/** What is wrong with a workflow's use of this repository's actions and of outputs. */
+function problems(source: string): { found: string[]; used: number } {
+  const found: string[] = [];
+  let used = 0;
+  const jobs = node(readYaml(source)["jobs"], "jobs");
+  for (const [jobName, value] of Object.entries(jobs)) {
+    const job = node(value, jobName);
+    if (!Array.isArray(job["steps"])) throw new Error(`${jobName}: steps is not a list`);
+    const steps = (job["steps"] as unknown[]).map((step) => node(step, `a step of ${jobName}`));
+    const byId = new Map<string, Node>();
+    for (const step of steps) {
+      if (typeof step["id"] === "string") byId.set(step["id"], step);
+      const uses = step["uses"];
+      if (typeof uses !== "string" || !/tf-diff-viz/i.test(uses)) continue;
+      const action = ACTIONS.get(uses);
+      if (!action) {
+        found.push(`${jobName}: unknown action ${uses}`);
+        continue;
+      }
+      used++;
+      const given = step["with"] === undefined ? [] : Object.keys(node(step["with"], `${uses}: with`));
+      for (const name of given) if (!action.inputs.has(name)) found.push(`${jobName}: ${uses} has no input ${name}`);
+      for (const name of action.required) if (!given.includes(name)) found.push(`${jobName}: ${uses} needs ${name}`);
+    }
+
+    for (const [id, output] of references(job, "steps")) {
+      const step = byId.get(id);
+      const action = ACTIONS.get(String(step?.["uses"]));
+      const known = action
+        ? action.outputs.has(output)
+        : typeof step?.["run"] === "string" && step["run"].includes(`${output}=`) && step["run"].includes("GITHUB_OUTPUT");
+      if (!known) found.push(`${jobName}: nothing sets steps.${id}.outputs.${output}`);
+    }
+    for (const [name, output] of references(job, "needs")) {
+      const outputs = jobs[name] === undefined ? undefined : node(jobs[name], name)["outputs"];
+      if (outputs === undefined || !(output in node(outputs, `${name}: outputs`))) {
+        found.push(`${jobName}: nothing sets needs.${name}.outputs.${output}`);
+      }
+    }
+  }
+  return { found, used };
+}
+
+const read = (file: string): string => readFileSync(join(ROOT, file), "utf8");
+
+describe("example workflows", () => {
+  const files = exampleFiles();
+  const all = files.flatMap((file) => [
+    [file, read(file)] as const,
+    ...variants(read(file), file).map((variant) => [`${file} with ${variant.name}`, variant.source] as const),
+  ]);
+
+  it.each(all)("%s uses inputs and outputs that exist", (_, source) => {
+    const { found, used } = problems(source);
+    expect(found).toEqual([]);
+    expect(used).toBeGreaterThan(0);
+  });
+
+  it("have these optional lines", () => {
+    // Written out, so that a marker lost in an edit is noticed.
+    const r2 = ["all-options", "history-worker", "show-sensitive"];
+    expect(Object.fromEntries(files.map((file) => [file, variants(read(file), file).map((v) => v.name).sort()]))).toEqual({
+      "examples/fork-safe.yml": ["terraform-plan-comment"],
+      "examples/matrix.yml": [],
+      "examples/single-workspace.yml": [],
+      "examples/workflows/r2-matrix.yml": r2,
+      "examples/workflows/r2-monorepo.yml": r2,
+      "examples/workflows/r2-single-workspace.yml": r2,
+      "examples/workflows/s3-single-workspace.yml": ["presigned-link"],
+    });
+  });
+});
+
+describe("the check itself", () => {
+  const workflow = (...step: string[]): string =>
+    ["jobs:", "  plan:", "    steps:", "      - id: report", "        uses: Vydno/tf-diff-viz@v1", "        with:", "          plan: tfplan", ...step].join("\n");
+
+  it("finds an input and an output that do not exist", () => {
+    expect(problems(workflow("          sho-sensitive: true")).found).toEqual(["plan: Vydno/tf-diff-viz@v1 has no input sho-sensitive"]);
+    expect(problems(workflow("      - run: echo ${{ steps.report.outputs.sitedir }}")).found).toEqual([
+      "plan: nothing sets steps.report.outputs.sitedir",
+    ]);
+    expect(problems(workflow("      - run: echo ${{ steps.raport.outputs.site-dir }}")).found).toEqual([
+      "plan: nothing sets steps.raport.outputs.site-dir",
+    ]);
+  });
+
+  it("finds a missing input, an unknown action and an unknown job output", () => {
+    expect(problems(workflow().replace("plan: tfplan", "label: x")).found).toEqual(["plan: Vydno/tf-diff-viz@v1 needs plan"]);
+    expect(problems(workflow().replace("viz@v1", "viz/report@v1")).found).toEqual(["plan: unknown action Vydno/tf-diff-viz/report@v1"]);
+    expect(problems(workflow("      - run: echo ${{ needs.discover.outputs.matrix }}")).found).toEqual([
+      "plan: nothing sets needs.discover.outputs.matrix",
+    ]);
+  });
+});
+
+describe("variants", () => {
+  const make = (...lines: string[]): string[] => variants(lines.join("\n"), "x.yml").map((v) => v.source);
+
+  it("uncomments the marked lines and deletes the key they replace", () => {
+    expect(make("with:", "  url: a", "  # OPTION b: uncomment the next line and delete `url` above", "  # url: b")).toEqual([
+      "with:\n  # OPTION b: uncomment the next line and delete `url` above\n  url: b\n",
+    ]);
+    expect(make("# OPTION b: uncomment the next 2 lines", "# c: true", "# d: true", "# e")).toEqual([
+      "# OPTION b: uncomment the next 2 lines\nc: true\nd: true\n# e\n",
+    ]);
+  });
+
+  it.each([
+    ["nothing to uncomment", ["# OPTION b: uncomment the next line", "c: true"]],
+    ["nothing after the marker", ["# OPTION b: uncomment the next line"]],
+    ["fewer lines than it says", ["# OPTION b: uncomment the next 2 lines", "# c: true"]],
+    ["no key to delete", ["# OPTION b: uncomment the next line and delete `url` above", "# url: b"]],
+    ["a key of another mapping", ["x:", "  url: a", "y:", "  # OPTION b: uncomment the next line and delete `url` above", "  # url: b"]],
+    ["a marker with a typo", ["# OPTION b: uncoment the next line", "# c: true"]],
+    ["a setting without a marker", ["with:", "  # show-sensitive: true"]],
+    ["a live line below FILE", ["# FILE b.yml: uncomment everything below", "# a: 1", "b: 1"]],
+  ])("refuses %s", (_, lines) => {
+    expect(() => make(...lines)).toThrow(/^x\.yml:\d+: /);
+  });
+});

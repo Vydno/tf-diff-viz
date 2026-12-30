@@ -20,8 +20,11 @@ concurrency:
 
 jobs:
   plan:
-    # Never for a pull request from a fork: its code must not get the cloud
-    # role or the upload role, and must not publish anything.
+    # Skips a pull request from a fork. By default it gets no secrets and no OIDC
+    # token, so the steps below could only fail. This line saves the run; it does
+    # not stop a fork, whose pull request can change this file too. For that, keep
+    # both "Send ... to workflows from pull requests" settings off: see
+    # examples/workflows/README.md in tf-diff-viz.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
@@ -59,21 +62,26 @@ jobs:
           # Not in the checkout: everything in this directory is published.
           site-dir: ${{ runner.temp }}/tf-diff-viz-bucket
 
-      # A second role, assumed after terraform, so its credentials are not in the
-      # environment while the plan runs.
+      # A second role, assumed here and not earlier: its credentials would be in
+      # the environment of the plan, and of the `terraform show` that the report
+      # step runs.
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.PLANS_UPLOAD_ROLE }}
           aws-region: ${{ vars.PLANS_REGION }}
           unset-current-credentials: true
-          # For a presigned link, the hours in presigned_link_hours:
+          # For a presigned link, the hours in presigned_link_hours.
+          # OPTION presigned-link: uncomment the next line
           # role-duration-seconds: 43200
 
-      # Put nothing else between the report and this step: the action has checked
-      # what is in the directory, and cannot see what is added later.
+      # Put nothing but the upload role between the report and this step: the
+      # action has checked what is in the directory, and cannot see what is added
+      # later. The role's step does not touch the directory.
       #
       # `cp`, not `sync`: every attempt has keys of its own, so there is nothing
-      # to compare, and sync would need the right to list the whole bucket.
+      # to compare, and sync would need the right to list the whole bucket. S3
+      # sends `no-store` with every download, from the console or a presigned
+      # link, so the browser keeps no copy in its cache.
       - name: Publish to S3
         id: publish
         env:
@@ -82,10 +90,12 @@ jobs:
           SITE_PATH: ${{ steps.report.outputs.site-path }}
         run: |
           aws s3 cp "$SITE_DIR" "s3://$BUCKET/" --recursive \
-            --no-follow-symlinks --only-show-errors
+            --no-follow-symlinks --cache-control "private, no-store" \
+            --only-show-errors
           # For a presigned link. `workspace-url` needs {slug} in the path, so sed
           # puts it where the slug is. The aggregate action fills the slug in
           # again, which gives back the link that was signed.
+          # OPTION presigned-link: uncomment the next 2 lines
           # url=$(aws s3 presign "s3://$BUCKET/${SITE_PATH}index.html" --expires-in 43200)
           # echo "url=$url" | sed 's|/production/index.html?|/{slug}/index.html?|' >> "$GITHUB_OUTPUT"
 
@@ -98,4 +108,5 @@ jobs:
           workspace-url: https://${{ vars.PLANS_REGION }}.console.aws.amazon.com/s3/object/${{ vars.PLANS_BUCKET }}?region=${{ vars.PLANS_REGION }}&prefix=runs/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}/index.html
           # Or a presigned link: no sign-in, so anyone who can read the comment
           # can read the report, and it is dead within 12 hours.
+          # OPTION presigned-link: uncomment the next line and delete `workspace-url` above
           # workspace-url: ${{ steps.publish.outputs.url }}

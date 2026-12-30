@@ -21,8 +21,11 @@ concurrency:
 jobs:
   plan:
     name: plan ${{ matrix.name }}
-    # Never for a pull request from a fork: its code must not get the cloud
-    # roles or the bucket's keys, and must not publish anything.
+    # Skips a pull request from a fork. By default it gets no secrets and no OIDC
+    # token, so the steps below could only fail. This line saves the run; it does
+    # not stop a fork, whose pull request can change this file too. For that, keep
+    # both "Send ... to workflows from pull requests" settings off: see
+    # examples/workflows/README.md in tf-diff-viz.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
@@ -79,6 +82,7 @@ jobs:
           # on only after the Access policy is in place, you have checked that
           # it refuses a stranger, and everyone it lets in may see the secrets.
           # Read docs/security.md first.
+          # OPTION show-sensitive: uncomment the next line
           # show-sensitive: true
 
       # The bucket's keys come after terraform, so the plan never runs with
@@ -139,6 +143,7 @@ jobs:
           workspace-url: ${{ vars.PLANS_URL }}/runs/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}/index.html
           # With the History Worker, link to its pages instead. Those links also
           # survive "Re-run failed jobs"; the ones above need a full re-run.
+          # OPTION history-worker: uncomment the next line and delete `workspace-url` above
           # workspace-url: ${{ vars.PLANS_URL }}/view/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}
           # To block the merge on a destroy, set `fail-on: destroy` here, after
           # the upload, so the pages are published either way.
