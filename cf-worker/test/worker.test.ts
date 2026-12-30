@@ -307,6 +307,42 @@ describe("view", () => {
     expect(text(body)).toContain("is not in the bucket");
   });
 
+  /** One workspace with more index entries than `/view` reads. */
+  function deepHistory(): string[] {
+    const last = 1000 * LIMITS.neighbourListPages;
+    const runs = Array.from({ length: last + 2 }, (_, i) => `${10_000 - i}-1`);
+    runs.forEach((run, i) => addRun(bucket, { scope: "pr-1", sha: SHA_A, run, slug: "prod", createdAt: at(-i) }));
+    return runs;
+  }
+
+  it("says when the previous or next run may be missing because the index is too long", async () => {
+    const note = "is too long to search in full";
+    const runs = deepHistory();
+    const last = 1000 * LIMITS.neighbourListPages - 1;
+    const views = async (i: number) => {
+      const { body } = await get(`/view/pr-1/${SHA_A}/${runs[i]}/prod`);
+      return { note: text(body).includes(note), links: [...body.matchAll(/<a href="([^"]*)" rel="(prev|next)"/g)].map((m) => m[2]) };
+    };
+    expect(await views(0)).toEqual({ note: false, links: ["prev"] });
+    expect(await views(last - 1)).toEqual({ note: false, links: ["prev", "next"] });
+    expect(await views(last)).toEqual({ note: true, links: ["next"] });
+    expect(await views(last + 1)).toEqual({ note: true, links: [] });
+  });
+
+  it("does not blame the limit for a run that has no neighbours", async () => {
+    addRun(bucket, { scope: "pr-3", sha: SHA_A, run: "1-1", slug: "prod", createdAt: at(0) });
+    expect(text((await get(`/view/pr-3/${SHA_A}/1-1/prod`)).body)).not.toContain("too long");
+  });
+
+  it("says when a run has more workspaces than the tabs show", async () => {
+    const add = (n: number) => addRun(bucket, { scope: "pr-3", sha: SHA_A, run: "1-1", slug: `ws-${String(n).padStart(4, "0")}`, createdAt: at(0) });
+    for (let n = 0; n < 1000; n++) add(n);
+    const path = `/view/pr-3/${SHA_A}/1-1/ws-0000`;
+    expect(text((await get(path)).body)).not.toContain("more workspaces");
+    add(1000);
+    expect(text((await get(path)).body)).toContain("This run has more workspaces than the 1000 listed here");
+  });
+
   it("404s when nothing is there", async () => {
     const { res } = await get(`/view/pr-3/${SHA_A}/1-1/prod`);
     expect(res.status).toBe(404);
@@ -462,6 +498,15 @@ describe("untrusted metadata", () => {
     expect(await external()).toEqual(["https://ghe.example.com"]);
     env.GITHUB_ORIGIN = "ghe.example.com";
     expect((await get("/")).res.status).toBe(500);
+  });
+
+  it("finds the runs behind junk keys that sort before them", async () => {
+    seed();
+    for (let i = 0; i < 100; i++) bucket.putText(`index/workspaces/prod/0000-junk${i}`, "x");
+    bucket.resetCalls();
+    const { body } = await get("/");
+    expect(hrefs(body)).toContain(`/view/manual/${SHA_C}/400-1/prod`);
+    expect(bucket.listed.filter((o) => o.prefix === "index/workspaces/prod/")).toHaveLength(2);
   });
 
   it("skips entries that fail validation and says so", async () => {

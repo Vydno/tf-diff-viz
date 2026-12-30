@@ -258,6 +258,9 @@ fit is paged, or the page says what it left out:
 - `/pr/<n>` and `/manual` look at the first 5,000 keys of the scope, about
   2,500 workspace reports. A larger scope says so, and the workspace pages
   still show everything.
+- `/view/...` looks for the previous and next run in the first 2,000 entries
+  of the workspace's index, and shows tabs for up to 1,000 workspaces. It says
+  so when it stopped before the end.
 - `/pr` and `/workspace` list up to 3,000 names.
 
 Cloudflare counts each R2 call as a subrequest. Workers Free allows 1,000

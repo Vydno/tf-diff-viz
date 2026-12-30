@@ -86,6 +86,8 @@ export interface WorkspacePage {
 export interface Neighbours {
   newer?: { ref: IndexEntryRef; result: MetaResult };
   older?: { ref: IndexEntryRef; result: MetaResult };
+  /** False when the search stopped at its limit, so a missing link proves nothing. */
+  complete: boolean;
 }
 
 export class Store {
@@ -149,17 +151,20 @@ export class Store {
   }
 
   /**
-   * Up to `want` keys under `prefix`, following a cursor when R2 returns a
-   * short page (it may, to save memory), within `calls` list calls.
+   * Up to `want` keys under `prefix` (or a few more), following a cursor when
+   * R2 returns a short page (it may, to save memory), within `calls` list
+   * calls. Keys outside the grammar do not count. A page after the first asks
+   * for as much as R2 gives, so that junk names sorting first do not use up
+   * the calls.
    */
   private async listKeys(options: ListOptions, want: number, calls: number): Promise<{ keys: string[]; more: boolean }> {
     const keys: string[] = [];
     let cursor: string | undefined;
     for (let call = 0; call < calls; call++) {
-      const limit = Math.min(1000, want - keys.length);
+      const limit = call === 0 ? Math.min(1000, want) : 1000;
       // A cursor carries the position on its own; it replaces startAfter.
       const listing = await this.bucket.list(cursor ? { prefix: options.prefix, cursor, limit } : { ...options, limit });
-      for (const o of listing.objects) keys.push(o.key);
+      for (const o of listing.objects) if (parseRunKey(o.key) || parseIndexKey(o.key)) keys.push(o.key);
       if (!listing.truncated || !listing.cursor) return { keys, more: false };
       if (keys.length >= want) return { keys, more: true };
       cursor = listing.cursor;
@@ -267,10 +272,10 @@ export class Store {
     return { entries, next: listing.truncated ? listing.cursor : undefined };
   }
 
-  /** The other workspaces of the same run. */
-  async siblings(ref: RunRef): Promise<string[]> {
+  /** The workspaces of the same run. */
+  async siblings(ref: RunRef): Promise<ListedNames> {
     const listed = await this.listNames(`${RUNS_PREFIX}${ref.scope}/${ref.sha}/${ref.run}/`, 1);
-    return listed.names.filter(isSlug).sort();
+    return { names: listed.names.filter(isSlug).sort(), complete: listed.complete };
   }
 
   /**
@@ -285,6 +290,7 @@ export class Store {
     let found = false;
     let newerKey: string | undefined;
     let olderKey: string | undefined;
+    let ended = false;
     for (let call = 0; call < LIMITS.neighbourListPages && olderKey === undefined; call++) {
       const listing = await this.bucket.list(cursor ? { prefix, cursor } : { prefix });
       for (const o of listing.objects) {
@@ -300,7 +306,10 @@ export class Store {
           previous = o.key;
         }
       }
-      if (!listing.truncated || !listing.cursor) break;
+      if (!listing.truncated || !listing.cursor) {
+        ended = true;
+        break;
+      }
       cursor = listing.cursor;
     }
     const read = async (key: string | undefined) => {
@@ -308,7 +317,7 @@ export class Store {
       return ref ? { ref, result: await this.readIndexEntry(ref) } : undefined;
     };
     const [newer, older] = await Promise.all([read(newerKey), read(olderKey)]);
-    return { newer, older };
+    return { newer, older, complete: ended || olderKey !== undefined };
   }
 }
 

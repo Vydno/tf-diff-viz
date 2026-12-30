@@ -20,7 +20,7 @@ import { sandboxTokens, type SandboxMode } from "./http";
 import { rawPath, runKey, scopePath, viewPath, type RunRef } from "./layout";
 import { LIMITS } from "./limits";
 import { forgeLinks, type RunMeta } from "./meta";
-import type { HomePage, MetaResult, Neighbours, ScopePage, WorkspacePage } from "./store";
+import type { HomePage, ListedNames, MetaResult, Neighbours, ScopePage, WorkspacePage } from "./store";
 
 interface Group {
   scope: string;
@@ -211,7 +211,7 @@ export interface ViewData {
   ref: RunRef;
   meta: MetaResult;
   hasReport: boolean;
-  siblings: string[];
+  siblings: ListedNames;
   neighbours: Neighbours;
 }
 
@@ -226,7 +226,7 @@ export function viewPage(data: ViewData, now: number, mode: SandboxMode): string
   const meta = data.meta.status === "ok" ? data.meta.meta : undefined;
   const label = meta?.workspace ?? ref.slug;
   const links = meta ? forgeLinks(meta) : {};
-  const tabs = data.siblings.includes(ref.slug) ? data.siblings : [...data.siblings, ref.slug].sort();
+  const tabs = data.siblings.names.includes(ref.slug) ? data.siblings.names : [...data.siblings.names, ref.slug].sort();
   const body = html`<div class="viewbar">
 <nav class="crumbs" aria-label="Breadcrumbs">
 <a href="/">Runs</a><span class="sep">/</span>
@@ -248,6 +248,8 @@ ${links.pr ? html`<a href="${links.pr}" rel="noopener noreferrer">Pull request</
 ${data.hasReport ? html`<a href="${rawPath(ref)}">Open report alone</a>` : ""}
 </span>
 </div>
+${data.neighbours.complete ? "" : html`<p class="note">The index of this workspace is too long to search in full, so a link to the previous or next run may be missing. <a href="/workspace/${ref.slug}">History of ${ref.slug}</a></p>`}
+${data.siblings.complete ? "" : html`<p class="note">This run has more workspaces than the ${tabs.length} listed here.</p>`}
 ${
   tabs.length > 1
     ? html`<nav class="tabs" aria-label="Workspaces of this run">${tabs.map((slug) =>
