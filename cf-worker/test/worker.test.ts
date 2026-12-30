@@ -769,10 +769,9 @@ describe("cost per request", () => {
   }
 
   const pages: [string, number][] = [
-    // 1 list of workspaces, at most 2 lists per merged workspace, then for at most
-    // homeWorkspaces entries (a run is not split) one get and one list each, and
-    // one get and one head for each workspace the merge did not give.
-    ["/", 1 + 4 * LIMITS.homeWorkspaces + 2 * LIMITS.homeExtraReads],
+    // 1 list of workspaces, the lists of their indexes, then one budget for the
+    // records, the runs' directories and the runs the cursor carries.
+    ["/", 1 + LIMITS.homeListCalls + LIMITS.homeCalls],
     ["/pr", LIMITS.catalogueListPages],
     ["/workspace", LIMITS.catalogueListPages],
     ["/pr/1", LIMITS.scopeListPages + LIMITS.scopePageReads],
@@ -807,8 +806,8 @@ describe("cost per request", () => {
     bucket.resetCalls();
     const { body } = await get(`/?after=${inv(at(500))}~1-1`);
     expect(body).toContain('<section class="run"');
-    expect(bucket.calls.head).toBeLessThanOrEqual(LIMITS.homeExtraReads);
-    expect(bucket.total).toBeLessThanOrEqual(1 + 4 * LIMITS.homeWorkspaces + 2 * LIMITS.homeExtraReads);
+    expect(bucket.calls.head).toBe(0);
+    expect(bucket.total).toBeLessThanOrEqual(1 + LIMITS.homeListCalls + LIMITS.homeCalls);
   });
 
   it("reads a run.json again after a minute, so a replaced one shows", async () => {
@@ -837,6 +836,10 @@ describe("cost per request", () => {
     bucket.resetCalls();
     await get("/");
     expect(bucket.calls.get).toBe(0);
+  });
+
+  it("has the bounds the README states", () => {
+    expect(pages.map(([, bound]) => bound)).toEqual([501, 3, 3, 55, 51, 11, 1]);
   });
 
   it("stays well inside the Free plan's 1,000 internal subrequests on every page", () => {
