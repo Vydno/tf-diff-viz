@@ -20,6 +20,7 @@ export const LIMITS = {
   catalogueListPages: 3,
   /** `/view/...`: list calls spent looking for the previous and next run of the workspace. */
   neighbourListPages: 2,
-  /** Parsed run.json files kept in memory per isolate (keys are immutable). */
+  /** Parsed run.json files kept in memory per isolate, and for how long: a key can be written again. */
   metaCacheEntries: 2000,
+  metaCacheMs: 60_000,
 } as const;

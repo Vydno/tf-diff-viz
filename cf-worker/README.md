@@ -26,7 +26,7 @@ GitHub Actions ──(R2 API token, write)──▶ R2 bucket ◀──(binding:
 | `/workspace` | All workspaces | **3** lists |
 | `/workspace/<slug>` | One workspace's history, newest first; `?cursor=` pages on | 1 list + 25 gets = **26** |
 | `/view/<scope>/<sha>/<run>/<slug>` | The report in a frame, with the run's other workspaces, previous and next run, links to the PR, commit and Actions run | 1 get + 1 head + 1 list + 2 lists + 2 gets = **7** |
-| `/runs/<scope>/<sha>/<run>/<slug>/index.html` | The stored report, byte for byte, under its own policy. This is what the frame loads ("Open report alone"). | **2** gets |
+| `/runs/<scope>/<sha>/<run>/<slug>/index.html` | The stored report, byte for byte, under its own policy. This is what the frame loads ("Open report alone"). | **1** get |
 | `/runs/<scope>/<sha>/<run>/<slug>/run.json` | The stored metadata, as inert JSON | **1** get |
 | `/assets/style-<hash>.css` | The one stylesheet | none |
 
@@ -228,11 +228,12 @@ frame-ancestors 'none'`, plus `base-uri` and `form-action 'none'`.
 - **Stored metadata can't change headers.** The content type, cache policy
   and security policy of a stored object are set by the worker. The object's
   own `httpMetadata` is ignored.
-- **Caching.** Pages and errors are `no-store`. A report is `private,
-  max-age=86400, immutable` (its key never changes), except when its
-  `run.json` says it shows sensitive values unmasked, or when `run.json` is
-  missing. Those are `no-store`. A browser that already cached a report keeps
-  its copy for up to a day after Access signs the user out.
+- **Caching.** Pages, errors, reports and `run.json` are all `no-store`, so
+  the browser's cache keeps none of them after Access signs the user out. Only
+  the stylesheet is cached (`private, max-age=31536000, immutable`; its name
+  has a hash of its content). The worker keeps parsed `run.json` files in
+  memory for a minute. If an object is replaced under the same key, a page can
+  show the old counts and flags for that long, but never an old report.
 - **Read-only by type.** The bucket binding is typed as `get`, `head` and
   `list` only, so code that writes would not compile. A test checks that a
   real `R2Bucket` fits that type.
@@ -264,7 +265,8 @@ R2 bills `list` as a Class A operation and `get`/`head` as Class B. A home
 page view with *W* workspaces costs about 1 + *W* Class A and 40 Class B
 operations. The other pages cost at most 5 Class A operations each. Parsed
 `run.json` files are cached in the worker's memory (2,000 per isolate; keys
-are immutable), so repeat views mostly cost list calls.
+are rarely written again, and each file is read again after a minute), so
+repeat views mostly cost list calls.
 
 ## Local development
 

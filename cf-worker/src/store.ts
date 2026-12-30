@@ -22,25 +22,29 @@ import { LIMITS } from "./limits";
 import { MAX_RUN_JSON_BYTES, parseRunMeta, type RunMeta } from "./meta";
 
 /**
- * Parsed run.json files by key. A key is unique to one attempt of one run, so
- * what was read once stays right; a file that failed validation is remembered
- * as `null`. A missing file is not remembered: it may still be uploaded.
+ * Parsed run.json files by key; a file that failed validation is remembered
+ * as `null`. A key is normally written once, but two matrix legs with the same
+ * slug replace each other's files, so an entry is only good for
+ * `metaCacheMs`. A missing file is not remembered: it may still be uploaded.
  */
 export class MetaCache {
-  private readonly entries = new Map<string, RunMeta | null>();
+  private readonly entries = new Map<string, { value: RunMeta | null; readAt: number }>();
 
   constructor(private readonly max: number = LIMITS.metaCacheEntries) {}
 
-  get(key: string): RunMeta | null | undefined {
-    return this.entries.get(key);
+  get(key: string, now: number): RunMeta | null | undefined {
+    const entry = this.entries.get(key);
+    return entry && now - entry.readAt < LIMITS.metaCacheMs ? entry.value : undefined;
   }
 
-  set(key: string, value: RunMeta | null): void {
+  set(key: string, value: RunMeta | null, now: number): void {
+    // Deleted first, so that the map stays in the order of reading.
+    this.entries.delete(key);
     if (this.entries.size >= this.max) {
       const oldest = this.entries.keys().next();
       if (!oldest.done) this.entries.delete(oldest.value);
     }
-    this.entries.set(key, value);
+    this.entries.set(key, { value, readAt: now });
   }
 }
 
@@ -88,11 +92,12 @@ export class Store {
   constructor(
     private readonly bucket: ReadOnlyBucket,
     private readonly cache: MetaCache,
+    private readonly now: number,
   ) {}
 
   /** Read and validate one run.json (or index entry), at most one `get`. */
   async readMeta(key: string, expect: Partial<RunRef>): Promise<MetaResult> {
-    const cached = this.cache.get(key);
+    const cached = this.cache.get(key, this.now);
     if (cached === null) return { status: "invalid" };
     if (cached !== undefined) return { status: "ok", meta: cached };
     const object = await this.bucket.get(key);
@@ -103,7 +108,7 @@ export class Store {
     } else {
       meta = parseRunMeta(await object.text(), expect);
     }
-    this.cache.set(key, meta ?? null);
+    this.cache.set(key, meta ?? null, this.now);
     return meta ? { status: "ok", meta } : { status: "invalid" };
   }
 

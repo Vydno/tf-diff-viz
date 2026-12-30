@@ -4,7 +4,7 @@ import { createHandler } from "../src/index";
 import { LIMITS } from "../src/limits";
 import { MetaCache } from "../src/store";
 import { STYLESHEET_PATH } from "../src/style";
-import { addRun, at, FakeBucket, inv, runJson, SHA_A, SHA_B, SHA_C } from "./fake-bucket";
+import { addRun, at, FakeBucket, inv, runJson, SHA_A, SHA_B, SHA_C, type RunSpec } from "./fake-bucket";
 
 const ORIGIN = "https://plans.example.com";
 const NOW = Date.parse("2026-12-01T12:00:00.000Z");
@@ -12,11 +12,13 @@ const NOW = Date.parse("2026-12-01T12:00:00.000Z");
 let bucket: FakeBucket;
 let env: Env;
 let handle: ReturnType<typeof createHandler>;
+let now: number;
 
 function fresh(): void {
   bucket = new FakeBucket();
   env = { BUCKET: bucket };
-  handle = createHandler({ now: () => NOW, cache: new MetaCache(), fetch: async () => new Response("", { status: 500 }) });
+  now = NOW;
+  handle = createHandler({ now: () => now, cache: new MetaCache(), fetch: async () => new Response("", { status: 500 }) });
 }
 
 async function get(path: string, init: RequestInit = {}): Promise<{ res: Response; body: string }> {
@@ -78,7 +80,7 @@ describe("methods", () => {
     const { res, body } = await get(`/runs/pr-12/${SHA_A}/200-1/prod/index.html`, { method: "HEAD" });
     expect(res.status).toBe(200);
     expect(body).toBe("");
-    expect(bucket.calls.get).toBe(1); // run.json only; the report itself was only checked with head
+    expect(bucket.calls.get).toBe(0);
     expect(bucket.calls.head).toBe(1);
   });
 });
@@ -325,7 +327,7 @@ describe("raw report", () => {
     expect(res.headers.get("Content-Security-Policy")).toBe(`sandbox allow-scripts allow-modals; ${REPORT_POLICY}`);
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
-    expect(res.headers.get("Cache-Control")).toBe("private, max-age=86400, immutable");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
   });
 
   it("is the same with a trailing slash", async () => {
@@ -342,11 +344,32 @@ describe("raw report", () => {
     expect(res.headers.get("Content-Security-Policy")).toBe(REPORT_POLICY);
   });
 
-  it("is not stored by the browser when it shows sensitive values, or when nothing is known about it", async () => {
+  it("is never stored by the browser, whatever run.json says", async () => {
     seed();
     addRun(bucket, { scope: "pr-3", sha: SHA_A, run: "1-1", slug: "prod", createdAt: at(0), noMeta: true });
-    expect((await get(`/runs/pr-12/${SHA_B}/300-1/prod/index.html`)).res.headers.get("Cache-Control")).toBe("private, no-store");
-    expect((await get(`/runs/pr-3/${SHA_A}/1-1/prod/index.html`)).res.headers.get("Cache-Control")).toBe("private, no-store");
+    for (const dir of [`pr-12/${SHA_A}/200-1/prod`, `pr-12/${SHA_B}/300-1/prod`, `pr-3/${SHA_A}/1-1/prod`]) {
+      for (const method of ["GET", "HEAD"]) {
+        expect((await get(`/runs/${dir}/index.html`, { method })).res.headers.get("Cache-Control"), dir).toBe("no-store");
+      }
+    }
+    expect((await get(`/runs/pr-12/${SHA_A}/200-1/prod/run.json`)).res.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("is not stored when an unmasked report replaces a masked one under the same key", async () => {
+    const run: RunSpec = { scope: "pr-1", sha: SHA_A, run: "1-1", slug: "prod", createdAt: at(0), html: "masked" };
+    addRun(bucket, run);
+    await get(`/runs/pr-1/${SHA_A}/1-1/prod/`);
+    addRun(bucket, { ...run, html: "unmasked", sensitive: true });
+    const { res, body } = await get(`/runs/pr-1/${SHA_A}/1-1/prod/`);
+    expect(body).toBe("unmasked");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("costs one read", async () => {
+    seed();
+    bucket.resetCalls();
+    await get(`/runs/pr-12/${SHA_A}/200-1/prod/index.html`);
+    expect(bucket.calls).toEqual({ list: 0, get: 1, head: 0 });
   });
 
   it("serves run.json as inert data", async () => {
@@ -471,6 +494,7 @@ describe("pages", () => {
     }
     const css = await get(STYLESHEET_PATH);
     expect(css.res.headers.get("Content-Type")).toBe("text/css; charset=utf-8");
+    expect(css.res.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable");
     expect(css.body).toContain("prefers-color-scheme: dark");
   });
 
@@ -530,7 +554,27 @@ describe("cost per request", () => {
     }
   });
 
-  it("reads each run.json at most once per isolate", async () => {
+  it("reads a run.json again after a minute, so a replaced one shows", async () => {
+    const run: RunSpec = { scope: "pr-1", sha: SHA_A, run: "1-1", slug: "prod", createdAt: at(0) };
+    addRun(bucket, run);
+    expect(text((await get("/")).body)).not.toContain("unmasked");
+    addRun(bucket, { ...run, sensitive: true });
+    now += 59_999;
+    expect(text((await get("/")).body)).not.toContain("unmasked");
+    now += 1;
+    expect(text((await get("/")).body)).toContain("unmasked");
+  });
+
+  it("keeps an entry it just read again when the cache is full", () => {
+    const cache = new MetaCache(2);
+    cache.set("a", null, 0);
+    cache.set("b", null, 0);
+    cache.set("a", null, 1);
+    cache.set("c", null, 1);
+    expect([cache.get("a", 1), cache.get("b", 1), cache.get("c", 1)]).toEqual([null, undefined, null]);
+  });
+
+  it("reads each run.json at most once in that minute", async () => {
     seed();
     await get("/");
     bucket.resetCalls();

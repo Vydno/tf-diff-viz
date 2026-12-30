@@ -41,8 +41,8 @@ async function route(request: Request, env: Env, deps: HandlerDeps, mode: Sandbo
   const url = new URL(request.url);
   const path = url.pathname;
   const query = url.searchParams;
-  const store = new Store(env.BUCKET, deps.cache);
   const now = deps.now();
+  const store = new Store(env.BUCKET, deps.cache, now);
 
   if (path === STYLESHEET_PATH) {
     return new Response(STYLESHEET, {
@@ -56,7 +56,7 @@ async function route(request: Request, env: Env, deps: HandlerDeps, mode: Sandbo
 
   if (path.startsWith("/runs/")) {
     const raw = parseRawPath(path);
-    return raw ? serveRaw(request.method, raw, env.BUCKET, store, mode) : textResponse("Not found", 404);
+    return raw ? serveRaw(request.method, raw, env.BUCKET, mode) : textResponse("Not found", 404);
   }
 
   if (path === "/") {

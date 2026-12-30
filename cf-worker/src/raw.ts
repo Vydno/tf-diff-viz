@@ -8,39 +8,21 @@
 import type { ReadOnlyBucket } from "./env";
 import { DATA_CSP, headers, reportCsp, textResponse, type SandboxMode } from "./http";
 import { runKey, type RunFile, type RunRef } from "./layout";
-import type { Store } from "./store";
 
-/** Keys are unique per run attempt, so a stored object never changes. */
-const IMMUTABLE = "private, max-age=86400, immutable";
-/** A report that shows sensitive values unmasked, or one we know nothing about, is not stored by the browser. */
-const NO_STORE = "private, no-store";
-
-export async function serveRaw(
-  method: string,
-  ref: RunRef & { file: RunFile },
-  bucket: ReadOnlyBucket,
-  store: Store,
-  mode: SandboxMode,
-): Promise<Response> {
+export async function serveRaw(method: string, ref: RunRef & { file: RunFile }, bucket: ReadOnlyBucket, mode: SandboxMode): Promise<Response> {
   const key = runKey(ref, ref.file);
-  const isReport = ref.file === "index.html";
-  const [object, meta] = await Promise.all([
-    method === "HEAD" ? bucket.head(key) : bucket.get(key),
-    isReport ? store.readMeta(runKey(ref, "run.json"), ref) : undefined,
-  ]);
+  const object = await (method === "HEAD" ? bucket.head(key) : bucket.get(key));
   if (!object) return textResponse("Not found", 404);
 
-  const h = isReport
-    ? headers({
-        "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy": reportCsp(mode),
-        "Cache-Control": meta?.status === "ok" && !meta.meta.sensitive ? IMMUTABLE : NO_STORE,
-      })
-    : headers({
-        "Content-Type": "application/json; charset=utf-8",
-        "Content-Security-Policy": DATA_CSP,
-        "Cache-Control": IMMUTABLE,
-      });
+  const isReport = ref.file === "index.html";
+  const h = headers({
+    "Content-Type": isReport ? "text/html; charset=utf-8" : "application/json; charset=utf-8",
+    "Content-Security-Policy": isReport ? reportCsp(mode) : DATA_CSP,
+    // Always, whatever run.json says about sensitive values: a key can be
+    // written again with another report, and a browser must not keep one
+    // after Access has signed the reader out.
+    "Cache-Control": "no-store",
+  });
   const body = method !== "HEAD" && "body" in object ? (object as { body: ReadableStream }).body : null;
   return new Response(body, { status: 200, headers: h });
 }
