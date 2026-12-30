@@ -61,6 +61,13 @@ Point `plans.example.com` at the bucket with a custom domain, then add a
 Cloudflare Access policy for that hostname. Reviewers authenticate with your
 existing SSO; anyone else gets a login page.
 
+> [!NOTE]
+> This recipe is for opening reports by link. The run browser in
+> [`cf-worker/`](../cf-worker/README.md) does not list its `pr-<n>/<run_id>/`
+> keys. For run history, upload the report action's `site-dir` tree instead, as
+> in [step 2 of its README](../cf-worker/README.md#2-give-the-workflow-a-token-that-can-write).
+> History does not need `show-sensitive`.
+
 ## Private S3 with a presigned URL
 
 Simplest thing that stays out of the public internet, with two real caveats.

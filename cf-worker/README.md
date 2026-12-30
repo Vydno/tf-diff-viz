@@ -303,9 +303,17 @@ fit is paged, or the page says what it left out:
 
 Cloudflare counts each R2 call as a subrequest. Workers Free allows 1,000
 subrequests to Cloudflare services per request, and Paid allows 10,000 by
-default, so the heaviest page (241) fits either plan. A Worker has at most six
-calls waiting for a response at once and queues the rest. With 100
-workspaces, the home page waits on about 17 rounds of `list`.
+default, so the subrequests of the heaviest page (241) fit either plan. A
+Worker has at most six calls waiting for a response at once and queues the
+rest. With 100 workspaces, the home page waits on about 17 rounds of `list`.
+
+CPU time is a separate limit, and **it has not been measured on Cloudflare**.
+Workers Free allows 10 ms of CPU per request. In a rough run in Node on a
+laptop, the two heaviest pages (`/` with 100 workspaces, and `/pr/<n>` with
+5,000 keys) came near or over that, so Free may not be enough for a large
+bucket. If Cloudflare reports that the Worker exceeded its CPU limit (error
+1102), move to Workers Paid, which allows far more, or lower
+`homeWorkspaces`, `scopeListPages` and `scopePageReads` in `src/limits.ts`.
 
 R2 bills `list` as a Class A operation and `get`/`head` as Class B. A home
 page view with *W* workspaces costs about 1 + *W* Class A and 40 Class B
