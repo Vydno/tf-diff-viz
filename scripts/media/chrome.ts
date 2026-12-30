@@ -25,6 +25,11 @@ const FLAGS = [
   "--no-default-browser-check",
   "--disable-extensions",
   "--disable-background-networking",
+  // Not covered by the flag above: it downloads megabytes into the profile.
+  "--disable-component-update",
+  // And whatever else Chrome would like to fetch finds no host but the
+  // script's own server.
+  "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
   "--disable-sync",
   // Drawn by the CPU: a graphics driver is one more thing that can differ.
   "--disable-gpu",

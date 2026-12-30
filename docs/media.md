@@ -126,6 +126,8 @@ npm run media && diff /tmp/before.json media/media.json
 - The CLI runs with a fixed clock and a neutral directory
   (`scripts/media/pin.mjs`), so the report says `/infra/<plan>` and never where
   the repository is. The HTML is what the CLI wrote; nothing edits it.
+- Chrome finds no host but the script's own server, and does not update its
+  components, so nothing from the internet gets into a picture.
 - Chrome draws on the CPU, in sRGB, without scroll bars, in UTC and `en-US`.
   Transitions and the caret are switched off through the protocol, which needs
   no change to the report or its CSP.
