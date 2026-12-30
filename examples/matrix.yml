@@ -59,6 +59,15 @@ jobs:
       - run: terraform init -input=false
         working-directory: ${{ matrix.dir }}
 
+      # Only for a root with `workspace:` in .tf-diff-viz.yml. It fails when the
+      # workspace does not exist. TF_WORKSPACE would not: Terraform then plans an
+      # empty workspace, where everything is new, and may even create it.
+      - if: matrix.workspace
+        run: terraform workspace select -- "$WORKSPACE"
+        working-directory: ${{ matrix.dir }}
+        env:
+          WORKSPACE: ${{ matrix.workspace }}
+
       - run: terraform plan -input=false -lock=false -out=tfplan
         working-directory: ${{ matrix.dir }}
 
@@ -68,6 +77,7 @@ jobs:
           working-directory: ${{ matrix.dir }}
           label: ${{ matrix.name }}
           slug: ${{ matrix.slug }}
+          workspace: ${{ matrix.workspace }} # recorded in the report
           # One check run per workspace, all grouped in the PR checks box.
           check-name: terraform plan (${{ matrix.name }})
           fail-on: destroy
