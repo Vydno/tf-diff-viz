@@ -69,7 +69,7 @@ The report action's `show-sensitive` input (`--show-sensitive` on the CLI) is
 off by default. Leave it off unless the HTML report will only ever be stored
 where everyone who can open it may see your secrets, such as a private bucket
 behind an identity-aware proxy:
-[R2 behind Cloudflare Access](hosting.md#cloudflare-r2-behind-access-with-sensitive-values-shown).
+[R2 behind Cloudflare Access](hosting.md#showing-sensitive-values).
 
 **What it unmasks.** With the flag on, the plan is parsed twice. The usual,
 redacted parse feeds everything that exists without the flag. A second parse
@@ -159,6 +159,9 @@ can read it can read them:
   [fork-safe split](#pull-requests-from-forks) hands to a trusted workflow.
   Gate the step, for example with
   `show-sensitive: ${{ github.event.pull_request.head.repo.full_name == github.repository }}`.
+  That guards against a mistake, not against a fork that edits the workflow. What
+  does is that its run has no credentials: [keep two settings
+  off](#keep-two-settings-off).
 
 The flag cannot show more than terraform hands over: a value that no provider
 or variable marks sensitive was never masked in the first place.
@@ -180,8 +183,8 @@ Grant the narrowest set that does what you need.
 
 ## Pull requests from forks
 
-A `pull_request` run triggered from a fork receives a read-only
-`GITHUB_TOKEN`. Commenting and check runs will fail with
+By default, a `pull_request` run triggered from a fork receives a read-only
+`GITHUB_TOKEN` and no secrets. Commenting and check runs will fail with
 `Resource not accessible by integration`; tf-diff-viz downgrades those to
 warnings rather than failing the job.
 
@@ -194,12 +197,44 @@ Use the two-workflow split in
 that only produces artifacts, and a trusted `workflow_run` workflow that
 publishes them without ever checking out fork code.
 
+### Keep two settings off
+
+A private repository has two settings that lift that default, under
+[**Settings → Actions → General → Fork pull request workflows**](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#enabling-workflows-for-forks-of-private-repositories).
+Keep both off in a repository that publishes reports:
+
+- **Send secrets to workflows from pull requests** makes all secrets available
+  to a fork's run, the keys of the report bucket among them.
+- **Send write tokens to workflows from pull requests** lets a fork's run have
+  [write permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions).
+  GitHub does not say whether that includes `id-token: write`. If it does, the
+  run may get an OIDC token, and with it any cloud role that trusts the
+  repository's pull requests.
+
+An `if:` in the workflow does not replace them: a `pull_request` run takes the
+workflow file
+[from the pull request](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target),
+so a fork can delete the line. Nor does the role's trust policy. The subject of
+the token is `repo:<owner>/<repo>:pull_request` for
+[every pull request](https://docs.github.com/en/actions/reference/security/oidc),
+and does not say whether it came from a branch or a fork.
+
+If you must turn one on, an
+[environment with required reviewers](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers)
+is a real barrier: keep the keys in it as environment secrets, or let the role
+trust only `repo:<owner>/<repo>:environment:<name>`, and no job gets them before
+someone approves it. Every pull request then waits for that approval, and in a
+private repository it takes GitHub Enterprise.
+
 ## Blocking a merge on a destructive plan
 
 Check runs published by tf-diff-viz can gate the merge, the same way Terraform
 Cloud's plan check does:
 
-1. set `fail-on: destroy` on the plan step;
+1. set `fail-on: destroy` and `fail-step: false` on the report step, so the check
+   run fails and the job still goes on to upload the report and post the comment.
+   Or set `fail-on: destroy` on the aggregate step, which comes after both, and
+   use its check run, `terraform plan`, below;
 2. in **Settings → Branches → Branch protection**, add the check run name
    (for example `terraform plan (prod / eu-west-1)`) to the required status
    checks.

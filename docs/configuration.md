@@ -124,6 +124,11 @@ Renames count as changes to both the old and the new path. If the change set is
 too large for the API to enumerate, or the comparison fails, every workspace is
 selected rather than silently skipping one.
 
+`workspace` only reaches the matrix leg as `matrix.workspace`; no action selects
+it. Run `terraform workspace select` between `init` and `plan`, as
+[`examples/matrix.yml`](../examples/matrix.yml) does, or the `default` workspace is
+planned under that name.
+
 See [`.tf-diff-viz.example.yml`](../.tf-diff-viz.example.yml) for a fuller
 example.
 

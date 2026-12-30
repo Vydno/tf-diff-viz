@@ -33,7 +33,9 @@ workspaces:
     aws_role: arn:aws:iam::222222222222:role/terraform-plan
     aws_region: eu-west-1 # for configure-aws-credentials, not a terraform fact
 
-  # A root that uses `terraform workspace` instead of one directory per env.
+  # A root that uses `terraform workspace` instead of one directory per env. The
+  # workflow has to select it before the plan, as examples/matrix.yml and
+  # examples/workflows/r2-monorepo.yml do; nothing else does.
   - name: shared / qa
     dir: infra/shared
     workspace: qa

@@ -11,11 +11,12 @@ that satisfies your privacy requirements.
 | --- | --- | --- | --- |
 | Job summary | free | repo permissions | 1 MB budget instead of a comment's 64 KB, but no deep links |
 | Workflow artifact | free within quota | repo permissions | reviewers download a zip and open it locally |
-| Cloudflare R2 + Access | 10 GB free, no egress fees | SSO gated | needs a Cloudflare account |
-| Private S3 + presigned URL | cents | link-holder | the link is a bearer token, and it expires |
-| S3 + CloudFront signed cookies | cents | proper auth | the most setup |
-| GitHub Pages | free | **public, always** | fine for public repos, unusable for private infra |
-| Azure Blob `$web` / GCS bucket | cents | IAM or link | same shape as the S3 recipe |
+| [Cloudflare R2 + Access](#cloudflare-r2-behind-access) | 10 GB free, no egress fees | SSO gated | needs a Cloudflare account |
+| [The same, with run history](#cloudflare-r2-behind-access) | the same | SSO gated | also a Worker to deploy |
+| [Private S3](#private-s3) | cents | AWS sign-in, or link-holder | a link without a sign-in lasts 12 hours at most |
+| S3 + CloudFront signed cookies | cents | proper auth | the most setup, no template |
+| [GitHub Pages](#github-pages) | free | **public, always** | fine for public repos, unusable for private infra |
+| Azure Blob `$web` / GCS bucket | cents | IAM or link | same shape as S3, no template |
 
 ## No hosting
 
@@ -32,253 +33,87 @@ The default already covers most teams:
     retention-days: 14
 ```
 
-## Cloudflare R2
+## Templates
 
-Cheapest option with real privacy: R2 charges nothing for egress, and
-Cloudflare Access puts your identity provider in front of the bucket. The free
-Access tier covers up to 50 users.
+For private storage, copy two things instead of following a guide:
 
-```yaml
-- name: Publish to R2
-  id: publish
-  env:
-    AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-    AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-    AWS_DEFAULT_REGION: auto
-    ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-  run: |
-    KEY="pr-${{ github.event.pull_request.number }}/${{ github.run_id }}"
-    aws s3 sync tf-diff-viz-site "s3://${{ vars.R2_BUCKET }}/$KEY" \
-      --endpoint-url "$ENDPOINT" --only-show-errors
-    echo "url=https://plans.example.com/$KEY" >> "$GITHUB_OUTPUT"
+1. a Terraform template from [`examples/hosting/`](../examples/hosting): the
+   bucket, who may read it, when reports expire, and the credentials to upload
+   with;
+2. a workflow from [`examples/workflows/`](../examples/workflows): one root, a
+   matrix, or a monorepo.
 
-- uses: Vydno/tf-diff-viz/aggregate@v1
-  with:
-    base-url: ${{ steps.publish.outputs.url }}
-```
+The workflows upload the tree that the report action's `site-dir` writes: one
+path per pull request, commit, run attempt and workspace, laid out in
+[site-layout.md](site-layout.md). No run overwrites another. Within a run, two
+workspaces must not share a [slug](site-layout.md#one-slug-per-workspace).
 
-> [!NOTE]
-> This recipe is for opening reports by link. The run browser in
-> [`cf-worker/`](../cf-worker/README.md) does not list its `pr-<n>/<run_id>/`
-> keys. For run history, upload the report action's `site-dir` tree instead, as
-> in [step 2 of its README](../cf-worker/README.md#2-give-the-workflow-a-token-that-can-write).
-> History does not need `show-sensitive`.
+In a workflow of your own, keep three things from them:
 
-Point `plans.example.com` at the bucket with a custom domain, then add a
-Cloudflare Access policy for that hostname. Reviewers authenticate with your
-existing SSO; anyone else gets a login page.
+- **`site-dir` under `runner.temp`,** a new one in every job. Everything in it is
+  published, so the action refuses a directory that holds
+  [anything but this run's own pages](site-layout.md#what-may-be-in-site-dir).
+- **The upload right after the report step,** from that step's `site-dir` output
+  and with `--no-follow-symlinks`. The action cannot see what is added after it
+  ([security.md](security.md#showing-sensitive-values-show-sensitive)).
+- **The commit.** For a pull request that the event does not carry
+  (`issue_comment`, `workflow_run`, `workflow_dispatch`), give the report action
+  `head-sha`, and `pr-number` where the event has no number. With a number and
+  no commit it fails.
 
-## Cloudflare R2 behind Access, with sensitive values shown
+Private storage hides the HTML pages, not the plan. The workflows also put the
+masked plan in the pull request comment, the job summary and the check runs, a
+matrix keeps it as an artifact, and `terraform plan` prints its own output to the
+job log. In a public repository everyone can read those, with the ARNs, account
+IDs and resource names in them, however private the bucket is.
 
-If the bucket can be read only by people who may see your secrets anyway, say
-a DevOps group behind Cloudflare Access, the report can show the values
-terraform marks sensitive. Read
-[security.md](security.md#showing-sensitive-values-show-sensitive) before you
-turn it on.
+## Cloudflare R2 behind Access
 
-The workflow keeps unmasked HTML out of GitHub entirely:
+The cheapest option with real privacy. R2 charges nothing for egress, and
+Cloudflare Access puts your identity provider in front of the pages: reviewers
+sign in with your existing SSO, anyone else gets a login page. The free Access
+tier covers up to 50 users.
 
-- Each matrix leg runs the report action with `show-sensitive: true` and
-  `site-dir`, then syncs that tree straight from the runner to the bucket.
-- The only thing a leg uploads as an artifact is its masked
-  `tf-diff-viz.json`, never `out-dir` or `site-dir`.
-- The last job downloads those models and runs the aggregate action with
-  `workspace-url`. It posts one pull request comment with a link per
-  workspace to its own page in the bucket.
+- [`r2-access`](../examples/hosting/r2-access) serves the bucket on your
+  hostname. Every link in the comment opens one report.
+- [`r2-access-history`](../examples/hosting/r2-access-history) puts the
+  read-only [History Worker](../cf-worker/README.md) in front instead, to browse
+  past runs. Its links also survive a
+  [partial re-run](site-layout.md#re-run-attempts). You can move to it later and
+  keep the bucket.
 
-```yaml
-name: terraform plan
+## Showing sensitive values
 
-on:
-  pull_request:
+If the bucket can be read only by people who may see your secrets anyway, say a
+DevOps group behind Cloudflare Access, the report can show the values terraform
+marks sensitive. No template turns this on. Read
+[security.md](security.md#showing-sensitive-values-show-sensitive), then go in
+this order:
 
-permissions:
-  contents: read
+1. Apply one of the R2 templates, and check that a stranger is refused.
+2. Treat the right to edit the Access policy, and the upload token, as access to
+   the secrets: the token can read every page.
+3. Consider fewer `retention_days`, so old secrets do not pile up.
+4. With the History Worker, leave `REPORT_SANDBOX` at `strict`
+   ([why](../cf-worker/README.md#review-marks-and-the-report-frame)).
+5. Uncomment `show-sensitive` in the workflow.
 
-jobs:
-  discover:
-    # Never show a fork's secrets, nor give its code your cloud and R2 keys.
-    if: github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.discover.outputs.matrix }}
-      has-changes: ${{ steps.discover.outputs.has-changes }}
-      selected: ${{ steps.discover.outputs.workspaces }}
-    steps:
-      - uses: actions/checkout@v7
-      - id: discover
-        uses: Vydno/tf-diff-viz/discover@v1
+The R2 workflows already keep unmasked HTML out of GitHub: each job sends its
+pages straight from the runner to the bucket, and a matrix leg's only artifact is
+its masked `tf-diff-viz.json`. Never add `out-dir` or `site-dir` to it. A run from
+a fork gets no keys by default. In a private repository, two settings can change
+that: [keep them off](security.md#keep-two-settings-off).
 
-  plan:
-    name: plan ${{ matrix.name }}
-    needs: discover
-    if: needs.discover.outputs.has-changes == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      checks: write
-      id-token: write
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: ${{ matrix.aws_role }}
-          aws-region: ${{ matrix.aws_region }}
-      - uses: hashicorp/setup-terraform@v4
-        with:
-          terraform_wrapper: false
-      - run: terraform init -input=false && terraform plan -input=false -lock=false -out=tfplan
-        working-directory: ${{ matrix.dir }}
+## Private S3
 
-      - id: report
-        uses: Vydno/tf-diff-viz@v1
-        with:
-          plan: ${{ matrix.dir }}/tfplan
-          working-directory: ${{ matrix.dir }}
-          label: ${{ matrix.name }}
-          slug: ${{ matrix.slug }}
-          show-sensitive: true
-          # Not in the checkout: everything in this directory is published.
-          site-dir: ${{ runner.temp }}/tf-diff-viz-bucket
+[`s3-private`](../examples/hosting/s3-private) is for teams without Cloudflare.
+The bucket has no public access, and the workflow uploads through GitHub OIDC
+with no stored key. The comment links to the object in the AWS console, for
+people who can sign in to the account.
 
-      # The R2 keys come after terraform, so the plan never runs with them.
-      # The role's session token and region are still in the environment and
-      # would be sent to R2 with its keys, so this step blanks them.
-      - name: Publish to R2
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_SESSION_TOKEN: ""
-          AWS_REGION: auto
-          AWS_DEFAULT_REGION: auto
-          ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          SITE_DIR: ${{ steps.report.outputs.site-dir }}
-        run: |
-          aws s3 sync "$SITE_DIR" "s3://${{ vars.R2_BUCKET }}/" \
-            --no-follow-symlinks --endpoint-url "$ENDPOINT" --only-show-errors
-
-      # The masked model only. Never upload out-dir or site-dir here.
-      - uses: actions/upload-artifact@v7
-        with:
-          name: tf-diff-viz-${{ matrix.slug }}
-          path: ${{ steps.report.outputs.model-file }}
-          retention-days: 7
-          if-no-files-found: error
-
-  report:
-    name: comment
-    needs: [discover, plan]
-    if: always() && needs.discover.outputs.has-changes == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-      checks: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: tf-diff-viz-reports
-          pattern: tf-diff-viz-*
-      - uses: Vydno/tf-diff-viz/aggregate@v1
-        with:
-          reports-dir: tf-diff-viz-reports
-          expected-workspaces: ${{ join(fromJSON(needs.discover.outputs.selected), ',') }}
-          workspace-url: https://plans.example.com/runs/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}/index.html
-```
-
-The tree each leg syncs is laid out in [site-layout.md](site-layout.md): one
-path per pull request, commit, run attempt and workspace. So no run overwrites
-another, and `index/workspaces/<slug>/` lists every run of a workspace, newest
-first. Two workspaces of one run do overwrite each other if their labels make
-the same slug (`Prod_EU` and `prod-eu`), so keep the slugs apart; the
-aggregate action warns when they are not
-([details](site-layout.md#one-slug-per-workspace)). The Cloudflare Worker in
-[`cf-worker/`](../cf-worker/README.md)
-can serve this layout and browse the run history behind the same Access
-policy.
-
-The step uploads everything in `site-dir`, whoever put it there. Keep it under
-`runner.temp`, which is empty when a job starts. A directory in the checkout
-can hold files the pull request committed. The action walks the whole
-directory and refuses it if it holds anything but this run's own pages, or any
-symbolic link ([details](site-layout.md#what-may-be-in-site-dir)). It cannot see
-what is added after it, so keep this step right behind it, and keep
-`--no-follow-symlinks`.
-
-On an event that does not carry the pull request (`issue_comment`,
-`workflow_run`, `workflow_dispatch`), give the report action `head-sha`, and
-`pr-number` where the event has no number. Without the commit it fails.
-
-Set up Cloudflare like this:
-
-- **Keep the bucket private.** Leave its public `r2.dev` URL disabled, and
-  reach it only through a custom domain (`plans.example.com` above) that a
-  Cloudflare Access application covers. A public `r2.dev` URL would bypass
-  Access.
-- **Let only the right group in.** The Access policy is what keeps the
-  secrets in the pages private. Allow only the group that may see them, and
-  treat the right to edit the policy as access to the secrets.
-- **Give CI one key for one bucket.** Make the R2 API token for this workflow
-  Object Read & Write on this bucket alone. Anyone who holds it can read every
-  page.
-- **Expire old runs.** An R2 lifecycle rule on `runs/` and `index/`, for
-  example 30 days, stops old secrets piling up. Shorter is safer. Use the
-  same number of days for both: they
-  [expire together](site-layout.md#expiry).
-
-One caveat about reruns. "Re-run failed jobs" raises `github.run_attempt` for
-the whole run but leaves the legs that passed alone, so their pages stay under
-the previous attempt and the comment's links to them break. Re-run all jobs
-instead, or point `workspace-url` at the Worker's `/view/` pages, which link to
-the attempt that has the page. See
-[site-layout.md](site-layout.md#re-run-attempts).
-
-## Private S3 with a presigned URL
-
-Simplest thing that stays out of the public internet, with two real caveats.
-
-```yaml
-- name: Publish to S3
-  id: publish
-  run: |
-    KEY="pr-${{ github.event.pull_request.number }}/${{ github.run_id }}"
-    aws s3 sync tf-diff-viz-site "s3://$BUCKET/$KEY" --only-show-errors
-    URL=$(aws s3 presign "s3://$BUCKET/$KEY/index.html" --expires-in 43200)
-    echo "url=$URL" >> "$GITHUB_OUTPUT"
-  env:
-    BUCKET: ${{ vars.PLAN_REPORTS_BUCKET }}
-```
-
-> [!IMPORTANT]
-> A presigned URL is a bearer token. Posting it in a comment on a public
-> repository grants the report to anyone who reads that comment. Use this only
-> on private repositories, or use R2 + Access instead.
-
-> [!NOTE]
-> When the job assumes a role through OIDC, the presigned URL dies with the
-> credentials that signed it — typically one hour, and never longer than the
-> role's `max-session-duration`. `--expires-in 604800` will silently produce a
-> URL that stops working after the session ends. For durable links, use
-> CloudFront with signed cookies, or a long-lived IAM user restricted to
-> `s3:GetObject` on that one prefix.
-
-Lifecycle rule to keep the bucket from growing forever:
-
-```json
-{
-  "Rules": [
-    {
-      "ID": "expire-plan-reports",
-      "Status": "Enabled",
-      "Filter": { "Prefix": "pr-" },
-      "Expiration": { "Days": 30 }
-    }
-  ]
-}
-```
+A presigned link needs no sign-in, but it is a bearer token, and one signed by a
+role dies with the role's session, 12 hours at most. The template's README
+[compares the two](../examples/hosting/s3-private/README.md#which-link-to-put-in-the-comment).
 
 ## GitHub Pages
 
@@ -344,7 +179,8 @@ those marks; see [security.md](security.md#review-marks-stay-in-the-browser).
 
 ## Linking it up
 
-Whatever you choose, hand the public URL to the aggregate action:
+The templates' workflows already do this. For hosting of your own, tell the
+aggregate action the URL its `out-dir` will have, and publish it there after:
 
 ```yaml
 - uses: Vydno/tf-diff-viz/aggregate@v1
@@ -354,7 +190,8 @@ Whatever you choose, hand the public URL to the aggregate action:
 
 The comment table then links each workspace to
 `<base-url>/index.html#<slug>`, and the check run's "Details" button opens the
-report directly.
+report directly. A query string is dropped from `base-url`, so a presigned URL
+does not work there.
 
 If every workspace has a page of its own, such as the report action's
 `site-dir` tree, give `workspace-url` instead or as well. It is a template with

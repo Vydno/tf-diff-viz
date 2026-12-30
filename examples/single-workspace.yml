@@ -56,6 +56,9 @@ jobs:
           # Fail the check when anything would be destroyed or replaced. Make
           # it a required status check to block the merge until a human agrees.
           fail-on: destroy
+          # Only the check run goes red. A failed step would end the job here,
+          # before the report reaches the comment.
+          fail-step: false
 
       - uses: Vydno/tf-diff-viz/aggregate@v1
         with:

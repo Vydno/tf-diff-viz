@@ -27,3 +27,7 @@ tf-diff-viz-site/
 
 *.log
 .DS_Store
+
+# Hosting templates carry no lock file, because a copied template should lock
+# the current provider in the repository it lands in. examples/plans/ keeps its own
+examples/hosting/**/.terraform.lock.hcl

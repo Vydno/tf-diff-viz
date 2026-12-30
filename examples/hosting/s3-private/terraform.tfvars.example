@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars and fill in. Nothing here is a secret.
+region            = "eu-west-1"
+bucket_name       = "example-org-tf-diff-viz-reports"
+github_repository = "example-org/infrastructure"
+retention_days    = 30
+
+# The account's GitHub OIDC provider. README.md says how to find it.
+github_oidc_provider_arn = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
+
+# Only if the account has none, in place of the line above. Read "Removing it" in
+# README.md first: terraform destroy then deletes the provider too.
+# create_github_oidc_provider = true
+
+# Only for links that work without an AWS sign-in; see README.md first.
+# presigned_link_hours = 12

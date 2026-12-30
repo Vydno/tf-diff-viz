@@ -1,0 +1,16 @@
+# Copy to terraform.tfvars and fill in. Nothing here is a secret: the API token
+# comes from the CLOUDFLARE_API_TOKEN environment variable.
+account_id         = "00000000000000000000000000000000"
+hostname           = "plans.example.com"
+access_team_domain = "https://your-team.cloudflareaccess.com"
+
+# Only for GitHub Enterprise Server: your server, for the links in the Worker.
+# github_origin = "https://github.example.com"
+
+bucket_name    = "tf-diff-viz-reports"
+retention_days = 30
+
+# At least one of the three must not be empty.
+allowed_emails           = ["devops@example.com"]
+allowed_email_domains    = [] # your own domains only, never gmail.com and the like
+allowed_access_group_ids = []

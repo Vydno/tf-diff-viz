@@ -1,0 +1,112 @@
+# One terraform root, with the report published to a private S3 bucket.
+#
+# Copy to .github/workflows/terraform-plan.yml. The storage is the template
+# examples/hosting/s3-private/, applied first; its README says which GitHub
+# variables to set and compares the two kinds of link below.
+name: terraform plan
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform-plan.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tf-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    # Skips a pull request from a fork. By default it gets no secrets and no OIDC
+    # token, so the steps below could only fail. This line saves the run; it does
+    # not stop a fork, whose pull request can change this file too. For that, keep
+    # both "Send ... to workflows from pull requests" settings off: see
+    # examples/workflows/README.md in tf-diff-viz.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # post the comment
+      checks: write # publish the check runs
+      id-token: write # assume the AWS roles via OIDC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Whatever credentials your own root needs to plan.
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE }}
+          aws-region: eu-west-1
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false # required: the wrapper rewrites stdout
+
+      - run: terraform init -input=false
+        working-directory: infra
+      - run: terraform plan -input=false -lock=false -out=tfplan
+        working-directory: infra
+
+      - id: report
+        uses: Vydno/tf-diff-viz@v1
+        with:
+          plan: infra/tfplan
+          working-directory: infra
+          label: production
+          slug: production # also in the presigned link below, if you use it
+          # Not in the checkout: everything in this directory is published.
+          site-dir: ${{ runner.temp }}/tf-diff-viz-bucket
+
+      # A second role, assumed here and not earlier: its credentials would be in
+      # the environment of the plan, and of the `terraform show` that the report
+      # step runs.
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.PLANS_UPLOAD_ROLE }}
+          aws-region: ${{ vars.PLANS_REGION }}
+          unset-current-credentials: true
+          # For a presigned link, the hours in presigned_link_hours.
+          # OPTION presigned-link: uncomment the next line
+          # role-duration-seconds: 43200
+
+      # Put nothing but the upload role between the report and this step: the
+      # action has checked what is in the directory, and cannot see what is added
+      # later. The role's step does not touch the directory.
+      #
+      # `cp`, not `sync`: every attempt has keys of its own, so there is nothing
+      # to compare, and sync would need the right to list the whole bucket. S3
+      # sends `no-store` with every download, from the console or a presigned
+      # link, so the browser keeps no copy in its cache.
+      - name: Publish to S3
+        id: publish
+        env:
+          BUCKET: ${{ vars.PLANS_BUCKET }}
+          SITE_DIR: ${{ steps.report.outputs.site-dir }}
+          SITE_PATH: ${{ steps.report.outputs.site-path }}
+        run: |
+          aws s3 cp "$SITE_DIR" "s3://$BUCKET/" --recursive \
+            --no-follow-symlinks --cache-control "private, no-store" \
+            --only-show-errors
+          # For a presigned link. `workspace-url` needs {slug} in the path, so sed
+          # puts it where the slug is. The aggregate action fills the slug in
+          # again, which gives back the link that was signed.
+          # OPTION presigned-link: uncomment the next 2 lines
+          # url=$(aws s3 presign "s3://$BUCKET/${SITE_PATH}index.html" --expires-in 43200)
+          # echo "url=$url" | sed 's|/production/index.html?|/{slug}/index.html?|' >> "$GITHUB_OUTPUT"
+
+      - uses: Vydno/tf-diff-viz/aggregate@v1
+        with:
+          reports-dir: ${{ steps.report.outputs.out-dir }}
+          # The object's page in the AWS console, where "Open" shows the report.
+          # It works for as long as the report exists, and only for people who
+          # sign in to the account and may read the bucket.
+          workspace-url: https://${{ vars.PLANS_REGION }}.console.aws.amazon.com/s3/object/${{ vars.PLANS_BUCKET }}?region=${{ vars.PLANS_REGION }}&prefix=runs/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}/index.html
+          # Or a presigned link: no sign-in, so anyone who can read the comment
+          # can read the report, and it is dead within 12 hours.
+          # OPTION presigned-link: uncomment the next line and delete `workspace-url` above
+          # workspace-url: ${{ steps.publish.outputs.url }}

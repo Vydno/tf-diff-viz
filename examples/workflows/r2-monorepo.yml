@@ -1,0 +1,170 @@
+# A repository with many terraform roots: `discover` picks the ones the pull
+# request touches, each is planned and published to R2 behind Cloudflare Access,
+# and one comment links to every page.
+#
+# The roots are listed in .tf-diff-viz.yml, see .tf-diff-viz.example.yml in the
+# tf-diff-viz repository. Give each one `aws_role` and `aws_region` there, or
+# whatever your own credential step below needs. A root's `slug` is its directory
+# in the bucket: leave it out and it is made from the name, or give every root its
+# own, in lowercase letters, digits and dashes.
+#
+# Copy to .github/workflows/terraform-plan.yml. The storage is one of the
+# templates in examples/hosting/, applied first; its README says which GitHub
+# variables and secrets to set.
+name: terraform plan
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tf-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    name: pick workspaces
+    # Skips a pull request from a fork. By default it gets no secrets and no OIDC
+    # token, so the steps below could only fail. This line saves the run; it does
+    # not stop a fork, whose pull request can change this file too. For that, keep
+    # both "Send ... to workflows from pull requests" settings off: see
+    # examples/workflows/README.md in tf-diff-viz.
+    # The other jobs need this one's output, so they are skipped with it.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # also enough to compare the two commits
+    outputs:
+      matrix: ${{ steps.discover.outputs.matrix }}
+      has-changes: ${{ steps.discover.outputs.has-changes }}
+      selected: ${{ steps.discover.outputs.workspaces }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: discover
+        uses: Vydno/tf-diff-viz/discover@v1
+
+  plan:
+    name: plan ${{ matrix.name }}
+    needs: discover
+    if: needs.discover.outputs.has-changes == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write # publish the workspace's check run
+      id-token: write # assume the AWS role via OIDC
+    strategy:
+      fail-fast: false # one broken workspace must not hide the others
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Whatever credentials your own roots need to plan. `aws_role` and
+      # `aws_region` are plain matrix keys: rename or drop them.
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ matrix.aws_role }}
+          aws-region: ${{ matrix.aws_region }}
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false # required: the wrapper rewrites stdout
+
+      - run: terraform init -input=false
+        working-directory: ${{ matrix.dir }}
+      # Only for a root with `workspace:` in .tf-diff-viz.yml. It fails when the
+      # workspace does not exist. TF_WORKSPACE would not: Terraform then plans an
+      # empty workspace, where everything is new, and may even create it.
+      - if: matrix.workspace
+        run: terraform workspace select -- "$WORKSPACE"
+        working-directory: ${{ matrix.dir }}
+        env:
+          WORKSPACE: ${{ matrix.workspace }}
+      - run: terraform plan -input=false -lock=false -out=tfplan
+        working-directory: ${{ matrix.dir }}
+
+      - id: report
+        uses: Vydno/tf-diff-viz@v1
+        with:
+          plan: ${{ matrix.dir }}/tfplan
+          working-directory: ${{ matrix.dir }}
+          label: ${{ matrix.name }}
+          slug: ${{ matrix.slug }}
+          workspace: ${{ matrix.workspace }} # recorded in the report
+          # Not in the checkout: everything in this directory is published.
+          site-dir: ${{ runner.temp }}/tf-diff-viz-bucket
+          # WARNING: the next line puts secrets in the published page. Turn it
+          # on only after the Access policy is in place, you have checked that
+          # it refuses a stranger, and everyone it lets in may see the secrets.
+          # Read docs/security.md first.
+          # OPTION show-sensitive: uncomment the next line
+          # show-sensitive: true
+
+      # The bucket's keys come after terraform, so the plan never runs with
+      # them. The AWS role's session token is still in the environment and would
+      # be sent along with them, so it is blanked here.
+      #
+      # Keep this step right after the report: the action has checked what is in
+      # the directory, and cannot see what is added later.
+      #
+      # `cp`, not `sync`: every attempt has keys of its own, so there is nothing
+      # to compare, and sync would first list the whole bucket. `no-store` keeps
+      # the pages out of Cloudflare's cache and the browser's.
+      - name: Publish to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ""
+          AWS_REGION: auto
+          AWS_DEFAULT_REGION: auto
+          ENDPOINT: https://${{ vars.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          BUCKET: ${{ vars.R2_BUCKET }}
+          SITE_DIR: ${{ steps.report.outputs.site-dir }}
+        run: |
+          aws s3 cp "$SITE_DIR" "s3://$BUCKET/" --recursive \
+            --no-follow-symlinks --cache-control "private, no-store" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
+
+      # The masked model only, for the comment. Never upload out-dir or site-dir
+      # as an artifact: everyone who can read the repository could open them.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tf-diff-viz-${{ matrix.slug }}
+          path: ${{ steps.report.outputs.model-file }}
+          retention-days: 7
+          if-no-files-found: error
+
+  report:
+    name: comment
+    needs: [discover, plan]
+    # Also after a failed plan, so the comment says which workspace is missing.
+    if: ${{ !cancelled() && needs.discover.outputs.has-changes == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # post the comment
+      checks: write # publish the summary check run
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: tf-diff-viz-reports
+          pattern: tf-diff-viz-*
+
+      - uses: Vydno/tf-diff-viz/aggregate@v1
+        with:
+          reports-dir: tf-diff-viz-reports
+          # The workspaces that were picked. One that never reports is called out.
+          expected-workspaces: ${{ join(fromJSON(needs.discover.outputs.selected), ',') }}
+          workspace-url: ${{ vars.PLANS_URL }}/runs/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}/index.html
+          # With the History Worker, link to its pages instead. Those links also
+          # survive "Re-run failed jobs"; the ones above need a full re-run.
+          # OPTION history-worker: uncomment the next line and delete `workspace-url` above
+          # workspace-url: ${{ vars.PLANS_URL }}/view/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}
+          # To block the merge on a destroy, set `fail-on: destroy` here, after
+          # the upload, so the pages are published either way.

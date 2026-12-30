@@ -1,5 +1,5 @@
-# Pull requests from forks get a read-only GITHUB_TOKEN, so the plan job cannot
-# comment or publish checks. The fix is two workflows: an untrusted one that
+# By default, pull requests from forks get a read-only GITHUB_TOKEN, so the plan
+# job cannot comment or publish checks. The fix is two workflows: an untrusted one that
 # only produces artifacts, and a trusted one that publishes them.
 #
 # Never grant the plan job cloud credentials on `pull_request_target` — that
@@ -57,6 +57,7 @@ jobs:
 # Put the block below in its own file. It never checks out the fork's code and
 # only ever reads the artifact, so the write permissions stay safe.
 # ---------------------------------------------------------------------------
+# FILE terraform-plan-comment.yml: uncomment everything below
 #
 # name: terraform plan comment
 #

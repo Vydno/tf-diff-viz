@@ -64,6 +64,10 @@ its tree with the worker, so the two can't drift apart unnoticed.
 
 ## Deploy
 
+The [`r2-access-history`](../examples/hosting/r2-access-history) template does
+steps 1, 2 and 4 with Terraform and prints the settings for steps 3 and 5. What
+follows is the same by hand.
+
 You need a Cloudflare account with R2 and Zero Trust (Access), a domain on
 Cloudflare for the hostname, and Node 22.18 or later.
 
@@ -74,10 +78,10 @@ cd cf-worker
 npm ci
 npx wrangler login
 npx wrangler r2 bucket create tf-diff-viz-reports
-# Reports and their index entries go after 90 days. Use the same number for both
+# Reports and their index entries go after 30 days. Use the same number for both
 # prefixes: docs/site-layout.md ("Expiry") says what happens otherwise.
-npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-runs runs/ --expire-days 90
-npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-index index/ --expire-days 90
+npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-runs runs/ --expire-days 30
+npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-index index/ --expire-days 30
 ```
 
 Keep the bucket private: don't turn on its `r2.dev` URL or attach a public
@@ -118,10 +122,9 @@ the bucket. `site-dir` is what writes the `runs/` and `index/` keys above:
       --no-follow-symlinks --endpoint-url "$ENDPOINT" --only-show-errors
 ```
 
-In [`docs/hosting.md`](../docs/hosting.md), a recipe that uploads to
-`pr-<n>/<run_id>/` does not fit: the worker never lists those keys. A recipe
-with `site-dir` fits, but may also set `show-sensitive: true`. The worker
-doesn't need that; leave it out unless every reader may see your secrets.
+The R2 workflows in [`examples/workflows/`](../examples/workflows) do exactly
+this. They also carry a commented-out `show-sensitive: true`. The worker doesn't
+need that; leave it out unless every reader may see your secrets.
 
 ### 3. Point the worker at your bucket and hostname
 
