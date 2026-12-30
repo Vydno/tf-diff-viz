@@ -19,7 +19,7 @@ GitHub Actions ──(R2 API token, write)──▶ R2 bucket ◀──(binding:
 
 | Path | Shows | R2 calls at most |
 | --- | --- | --- |
-| `/` | Recent runs across all workspaces, newest first. A run stands where its newest workspace is and is never split between pages. `?after=` pages on. | 1 list + 200 lists of workspace indexes (first 100 workspaces) + 300 gets, heads and lists for the runs themselves = **501**; [usually far fewer](#limits) |
+| `/` | Recent runs across all workspaces, newest first. A run stands where its newest workspace is and is never split between pages. `?after=` pages on. | 1 list + 200 lists of workspace indexes (first 100 workspaces) + 300 gets and lists for the runs themselves = **501**; [usually far fewer](#limits) |
 | `/pr` | Pull requests that have reports, highest number first | **3** lists |
 | `/pr/<n>` | The runs of one pull request, newest first, by commit; `?sha=<40 hex>` narrows to a commit, `?page=` pages on | 5 lists + 50 gets = **55** |
 | `/manual` | Runs started by hand (`workflow_dispatch`), like `/pr/<n>` | **55** |
@@ -266,21 +266,30 @@ fit is paged, or the page says what it left out:
 
 - `/` merges the first 100 workspaces by name. With more, it says so, and the
   workspace and pull request pages cover the rest.
-- `/` shows every run once. To do that, the link to older runs names the runs
-  already shown that have older entries; the worker leaves such a run out only
-  if the index entry that put it on a newer page is in the bucket. A run is
-  shown again, never lost, when more than 60 such runs are open where a page
-  ends (fewer if their names fill the link's 4,000 characters), when the first
-  report of a workspace reported twice is over 40 entries further down that
-  workspace's index, or when the `run.json` files that would give the times of
-  its other entries are unreadable or beyond the page's calls.
-- A page of `/` has no runs and still links to older ones only where 40 or more
-  index entries in a row lead to no report, or where its lists returned nothing
-  but other keys and entries of runs already shown. More than 10,000 keys
-  outside the layout within one millisecond of a workspace's index hide the
-  entries of that same millisecond behind them.
-- `/` looks at the first 1,000 keys of a run, about 500 workspaces, and a card
-  leaves out the ones after that.
+- `/` shows every run once, and a run id that reported for two pull requests or
+  commits once under each. To do that, the link to older runs names the runs
+  already shown that have older entries. The worker leaves an index entry out
+  only after reading it, on this page or a newer one, and only if the pull
+  request, commit and run it names were shown. A run is shown again, never
+  lost, when more than 60 such runs are open where a page ends (fewer if their
+  names fill the link's 4,000 characters), or when the first report of a
+  workspace reported twice is over 40 entries further down that workspace's
+  index.
+- A page of `/` has no runs and still links to older ones only where its calls
+  went to index entries that lead to no report or to runs already shown, or
+  where its lists returned nothing but other keys.
+- Keys outside the layout can hide the index entries behind them that are of the
+  same millisecond, once a page can't list past them: from 9,040 such keys in
+  one workspace, or from 1,040 in each of 100 workspaces (plus one for each run
+  the link carries). Entries of other times are not affected.
+- Someone who can write to the bucket can still hide runs from `/`, and the
+  worker can't prevent it. They can overwrite or delete a run's index entries, or
+  add 100 workspace names that sort before the real ones, in which case `/` says
+  that it merged only the first 100. `/pr/<n>` and `/workspace/<slug>` depend on
+  neither that link nor the merge, and `/pr/<n>` doesn't read the index at all.
+- `/` looks at the first 1,000 keys of a run, about 500 workspaces. When there
+  are more, the card says that workspaces are missing and links to the run page,
+  which lists up to 1,000.
 - `/pr/<n>` and `/manual` look at the first 5,000 keys of the scope, about
   2,500 workspace reports. A larger scope says so, and the workspace pages
   still show everything.
@@ -298,9 +307,12 @@ allows 50 "subrequests" on Workers Free and 10,000 on Paid, and, in a row of its
 own, 1,000 "subrequests to internal services" on Free and by default 10,000 on
 Paid. The heaviest page (501) fits either plan if R2 bindings count as internal
 services, which the page does not spell out. It also gives a request on Free
-10 ms of CPU time. The home page's CPU time has not been measured against
-that. A Worker has at most six
-calls waiting for a response at once and queues the rest. With 100
+10 ms of CPU time. Measured in Node on a laptop (Apple M5 Pro), not on
+Cloudflare, the home page with 60 runs took about 11 ms of CPU for 100
+workspaces and 7 ms for 20 as the first request of a new process, and about
+2 ms and 0.5 ms once the code was warm. So a bucket with around 100 workspaces
+may need the paid plan; that has not been tried on Cloudflare. A Worker has at
+most six calls waiting for a response at once and queues the rest. With 100
 workspaces, the home page waits on about 17 rounds of `list`.
 
 R2 bills `list` as a Class A operation and `get`/`head` as Class B. A home
