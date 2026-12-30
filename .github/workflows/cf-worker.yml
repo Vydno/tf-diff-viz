@@ -1,0 +1,47 @@
+name: cf-worker
+
+# Checks the optional Cloudflare Worker in cf-worker/. It never deploys:
+# no Cloudflare credentials are used here.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cf-worker/**"
+      - ".github/workflows/cf-worker.yml"
+  pull_request:
+    paths:
+      - "cf-worker/**"
+      - ".github/workflows/cf-worker.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cf-worker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: typecheck, test, dry-run build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: cf-worker
+    env:
+      WRANGLER_SEND_METRICS: "false"
+      WRANGLER_HIDE_BANNER: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cf-worker/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Bundle without deploying
+        run: npm run build
