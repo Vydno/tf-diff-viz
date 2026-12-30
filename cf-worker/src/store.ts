@@ -651,7 +651,7 @@ function newPlaces(known: readonly IndexEntryRef[], stop: Place | undefined, pen
 
 /** The indexes of the merged workspaces, as far as they have been listed. */
 class MergedIndex {
-  private readonly parts: { prefix: string; slug: string; cursor?: string; at: Place; more: boolean }[];
+  private readonly parts: { prefix: string; cursor?: string; at: Place; more: boolean }[];
   private rounds: number = LIMITS.homeListRounds;
   /** With the time as a number: sorting thousands of these is most of the page's work. */
   private readonly entries: (IndexEntryRef & { time: number })[] = [];
@@ -663,7 +663,7 @@ class MergedIndex {
     private readonly after: Place | undefined,
     private calls: number,
   ) {
-    this.parts = slugs.map((slug) => ({ prefix: `${WORKSPACE_INDEX_PREFIX}${slug}/`, slug, at: after ?? { inv: "0".repeat(13), run: "" }, more: true }));
+    this.parts = slugs.map((slug) => ({ prefix: `${WORKSPACE_INDEX_PREFIX}${slug}/`, at: after ?? { inv: "0".repeat(13), run: "" }, more: true }));
   }
 
   /** Every entry up to here has been listed; undefined when that is all of them. */
@@ -696,7 +696,7 @@ class MergedIndex {
         const listing = await this.bucket.list(cursor ? { prefix, cursor, limit } : start ? { prefix, startAfter: start, limit } : { prefix, limit });
         for (const o of listing.objects) {
           const ref = parseIndexKey(o.key);
-          if (ref && ref.slug === part.slug) this.entries.push({ ...ref, time: Number(ref.inv) });
+          if (ref) this.entries.push({ ...ref, time: Number(ref.inv) });
         }
         const last = listing.objects[listing.objects.length - 1];
         const at = last ? (parseIndexKey(last.key) ?? placeOfJunk(last.key.slice(prefix.length))) : part.at;
