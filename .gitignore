@@ -2,6 +2,8 @@ node_modules/
 lib/
 # Built for a release, not committed: see scripts/build-browser.mjs
 browser/dist/
+# Written for a release by scripts/release-assets.mjs
+release-out/
 coverage/
 
 # Local preview output from `node scripts/preview.mjs`
