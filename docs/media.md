@@ -101,7 +101,7 @@ counts and the banner would fill the screen. Most Providers tabs are too short
 to scroll that far, so the script adds empty space below the end of the page;
 those pictures end with a blank part that a phone would not show.
 
-With today's plans that is 180 screenshots and one for the README, 48 MB.
+With today's plans that is 180 screenshots and two for the README, 48 MB.
 
 ### `media.json`
 
@@ -139,6 +139,9 @@ npm run media && diff /tmp/before.json media/media.json
 - Chrome finds no host but the script's own server, and does not update its
   components, so nothing from the internet gets into a picture.
 - Chrome draws on the CPU, in sRGB, without scroll bars, in UTC and `en-US`.
+  On a Mac the script also starts it with "Show scroll bars" set to "Always",
+  for that process alone: the setting decides how wide a select is drawn, and
+  left alone it follows whether a mouse is attached.
   Transitions and the caret are switched off through the protocol, which needs
   no change to the report or its CSP.
 - Every screenshot is a fresh load.
@@ -169,6 +172,4 @@ draw, so the clip shows the theme change without the open menu.
 
 `README_SHOTS` in `scripts/media/matrix.ts` names them, and
 `__tests__/media.test.ts` fails when an image in the docs is missing, unused or
-not on that list. `report-providers.png` is the one older image left: it shows a
-provider alias inside a module and withheld credentials, which no example plan
-has.
+not on that list.

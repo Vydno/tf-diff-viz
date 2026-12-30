@@ -93,6 +93,19 @@ export function findChrome(): string {
 /** What is waited for, how to say that it took too long, the limit, and what sets it going. */
 type Wait = <T>(what: string, late: string, seconds: number, start: (resolve: (value: T) => void, reject: (error: Error) => void) => void) => Promise<T>;
 
+/**
+ * What Chrome opens at the start; the pictures are taken in a tab of the
+ * script's own. On a Mac a form control is as wide as the "Show scroll bars"
+ * setting makes it, which `--hide-scrollbars` does not change, and by default
+ * the setting follows whether a mouse is attached. macOS reads a setting from
+ * the arguments of a program before anywhere else, for that process alone, so
+ * this pins it. Headless Chrome opens one page only and takes the value for
+ * its address, which is why it stands where `about:blank` would.
+ */
+function firstPage(): string[] {
+  return process.platform === "darwin" ? ["-AppleShowScrollBars", "Always"] : ["about:blank"];
+}
+
 export async function launch(chrome: string): Promise<Page> {
   // Chrome is up in a second or two, and the slowest call takes a few; these
   // only have to be shorter than anyone's patience.
@@ -100,7 +113,7 @@ export async function launch(chrome: string): Promise<Page> {
   const callLimit = limit("MEDIA_CALL_TIMEOUT", 60);
 
   const profile = mkdtempSync(join(tmpdir(), "tf-diff-viz-media-"));
-  const browser = spawn(chrome, [...FLAGS, ...splitFlags(process.env.CHROME_FLAGS ?? ""), `--user-data-dir=${profile}`, "about:blank"], {
+  const browser = spawn(chrome, [...FLAGS, ...splitFlags(process.env.CHROME_FLAGS ?? ""), `--user-data-dir=${profile}`, ...firstPage()], {
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, TZ: "UTC", LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8" },
     // A process group of its own, so that its helpers can be stopped with it.
