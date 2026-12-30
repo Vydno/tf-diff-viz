@@ -6,13 +6,13 @@ that can block a merge — the review experience of Terraform Cloud, without
 leaving GitHub.
 
 <p align="center">
-  <img src="docs/images/report-light.png" alt="The Changes tab of a tf-diff-viz report" width="880">
+  <img src="docs/images/screenshot-mixed-changes-github-light-readme.png" alt="The Changes tab of a tf-diff-viz report" width="880">
 </p>
 
 <details>
 <summary><b>Providers tab</b> — what the root actually talks to, read from the plan</summary>
 <p align="center">
-  <img src="docs/images/report-providers.png" alt="The Providers tab, listing aws, aws.us, cloudflare, datadog and a module-scoped alias" width="880">
+  <img src="docs/images/screenshot-modules-providers-github-light-readme.png" alt="The Providers tab, listing aws, cloudflare, datadog and the alias aws.us_east_1" width="880">
 </p>
 </details>
 
@@ -349,6 +349,7 @@ and the
   `workflow_run` split, and Terraform for private report storage
 - [`examples/plans/`](examples/plans) — example plans to try the report on,
   with the terraform configurations they come from
+- [Screenshots and the demo clip](docs/media.md) — how they are made
 
 ## Compatibility
 
@@ -363,6 +364,7 @@ npm run typecheck
 npm test          # unit tests plus end-to-end runs of the built bundles and CLI
 npm run build     # esbuild -> dist/, aggregate/dist/, discover/dist/, bin/, browser/dist/
 node scripts/preview.mjs   # render the fixtures to .preview/index.html
+npm run media     # screenshots and the demo clip, into media/ (docs/media.md)
 ```
 
 `dist/` is generated and committed, which is how JavaScript actions are
