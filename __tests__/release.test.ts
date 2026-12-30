@@ -1,13 +1,17 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JavaScript, without types
 import * as assets from "../scripts/release-assets.mjs";
 import { renderShowcase } from "../scripts/render-showcase";
+// @ts-expect-error plain JavaScript, without types
+import * as environment from "../scripts/release-environment.mjs";
+// @ts-expect-error plain JavaScript, without types
+import * as upload from "../scripts/release-upload.mjs";
 // @ts-expect-error plain JavaScript, without types
 import * as verify from "../scripts/release-verify.mjs";
 // @ts-expect-error plain JavaScript, without types
@@ -72,6 +76,15 @@ describe("the major tag", () => {
     expect(decide("v1.0.1", { "v1.0.0": A, v1: A, "v2.0.0": B, v2: B, "v1.0.1": C })).toMatchObject({ action: "move", name: "v1" });
   });
 
+  it("does not go back to a release that was withdrawn", () => {
+    // What the tags alone say after v1.1.0 was undone, and its job run again.
+    expect(decide("v1.1.0", { "v1.0.0": A, "v1.1.0": B, v1: A }).action).toBe("move");
+    expect(release.withdrawn("v1.1.0", { draft: false, prerelease: false })).toBeUndefined();
+    expect(release.withdrawn("v1.1.0", { draft: false, prerelease: true })).toMatch(/marked as a pre-release/);
+    expect(release.withdrawn("v1.1.0", { draft: true, prerelease: false })).toMatch(/hidden or deleted/);
+    expect(release.withdrawn("v1.1.0", undefined)).toMatch(/hidden or deleted/);
+  });
+
   it("is apart from which release is the latest", () => {
     const tags = new Map([["v1.0.0", A], ["v2.0.0", B], ["v3.0.0-rc.1", C]]);
     expect(release.isLatest("v2.0.0", tags)).toBe(true);
@@ -107,6 +120,7 @@ describe("releaseProblems", () => {
     commit: A,
     onMain: true,
     tags: new Map(),
+    branches: new Set(["main", "v1.0", "fix/v1"]),
     versions: { "package.json": "1.0.0", cli: "1.0.0" },
     changelog: "## 1.0.0\n\n- first\n",
   };
@@ -126,6 +140,20 @@ describe("releaseProblems", () => {
     expect(problems({ tag: "v1.0.0-rc.1", onMain: false, versions: { "package.json": "1.0.0-rc.1" } })).toEqual([]);
   });
 
+  it.each(["v1.0.0", "v1"])("finds a branch called %s", (name) => {
+    expect(problems({ branches: new Set(["main", name]) })).toEqual([`There is a branch called ${name}, like the tag. Rename the branch.`]);
+  });
+
+  it("reads whole branch names", () => {
+    const text = `${A}\trefs/heads/main\n${B}\trefs/heads/fix/v1\n${B}\trefs/tags/v1\n`;
+    expect([...release.parseRemoteBranches(text)]).toEqual(["main", "fix/v1"]);
+  });
+
+  it("finds notes GitHub would refuse", () => {
+    expect(problems({ changelog: `## 1.0.0\n\n${"a".repeat(125_000)}` })).toEqual([]);
+    expect(problems({ changelog: `## 1.0.0\n\n${"a".repeat(125_001)}` }).join()).toMatch(/125001 characters/);
+  });
+
   it("says before the release that the major tag is astray", () => {
     expect(problems({ tags: new Map([["v1", C]]) }).join()).toContain("put it right by hand");
   });
@@ -141,6 +169,139 @@ describe("the command line", () => {
   });
 });
 
+/** Runs a script with a `gh` that answers from `answers`, path to JSON, and 404 to the rest. */
+function withGh(script: string, args: string[], answers: Record<string, unknown>, failure = "gh: Not Found (HTTP 404)"): { code: number; out: string; err: string } {
+  const bin = mkdtempSync(join(tmpdir(), "tfdv-release-gh-"));
+  const stub = `#!${process.execPath}\nconst answer = ${JSON.stringify(answers)}[process.argv[3]];\nif (answer) console.log(JSON.stringify(answer)); else { console.error(${JSON.stringify(failure)}); process.exitCode = 1; }\n`;
+  writeFileSync(join(bin, "gh"), stub, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_ACTIONS: "true" };
+  const run = spawnSync(process.execPath, [join(ROOT, "scripts", script), ...args], { encoding: "utf8", env });
+  rmSync(bin, { recursive: true });
+  return { code: run.status ?? -1, out: run.stdout, err: run.stderr };
+}
+
+describe("the release environment", () => {
+  const reviewers = { type: "required_reviewers", prevent_self_review: true, reviewers: [{ type: "User" }] };
+  const good = {
+    name: "release",
+    can_admins_bypass: false,
+    protection_rules: [reviewers, { type: "branch_policy" }],
+    deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+  };
+  const main = [{ name: "main", type: "branch" }];
+  const check = (env: object | undefined, policies: object[] = main) => environment.environmentProblems(env, policies) as { problems: string[]; warnings: string[] };
+
+  it("is right with reviewers and main alone", () => {
+    expect(check(good)).toEqual({ problems: [], warnings: [] });
+  });
+
+  it.each<[string, object | undefined, object[], RegExp]>([
+    ["no environment", undefined, [], /^There is no/],
+    ["no rules", { ...good, protection_rules: [] }, main, /no required reviewers/],
+    ["a rule without reviewers", { ...good, protection_rules: [{ ...reviewers, reviewers: [] }] }, main, /no required reviewers/],
+    ["any branch", { ...good, deployment_branch_policy: null }, [], /allows: any branch\.$/],
+    ["protected branches", { ...good, deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } }, [], /allows: protected branches\.$/],
+    ["main and another", good, [...main, { name: "release/*", type: "branch" }], /allows: branch main, branch release\/\*\.$/],
+    ["a tag called main", good, [{ name: "main", type: "tag" }], /allows: tag main\.$/],
+    ["no branch at all", good, [], /allows: none\.$/],
+  ])("is refused with %s", (_, env, policies, message) => {
+    const { problems } = check(env, policies);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(message);
+  });
+
+  it("is only warned about when the review is weak", () => {
+    const { problems, warnings } = check({ ...good, can_admins_bypass: true, protection_rules: [{ ...reviewers, prevent_self_review: false }] });
+    expect(problems).toEqual([]);
+    expect(warnings).toHaveLength(2);
+  });
+
+  const path = "repos/o/r/environments/release";
+  const answers = { [path]: good, [`${path}/deployment-branch-policies?per_page=100`]: { branch_policies: main } };
+  const run = (tag: string, ...more: [Record<string, unknown>, string?]) => withGh("release-environment.mjs", ["--tag", tag], ...more);
+
+  it("stops a full release and warns a dry run", () => {
+    expect(run("v1.0.0", answers)).toMatchObject({ code: 0, err: "" });
+    expect(run("v1.0.0", {})).toMatchObject({ code: 1, err: expect.stringContaining("There is no `release` environment.") });
+    expect(run("v1.0.0-rc.1", {})).toMatchObject({ code: 0, out: expect.stringMatching(/^::warning::There is no/) });
+  });
+
+  it("stops a full release when it cannot be read, and names the permission", () => {
+    const denied = "gh: Resource not accessible by integration (HTTP 403)";
+    expect(run("v1.0.0", {}, denied)).toMatchObject({ code: 1, err: expect.stringMatching(/`actions: read`.*HTTP 403/s) });
+    expect(run("v1.0.0-rc.1", {}, denied).code).toBe(0);
+    // The environment can be read and its branches cannot.
+    expect(run("v1.0.0", { [path]: good }).code).toBe(1);
+  });
+});
+
+describe("the upload", () => {
+  const built = new Map(Array.from({ length: 95 }, (_, i) => [`a${String(i).padStart(2, "0")}`, `sha256:${i}`]));
+  const asset = (name: string, state = "uploaded") => ({ name, digest: built.get(name), state });
+
+  it("goes in batches GitHub allows", () => {
+    const batches = upload.pendingBatches(built, []) as string[][];
+    expect(batches.map((batch) => batch.length)).toEqual([40, 40, 15]);
+    expect(batches.flat()).toEqual([...built.keys()]);
+  });
+
+  it("sends again only what is missing, broken or different", () => {
+    const uploaded = [...built.keys()].slice(3).map((name) => asset(name));
+    uploaded.push(asset("a01", "starter"), { ...asset("a02"), digest: "sha256:other" });
+    expect(upload.pendingBatches(built, uploaded)).toEqual([["a00", "a01", "a02"]]);
+    expect(upload.pendingBatches(built, [...built.keys()].map((name) => asset(name)))).toEqual([]);
+  });
+
+  /** A GitHub that takes `failing` batches only up to their tenth file. */
+  async function run(failing: number) {
+    const held = new Map<string, object>();
+    const waits: number[] = [];
+    let sent = 0;
+    await upload.uploadAll({
+      built,
+      held: () => [...held.values()],
+      send(names: string[]) {
+        const broken = failing-- > 0;
+        for (const name of broken ? names.slice(0, 10) : names) held.set(name, asset(name)), sent++;
+        if (broken) throw new Error("HTTP 403: secondary rate limit");
+      },
+      sleep: async (ms: number) => void waits.push(ms / 60_000),
+    });
+    return { held: held.size, sent, waits };
+  }
+
+  it("waits between batches, and longer after each failure", async () => {
+    expect(await run(0)).toEqual({ held: 95, sent: 95, waits: [1, 1] });
+    expect(await run(2)).toEqual({ held: 95, sent: 95, waits: [1, 2, 1] });
+    await expect(run(100)).rejects.toThrow("secondary rate limit");
+  });
+
+  it("does not touch a published release", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tfdv-release-upload-"));
+    writeFileSync(join(dir, "a"), "abc");
+    const published = { "--paginate": { id: 1, tag_name: "v1.0.0", draft: false } };
+    expect(withGh("release-upload.mjs", ["--tag", "v1.0.0", "--assets", dir], published)).toMatchObject({ code: 1, err: expect.stringContaining("v1.0.0 is published") });
+  });
+});
+
+describe("textMismatches", () => {
+  const text = { title: "v1.0.0", notes: "First.\n\n- a\n", prerelease: false };
+  const release = { name: "v1.0.0", body: "First.\n\n- a", prerelease: false };
+  const mismatches = (change: object) => verify.textMismatches({ ...release, ...change }, text) as string[];
+
+  it("finds none in what this run set", () => {
+    expect(mismatches({})).toEqual([]);
+    expect(mismatches({ body: "First.\r\n\r\n- a\r\n" })).toEqual([]);
+  });
+
+  it("finds a changed title, other notes and the pre-release mark", () => {
+    expect(mismatches({ name: "v1.0.0 (do not use)" }).join()).toMatch(/^The title is/);
+    expect(mismatches({ body: "Get it at evil.example" }).join()).toMatch(/^The notes are not/);
+    expect(mismatches({ prerelease: true }).join()).toMatch(/is marked as a pre-release/);
+    expect(mismatches({ name: null, body: null, prerelease: true })).toHaveLength(3);
+  });
+});
+
 describe("releaseMismatches", () => {
   const built = new Map([["a.html", "sha256:1"], ["SHA256SUMS", "sha256:2"]]);
   const uploaded = [{ name: "SHA256SUMS", digest: "sha256:2" }, { name: "a.html", digest: "sha256:1" }];
@@ -151,7 +312,6 @@ describe("releaseMismatches", () => {
 
   it("finds none in a draft, or a release, of this run", () => {
     expect(mismatches({})).toBe("");
-    expect(mismatches({ tags: new Map([["v1.0.0", A]]) })).toBe("");
     expect(mismatches({ ...released, tags: new Map([["v1.0.0", A]]) })).toBe("");
   });
 
@@ -164,6 +324,7 @@ describe("releaseMismatches", () => {
     ["nothing built", { uploaded: [], built: new Map() }, /nothing to compare/],
     ["another target", { releases: [{ ...draft, target_commitish: "main" }] }, /^The draft is for main/],
     ["a tag somewhere else", { tags: new Map([["v1.0.0", B]]) }, /^The tag v1\.0\.0 is at b+/],
+    ["a release that was public and is hidden", { tags: new Map([["v1.0.0", A]]) }, /published before and hidden/],
     ["no release", { releases: [] }, /^There are 0/],
     ["a second draft", { releases: [draft, { ...draft, id: 2 }] }, /^There are 2/],
     ["a draft that should be public", { published: true }, /still a draft/],

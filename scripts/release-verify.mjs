@@ -1,8 +1,9 @@
 /**
  * Compare a release on GitHub with the assets this run built.
  *
- *   node scripts/release-verify.mjs --tag v1.0.0 --commit <sha> --assets release-out/assets
- *   ... --published   # and it has to be public already
+ *   node scripts/release-verify.mjs --tag v1.0.0 --commit <sha> --assets release-out/assets --notes release-out/notes.md
+ *   ... --text-set-next   # other text on a draft is a warning: publishing sets it
+ *   ... --published       # and it has to be public already
  *
  * A draft can wait for approval for days, and anyone with write access can
  * change it meanwhile. So the workflow runs this right before publishing, and
@@ -10,12 +11,12 @@
  * drafts apart. It runs once more afterwards. Needs `gh` with a token that sees
  * drafts; changes nothing.
  */
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { assetsOf, releasesOf, repository } from "./release-github.mjs";
 import { parseTag, remoteTags } from "./release-version.mjs";
 
 /** Name -> `sha256:<hex>`, as GitHub writes a digest, of every file in the directory. */
@@ -38,7 +39,10 @@ export function releaseMismatches({ tag, commit, releases, uploaded, built, tags
 
   // Publishing a draft whose tag exists takes the tag as it is, target or not.
   const at = tags.get(tag);
-  if (at === undefined ? !release.draft : at !== commit) problems.push(`The tag ${tag} is ${at === undefined ? "missing" : `at ${at}`}, not at ${commit}.`);
+  // A tag at the right commit under a draft is the trace of a release that was
+  // public and has been hidden. A job run again must not bring it back.
+  if (release.draft && at === commit) problems.push(`The tag ${tag} exists while its release is a draft: it was published before and hidden.`);
+  else if (at === undefined ? !release.draft : at !== commit) problems.push(`The tag ${tag} is ${at === undefined ? "missing" : `at ${at}`}, not at ${commit}.`);
 
   if (built.size === 0) problems.push("There is nothing to compare the release with.");
   const names = new Set();
@@ -52,25 +56,45 @@ export function releaseMismatches({ tag, commit, releases, uploaded, built, tags
   return problems;
 }
 
-/** One JSON value per line, over all pages. */
-function api(path, jq) {
-  const out = execFileSync("gh", ["api", "--paginate", path, "--jq", jq], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  return out.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+/** Line ends and the end of the text are not a change: a web form sends CRLF. */
+const plain = (text) => (text ?? "").replace(/\r\n?/g, "\n").trimEnd();
+
+/** Every way the title, the notes and the pre-release mark differ from what this run computed. */
+export function textMismatches(release, { title, notes, prerelease }) {
+  const problems = [];
+  if (release.name !== title) problems.push(`The title is ${JSON.stringify(release.name)}, not ${JSON.stringify(title)}.`);
+  if (plain(release.body) !== plain(notes)) problems.push("The notes are not those of CHANGELOG.md.");
+  if (release.prerelease !== prerelease) problems.push(`The release is ${release.prerelease ? "" : "not "}marked as a pre-release.`);
+  return problems;
 }
 
 function main() {
   const { values } = parseArgs({
-    options: { tag: { type: "string" }, commit: { type: "string" }, assets: { type: "string" }, published: { type: "boolean", default: false } },
+    options: {
+      tag: { type: "string" },
+      commit: { type: "string" },
+      assets: { type: "string" },
+      notes: { type: "string" },
+      "text-set-next": { type: "boolean", default: false },
+      published: { type: "boolean", default: false },
+    },
   });
-  const { tag, commit, assets, published } = values;
-  const repo = process.env.GITHUB_REPOSITORY;
-  if (!parseTag(tag) || !/^[0-9a-f]{40}$/.test(commit ?? "") || !assets || !repo) {
-    throw new Error("Usage: GITHUB_REPOSITORY=<owner/name> node scripts/release-verify.mjs --tag <vX.Y.Z> --commit <sha> --assets <dir> [--published]");
+  const { tag, commit, assets, notes, published } = values;
+  const version = parseTag(tag);
+  if (!version || !/^[0-9a-f]{40}$/.test(commit ?? "") || !assets || !notes) {
+    throw new Error("Usage: GITHUB_REPOSITORY=<owner/name> node scripts/release-verify.mjs --tag <vX.Y.Z> --commit <sha> --assets <dir> --notes <file> [--text-set-next | --published]");
   }
 
-  const releases = api(`repos/${repo}/releases?per_page=100`, ".[] | {id, tag_name, draft, target_commitish} | tojson").filter((r) => r.tag_name === tag);
-  const uploaded = releases.length === 1 ? api(`repos/${repo}/releases/${releases[0].id}/assets?per_page=100`, ".[] | {name, digest} | tojson") : [];
+  repository(); // says what is missing before gh does
+  const releases = releasesOf(tag);
+  const uploaded = releases.length === 1 ? assetsOf(releases[0].id) : [];
   const problems = releaseMismatches({ tag, commit, releases, uploaded, built: localDigests(assets), tags: remoteTags(), published });
+  if (releases.length === 1) {
+    const text = textMismatches(releases[0], { title: tag, notes: readFileSync(notes, "utf8"), prerelease: version.pre !== undefined });
+    // On stderr: stdout is $GITHUB_OUTPUT.
+    if (values["text-set-next"] && releases[0].draft) for (const p of text) console.error(`::warning::Changed on the draft, and set back when it is published: ${p}`);
+    else problems.push(...text);
+  }
   if (problems.length > 0) {
     throw new Error(`The release ${tag} is not what this run built. See "If the release was tampered with" in docs/releasing.md.\n${problems.map((p) => `- ${p}`).join("\n")}`);
   }
