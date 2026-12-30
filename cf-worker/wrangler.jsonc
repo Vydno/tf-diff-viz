@@ -22,7 +22,9 @@
 
   "vars": {
     // "strict" (default): the report runs in an opaque origin, review marks are not kept.
-    // "same-origin": the report may keep review marks in this site's localStorage. See README.
+    // "same-origin": the report may keep review marks in this site's localStorage, but a hostile
+    // file in the bucket can then read every report the viewer can open and send it out.
+    // Don't use it together with show-sensitive. See README.
     "REPORT_SANDBOX": "strict",
     // Set both to have the worker verify the Cloudflare Access token itself.
     "ACCESS_TEAM_DOMAIN": "",

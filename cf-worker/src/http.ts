@@ -22,13 +22,17 @@ export type SandboxMode = "strict" | "same-origin";
  * What the framed report may do. "strict" leaves out allow-same-origin, so
  * the report runs in an opaque origin: it cannot reach the worker's pages,
  * other reports or their storage, and it cannot keep review marks either.
- * Modals are for the report's "mark all reviewed?" confirmations; popups let
- * a reader open a link from the report in a new tab, outside the sandbox.
+ * Modals are for the report's "mark all reviewed?" confirmations.
+ *
+ * There is no allow-popups, so a script cannot open a tab with plan contents
+ * in its URL. Readers lose nothing: tf-diff-viz links have no target, and
+ * opening one in a new tab with Ctrl, Cmd or the middle button is the
+ * browser's doing, not the page's. Top navigation is not allowed either.
  */
 export function sandboxTokens(mode: SandboxMode): string {
   return mode === "same-origin"
-    ? "allow-scripts allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox"
-    : "allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox";
+    ? "allow-scripts allow-same-origin allow-modals"
+    : "allow-scripts allow-modals";
 }
 
 export function sandboxMode(value: string | undefined): SandboxMode | undefined {
@@ -41,11 +45,16 @@ export function sandboxMode(value: string | undefined): SandboxMode | undefined 
 /**
  * The header policy for a raw report. Inline script and style are allowed
  * here because the report is one inline script and one inline stylesheet;
- * its own meta policy narrows them to the exact hashes. This policy adds what
- * a meta tag cannot: no network access of any kind, no frames, no forms, and
- * framing only by this site. In strict mode the `sandbox` directive gives the
- * document an opaque origin even when it is opened on its own, outside the
- * view page's iframe.
+ * its own meta policy narrows them to the exact hashes. This policy blocks
+ * subresource requests (images, styles, fetch, beacons, frames) and forms,
+ * and allows framing only by this site. In strict mode the `sandbox`
+ * directive gives the document an opaque origin even when it is opened on its
+ * own, outside the view page's iframe.
+ *
+ * It does not keep a hostile file from sending data out. CSP covers neither
+ * WebRTC nor navigation (`navigate-to` was never shipped by browsers): opened
+ * on its own, the file can go to any address with data in the URL. See
+ * "What a hostile report can do" in README.md.
  */
 export function reportCsp(mode: SandboxMode): string {
   return [

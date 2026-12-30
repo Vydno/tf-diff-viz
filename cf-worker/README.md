@@ -158,14 +158,13 @@ frames the report decides whether those marks last, and `REPORT_SANDBOX`
 chooses between two modes.
 
 **`strict` (default).** The report runs in a sandbox with an opaque origin
-(`sandbox="allow-scripts allow-modals allow-popups
-allow-popups-to-escape-sandbox"`, and a `sandbox` directive in the report's
-own `Content-Security-Policy` header, so it applies even when the report is
-opened on its own). The report works fully, including filters, search,
-dialogs and links, but it cannot read or write anything of this site's
-origin. That covers the other reports, this site's storage and the worker's
-pages. It also means it cannot keep review marks: the report says *"This
-browser is not keeping these marks: they last until the page is closed."*
+(`sandbox="allow-scripts allow-modals"`, and a `sandbox` directive in the
+report's own `Content-Security-Policy` header, so it applies even when the
+report is opened on its own). Filters, search and dialogs work, but the report
+cannot read or write anything of this site's origin. That covers the other
+reports, this site's storage and the worker's pages. It also means it cannot
+keep review marks: the report says *"This browser is not keeping these marks:
+they last until the page is closed."*
 
 **`same-origin`.** Adds `allow-same-origin`, so the report keeps review marks in
 this site's `localStorage`, shared by every report on the site and keyed by
@@ -173,10 +172,40 @@ repository, commit and workspace as on GitHub Pages. In exchange, a report's
 script runs as this site. tf-diff-viz reports only run the one script their
 meta policy pins by hash, and plan values are escaped. But if someone with
 write access to the bucket uploads a different HTML file under a valid key, it
-could open and read other reports on the site. Browsers also log a console
-warning that a frame with both `allow-scripts` and `allow-same-origin` can
-leave its sandbox. Choose this mode if everyone who can write to the bucket is
-trusted as much as the people who read it.
+can read every other report the viewer can open **and send it out**, without a
+click. Browsers also log a console warning that a frame with both
+`allow-scripts` and `allow-same-origin` can leave its sandbox. Choose this
+mode only if everyone who can write to the bucket is trusted as much as the
+people who read it. **Don't choose it if any workflow uses `show-sensitive`**:
+one hostile file could then collect the unmasked values of all reports.
+
+**Links out of a report.** In the frame, open an external link in a new tab
+(Ctrl- or Cmd-click, or the middle button). A plain click would load the other
+site inside the frame, and the run page's policy blocks that. In "Open report
+alone" a plain click works.
+
+### What a hostile report can do
+
+The report's policy blocks subresource requests: images, styles, scripts,
+fetch, beacons, WebSockets, frames and forms. That does not stop a hostile
+HTML file from sending data out. A policy has no say over where a page
+navigates, and Chrome ignores the policy directive meant to turn WebRTC off.
+
+Tried with hostile files in Chrome 159, against a collector on another port.
+"Sent" means data arrived there:
+
+| What the file tries | `strict`, run page | `strict`, opened alone | `same-origin`, run page | `same-origin`, opened alone |
+| --- | --- | --- | --- | --- |
+| Image, style, script, fetch, beacon, WebSocket, frame, form | blocked | blocked | blocked | blocked |
+| Go to another address, or have it prefetched, no click | blocked | **sent** | blocked for the frame, **sent** by moving the run page | **sent** |
+| Open a tab from script, after a click | blocked | **sent** | blocked for the frame, **sent** through the run page | **sent** |
+| WebRTC packet, no click | **sent** | **sent** | **sent** | **sent** |
+| The reader opens a link in a new tab | **sent** | **sent** | **sent** | **sent** |
+| Read another report and send it | blocked | blocked | **sent**, no click | **sent**, after a click |
+
+So in `strict` a hostile file can leak only what is in that file. In
+`same-origin` it can leak every report the viewer can open. Other browsers
+were not tried.
 
 Either way, the worker's own pages run no script at all. Their policy is
 `default-src 'none'; style-src 'self'; img-src data:; frame-src 'self';
@@ -259,4 +288,6 @@ the two variables and send a header yourself.
   policy.
 - No search across plan contents. It never opens a plan; reports carry their
   own search.
-- No client-side script on its pages, and no network requests from a report.
+- No client-side script on its pages.
+- No protection from a hostile report beyond
+  [what the table above shows](#what-a-hostile-report-can-do).

@@ -267,7 +267,7 @@ describe("view", () => {
     const { res, body } = await get(`/view/pr-12/${SHA_A}/200-1/prod`);
     expect(res.status).toBe(200);
     expect(body).toContain(
-      `<iframe id="main" class="report" src="/runs/pr-12/${SHA_A}/200-1/prod/index.html" title="Plan report: infra/prod" sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" referrerpolicy="no-referrer"></iframe>`,
+      `<iframe id="main" class="report" src="/runs/pr-12/${SHA_A}/200-1/prod/index.html" title="Plan report: infra/prod" sandbox="allow-scripts allow-modals" allow="clipboard-write" referrerpolicy="no-referrer"></iframe>`,
     );
     const links = hrefs(body);
     // The other workspace of the run, the workspace's newer and older runs.
@@ -284,7 +284,7 @@ describe("view", () => {
     seed();
     env.REPORT_SANDBOX = "same-origin";
     const { body } = await get(`/view/pr-12/${SHA_A}/200-1/prod`);
-    expect(body).toContain('sandbox="allow-scripts allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox"');
+    expect(body).toContain('sandbox="allow-scripts allow-same-origin allow-modals" allow="clipboard-write" referrerpolicy="no-referrer"></iframe>');
     env.REPORT_SANDBOX = "off";
     expect((await get(`/view/pr-12/${SHA_A}/200-1/prod`)).res.status).toBe(500);
   });
@@ -311,6 +311,10 @@ describe("view", () => {
   });
 });
 
+/** The raw report's policy, without the sandbox directive that strict mode puts first. */
+const REPORT_POLICY =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+
 describe("raw report", () => {
   it("serves the stored bytes with the report policy", async () => {
     seed();
@@ -318,11 +322,7 @@ describe("raw report", () => {
     expect(res.status).toBe(200);
     expect(body).toContain("report 200-1");
     expect(res.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
-    const csp = res.headers.get("Content-Security-Policy")!;
-    expect(csp).toContain("sandbox allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox");
-    expect(csp).toContain("default-src 'none'");
-    expect(csp).toContain("frame-ancestors 'self'");
-    expect(csp).not.toContain("connect-src");
+    expect(res.headers.get("Content-Security-Policy")).toBe(`sandbox allow-scripts allow-modals; ${REPORT_POLICY}`);
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
     expect(res.headers.get("Cache-Control")).toBe("private, max-age=86400, immutable");
@@ -339,7 +339,7 @@ describe("raw report", () => {
     seed();
     env.REPORT_SANDBOX = "same-origin";
     const { res } = await get(`/runs/pr-12/${SHA_A}/200-1/prod/index.html`);
-    expect(res.headers.get("Content-Security-Policy")).not.toContain("sandbox");
+    expect(res.headers.get("Content-Security-Policy")).toBe(REPORT_POLICY);
   });
 
   it("is not stored by the browser when it shows sensitive values, or when nothing is known about it", async () => {

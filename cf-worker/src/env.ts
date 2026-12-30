@@ -46,7 +46,8 @@ export interface Env {
   BUCKET: ReadOnlyBucket;
   /**
    * How the report is framed: "strict" (default) gives it an opaque origin,
-   * "same-origin" lets it keep review marks in localStorage. See README.
+   * "same-origin" lets it keep review marks in localStorage, and lets a hostile
+   * one read every report the viewer can open and send it out. See README.
    */
   REPORT_SANDBOX?: string;
   /** `https://<team>.cloudflareaccess.com`; with ACCESS_AUD turns on JWT checks. */
