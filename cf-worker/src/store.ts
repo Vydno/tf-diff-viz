@@ -65,6 +65,8 @@ export interface HomeRun {
   run: string;
   /** `unread` is a workspace beyond the page's read limit. */
   legs: { slug: string; result: MetaResult | { status: "unread" } }[];
+  /** False when the run has more keys than were looked at, so workspaces may be missing. */
+  complete: boolean;
 }
 
 export interface HomePage {
@@ -343,7 +345,7 @@ export class Store {
           const inv = (result.status === "ok" && result.meta.createdMs !== undefined && epochMsToInv(result.meta.createdMs)) || LAST_INV;
           if (inv > end) end = inv;
         }
-        if (legs.length > 0) runs.push({ scope: place.scope, sha: place.sha, run: place.run, legs });
+        if (legs.length > 0) runs.push({ scope: place.scope, sha: place.sha, run: place.run, legs, complete: place.complete });
         seen.show(place, { slug: place.slug, inv: place.inv, run: place.run, until: place.inv, end });
       }
 

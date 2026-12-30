@@ -564,3 +564,37 @@ it("reads the merged workspaces of a large run before the others, within the bou
   expect(page!.cards[0]!.split(" ")).toHaveLength(451);
   expect(page!.text.match(/details not loaded/g)).toHaveLength(450 - (LIMITS.homeCalls - 1));
 });
+
+describe("a run with more keys than one list gives", () => {
+  const NOTE = "more workspaces are not listed";
+
+  it("says so on its card, and links to the page that lists the others", async () => {
+    const bucket = new FakeBucket();
+    for (let w = 0; w < 501; w++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "5-1", slug: ws(w), createdAt: at(0), html: "x" });
+    const { text, calls } = await open(bucket);
+    expect(calls).toBeLessThanOrEqual(BOUND);
+    expect(text).toContain(NOTE);
+    const link = /<p class="note">[^<]*<a href="([^"]*)"/.exec(text)![1]!;
+    expect(link).toBe(`/view/pr-1/${SHA_A}/5-1/${ws(0)}`);
+    const run = await (await createHandler()(new Request(new URL(link, HOME)), { BUCKET: bucket })).text();
+    expect(run).toContain(`>${ws(500)}</a>`);
+  });
+
+  it("does not say so at the last size that fits", async () => {
+    const bucket = new FakeBucket();
+    for (let w = 0; w < 500; w++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "5-1", slug: ws(w), createdAt: at(0), html: "x" });
+    const { cards, text } = await open(bucket);
+    expect(cards[0]!.split(" ")).toHaveLength(501);
+    expect(text).not.toContain(NOTE);
+  });
+
+  it("says so when the keys are junk under one workspace", async () => {
+    const { bucket } = overlapping(1, 130, 1);
+    for (let k = 0; k < 5000; k++) bucket.putText(`runs/pr-1/${SHA_A}/1000-1/${ws(3)}/a"<b>${k}`, "x");
+    const { text } = await open(bucket);
+    expect(text).toContain(NOTE);
+    expect(text).not.toContain("<b>");
+    const run = await (await createHandler()(new Request(`${HOME}view/pr-1/${SHA_A}/1000-1/${ws(0)}`), { BUCKET: bucket })).text();
+    expect(run).toContain(`>${ws(129)}</a>`);
+  });
+});
