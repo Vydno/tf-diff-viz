@@ -1,5 +1,6 @@
-# Who may read the reports. Apply this before the Worker is deployed, so its
-# hostname never answers without it.
+# Who may read the reports. Apply this before the Worker is deployed. Terraform
+# does not manage the Worker's hostname, so while the application is replaced or
+# gone, only the Worker's own token check refuses requests. See README.md.
 
 locals {
   # A reader has to match one of these.

@@ -15,3 +15,6 @@ Then take a [workflow](../workflows) that publishes to it.
 The templates carry no `.terraform.lock.hcl`: `terraform init` writes one for
 the current provider and your platforms. Commit it in your repository. A lock
 file shipped here would only pin you to an old provider.
+
+[`tests/`](tests) checks the two R2 templates against a mocked Cloudflare, in this
+repository's CI. You do not need to copy it.

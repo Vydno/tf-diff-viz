@@ -69,16 +69,46 @@ variable "allowed_email_domains" {
     condition     = alltrue([for domain in var.allowed_email_domains : can(regex("^[^@\\s*]+\\.[^@\\s*]+$", domain))])
     error_message = "allowed_email_domains must hold bare domains, without @ or wildcards."
   }
+
+  # A guard against a slip, not a complete list: there are thousands of public
+  # mail providers. Nor does it know public suffixes, so a value like co.uk gets
+  # through. What you put here is yours to check.
+  validation {
+    condition = length(setintersection([for domain in var.allowed_email_domains : lower(domain)], [
+      "aol.com", "fastmail.com", "gmail.com", "gmx.com", "gmx.de", "gmx.net", "googlemail.com",
+      "hotmail.com", "icloud.com", "live.com", "mail.com", "mail.ru", "me.com", "msn.com",
+      "outlook.com", "proton.me", "protonmail.com", "qq.com", "yahoo.com", "yandex.ru", "zoho.com",
+    ])) == 0
+    error_message = "allowed_email_domains holds a public mail provider, where anyone can get an address. List the people in allowed_emails instead."
+  }
 }
 
 variable "allowed_access_group_ids" {
   description = "IDs of Access groups that may read the reports. An Access group can wrap a group of your identity provider."
   type        = list(string)
   default     = []
+
+  # An empty or made-up ID would count as "somebody is allowed in" and only fail,
+  # or match nobody, at Cloudflare.
+  validation {
+    condition     = alltrue([for id in var.allowed_access_group_ids : can(regex("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", id))])
+    error_message = "allowed_access_group_ids must hold the UUIDs of Access groups, in lowercase with hyphens. A group's name, or its ID at your identity provider, does not work."
+  }
 }
 
 variable "session_duration" {
   description = "How long a reader stays signed in, for example 8h. Shorter is safer."
   type        = string
   default     = "24h"
+
+  # Hours, minutes and seconds are enough here; Cloudflare also takes smaller
+  # units. The ceiling is Cloudflare's own, one month, counted as 30 days: up to
+  # that long, someone taken off the list may still get in with an old session.
+  validation {
+    condition = var.session_duration != "" && try(sum([
+      for i, n in regex("^(?:([0-9]+)h)?(?:([0-9]+)m)?(?:([0-9]+)s)?$", var.session_duration) :
+      n == null ? 0 : tonumber(n) * [3600, 60, 1][i]
+    ]) <= 30 * 24 * 60 * 60, false)
+    error_message = "session_duration must be written like 8h, 30m or 1h30m, and be at most 720h (30 days)."
+  }
 }

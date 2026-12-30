@@ -18,8 +18,8 @@ price is one manual step, copying the settings below.
 ## Before you start
 
 The same as for [r2-access](../r2-access/README.md#before-you-start), and Node
-22.18 or later. The Terraform token needs the same permissions. Wrangler signs in
-separately, with `npx wrangler login`.
+22.18 or later. The Terraform token needs the same permissions, and you need the
+same rights to create it. Wrangler signs in separately, with `npx wrangler login`.
 
 ## 1. Apply
 
@@ -29,7 +29,9 @@ terraform init
 terraform apply
 ```
 
-At least one of the `allowed_*` lists must be set, or Terraform stops. The
+At least one of the `allowed_*` lists must be set, or Terraform stops. Give
+`allowed_email_domains` only domains of your own, never a public mail provider:
+Terraform refuses the best-known ones, not all of them. The
 warning about the [state](../r2-access/README.md#apply) applies here too: it
 holds a token that can read every report.
 
@@ -83,8 +85,15 @@ must be refused.
 ## 4. Give the workflow its settings
 
 The [same commands](../r2-access/README.md#give-the-workflow-its-settings) as for
-r2-access. Copy one of the [R2 workflows](../../workflows) and switch
-`workspace-url` (and `report-url`) to the `/view/` form given in its comments.
+r2-access. Copy one of the [R2 workflows](../../workflows) and follow every
+`# OPTION history-worker` in it, which switches `workspace-url` (and `report-url`)
+to the `/view/` form.
+
+If the workflow's repository is private, keep both **Send write tokens to
+workflows from pull requests** and **Send secrets to workflows from pull
+requests** off in its Actions settings: with the second on, a fork's pull request
+can take the upload token, which can read every report
+([why](../../../docs/security.md#keep-two-settings-off)).
 
 ## Moving from r2-access
 
@@ -93,6 +102,22 @@ keep the state, drop `zone_id` and add `access_team_domain`, then apply: this
 removes the bucket's own domain and keeps the bucket, the token and the Access
 application. Deploy the Worker after that. It cannot take the hostname while the
 bucket still holds it, so the links are down in between.
+
+## If the Access application is replaced or deleted
+
+Terraform does not manage the Worker's hostname, so it cannot take it down first,
+as r2-access does with the bucket's. While there is no application, whether
+Terraform is replacing it or someone deleted it in the dashboard, only the Worker
+itself refuses requests. With `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` both set, it
+answers 403 to every request without a valid Access token for that application.
+**With both empty it checks nothing, and every report is open.** Deploy with the
+settings that Terraform prints.
+
+A new application has a
+[new AUD tag](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/#get-your-aud-tag),
+so the Worker goes on refusing everyone, your readers too. Run
+`terraform output -raw wrangler_settings` again, put the new `ACCESS_AUD` into
+`wrangler.jsonc` and deploy.
 
 ## Changing the hostname, or removing it all
 

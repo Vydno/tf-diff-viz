@@ -9,5 +9,5 @@ retention_days = 30
 
 # At least one of the three must not be empty.
 allowed_emails           = ["devops@example.com"]
-allowed_email_domains    = []
+allowed_email_domains    = [] # your own domains only, never gmail.com and the like
 allowed_access_group_ids = []

@@ -1,5 +1,7 @@
-# Who may read the reports. Everything that puts the bucket on the hostname
-# depends on the application below, so the hostname never serves without it.
+# Who may read the reports. Terraform puts the bucket on the hostname only while
+# the application below exists: the domain is created after it, and taken down
+# before it is replaced or destroyed. That holds for changes made here. Deleting
+# the application in the dashboard leaves the bucket public until the next apply.
 
 locals {
   # A reader has to match one of these.

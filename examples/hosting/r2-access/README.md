@@ -15,7 +15,14 @@ for your sign-in before any page. For pages that list past runs as well, use
 
 One `terraform apply` does it all, in that order. Connecting a domain is what
 makes a bucket public, so the domain depends on the Access application. A change
-of hostname takes the domain down before it touches the application.
+of hostname, or anything else that replaces the application, takes the domain
+down first and puts it back last.
+
+> [!WARNING]
+> That order holds only for what Terraform does. **Deleting the Access application
+> in the Cloudflare dashboard opens the bucket to everyone** until the next
+> `terraform apply` puts the application back. To take the reports offline, remove
+> the bucket's custom domain instead.
 
 ## Before you start
 
@@ -27,6 +34,11 @@ of hostname takes the domain down before it touches the application.
   permissions: **Workers R2 Storage: Edit**, **Access: Apps and Policies:
   Edit** and **Account API Tokens: Edit**. The last one lets it create the
   upload token.
+- The right to hand that last permission out. To create account API tokens,
+  Cloudflare
+  [asks for](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/)
+  Super Administrator status or API Token Provisioning capabilities, and a member
+  can only grant a token permissions that they have themselves.
 
 ## Apply
 
@@ -39,7 +51,11 @@ terraform apply
 At least one of `allowed_emails`, `allowed_email_domains` and
 `allowed_access_group_ids` must be set, or Terraform stops: there is no
 "everyone" default. For a group of your identity provider, make an Access group
-with a rule for it and pass the Access group's ID.
+with a rule for it and pass the Access group's ID, a UUID.
+
+`allowed_email_domains` lets in everyone with an address at the domain, so give
+only domains of your own. Terraform refuses the best-known public mail providers,
+such as `gmail.com`, but it does not know them all.
 
 > [!IMPORTANT]
 > The state holds the upload token, and that token can read every report. Keep
@@ -81,6 +97,11 @@ Now copy one of the [R2 workflows](../../workflows).
 
 ## Good to know
 
+- If the workflow's repository is private, keep both **Send write tokens to
+  workflows from pull requests** and **Send secrets to workflows from pull
+  requests** off in its Actions settings: with the second on, a fork's pull
+  request can take the upload token, which can read every report
+  ([why](../../../docs/security.md#keep-two-settings-off)).
 - Anyone who can edit the Access policy, read the bucket or get at the upload
   token can read the reports. See
   [security.md](../../../docs/security.md#showing-sensitive-values-show-sensitive).

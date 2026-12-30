@@ -56,4 +56,12 @@ resource "cloudflare_r2_custom_domain" "reports" {
   min_tls     = "1.2"
 
   depends_on = [cloudflare_zero_trust_access_application.reports]
+
+  lifecycle {
+    # Without this, replacing the application deletes it and makes a new one
+    # while the bucket still answers on the hostname, open to everyone, and
+    # it stays open if the second step fails. The ID is the same after an update
+    # in place, so a change of readers or session length leaves the domain alone.
+    replace_triggered_by = [cloudflare_zero_trust_access_application.reports.id]
+  }
 }
