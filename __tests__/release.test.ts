@@ -41,6 +41,51 @@ describe("parseTag", () => {
   });
 });
 
+describe("the release workflow file", () => {
+  const text = readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf8");
+  /** The lines of one job, from its name to the next job's name. */
+  const job = (name: string) => {
+    const from = text.indexOf(`\n  ${name}:\n`);
+    expect(from, name).toBeGreaterThan(-1);
+    const next = text.slice(from + 1).search(/\n {2}[a-z-]+:\n/);
+    return next < 0 ? text.slice(from) : text.slice(from, from + 1 + next);
+  };
+
+  it("runs other people's actions only at a full commit id", () => {
+    const uses = [...text.matchAll(/^\s*(?:- )?uses: (\S+)(.*)$/gm)].map((found): [string, string] => [found[1] ?? "", found[2] ?? ""]);
+    const foreign = uses.filter(([target]) => !target.startsWith("./"));
+    expect(foreign).toHaveLength(8);
+    for (const [target, comment] of foreign) {
+      expect(target, target).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
+      expect(comment, target).toMatch(/^ # v\d+\.\d+\.\d+$/);
+    }
+  });
+
+  it("publishes only a full release, and only through the release environment", () => {
+    expect(job("publish")).toContain("\n    if: needs.build.outputs.prerelease == 'false'\n");
+    expect(job("publish")).toContain("\n    environment: release\n");
+    expect(job("publish")).toContain("\n    needs: [build, draft]\n");
+  });
+
+  it("creates the release as a draft, from files whose digests it checked", () => {
+    expect(job("draft")).toMatch(/args=\(--draft /);
+    expect(job("draft")).toContain("sha256sum --check --strict SHA256SUMS");
+    expect(job("draft").indexOf("sha256sum --check")).toBeLessThan(job("draft").indexOf("args=(--draft"));
+  });
+
+  it("moves the major tag only after the published tag was tried", () => {
+    expect(job("try-tag")).toContain("\n    needs: publish\n");
+    expect(job("major")).toContain("\n    needs: try-tag\n");
+    expect(job("try-major")).toContain("\n    needs: major\n");
+  });
+
+  it("lets only the three writing jobs write", () => {
+    const writers = ["build", "try-commit", "draft", "publish", "try-tag", "major", "try-major"]
+      .filter((name) => job(name).includes("contents: write"));
+    expect(writers).toEqual(["draft", "publish", "major"]);
+  });
+});
+
 describe("parseRemoteTags", () => {
   it("gives an annotated tag the commit it points at", () => {
     const text = `${A}\trefs/tags/v1.0.0\n${B}\trefs/tags/v1.1.0\n${C}\trefs/tags/v1.1.0^{}\nnonsense\n`;
@@ -58,6 +103,8 @@ describe("the major tag", () => {
     ["compares numbers, not text", "v1.10.0", { "v1.9.0": A, v1: A, "v1.10.0": B }, "move"],
     ["does not go back for a hotfix", "v1.0.1", { "v1.0.0": A, "v1.1.0": B, v1: B, "v1.0.1": C }, "keep"],
     ["is not created at an older version", "v1.0.1", { "v1.1.0": B, "v1.0.1": C }, "keep"],
+    ["does not go back by a patch number", "v1.0.0", { "v1.0.0": A, "v1.0.1": B, v1: B }, "keep"],
+    ["moves on by a patch number", "v1.0.1", { "v1.0.0": A, v1: A, "v1.0.1": B }, "move"],
     ["moves on after it was put back by hand", "v1.1.1", { "v1.0.0": A, "v1.1.0": B, v1: A, "v1.1.1": C }, "move"],
     ["stays for a pre-release", "v1.1.0-rc.1", { "v1.0.0": A, v1: A, "v1.1.0-rc.1": B }, "keep"],
     ["ignores a newer pre-release", "v1.0.1", { "v1.0.0": A, v1: A, "v1.1.0-rc.1": B, "v1.0.1": C }, "move"],
