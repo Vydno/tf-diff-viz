@@ -390,7 +390,7 @@ describe("entries that lead nowhere", () => {
     honest(bucket, 1);
     // As many as a page takes under one run id, so they are read first and together, also the one older than the honest run.
     for (let k = 1; k < LIMITS.homeEntries; k++) bucket.putText(`index/workspaces/prod/${inv(at(k))}-9000-1.json`, "{}");
-    bucket.putText(`index/workspaces/prod/${inv(at(-1))}-9000-1.json`, "{}");
+    bucket.putText(`index/workspaces/evil/${inv(at(-1))}-9000-1.json`, "{}");
     expect(skipped(await walk(bucket))).toEqual([LIMITS.homeEntries]);
   });
 
