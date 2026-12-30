@@ -110,8 +110,10 @@ as r2-access does with the bucket's. While there is no application, whether
 Terraform is replacing it or someone deleted it in the dashboard, only the Worker
 itself refuses requests. With `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` both set, it
 answers 403 to every request without a valid Access token for that application.
-**With both empty it checks nothing, and every report is open.** Deploy with the
-settings that Terraform prints.
+With either one empty it answers 500 to every request and serves nothing, so a
+Worker deployed without them is closed, not open. Deploy with the settings that
+Terraform prints, and leave `ACCESS_IN_FRONT_IS_ONLY_CHECK` unset: set to
+`true` it turns the Worker's own token check off.
 
 A new application has a
 [new AUD tag](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/#get-your-aud-tag),
