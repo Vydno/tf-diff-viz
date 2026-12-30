@@ -205,6 +205,19 @@ the commit from `github.event.workflow_run.head_sha`. The event's own
 pull request whose head repository, branch and commit are the ones in the event,
 and stops unless exactly one matches.
 
+When it stops, the run of the trusted workflow fails and the pull request gets no
+new comment. There are three causes to look for:
+
+- the pull request was closed or merged after the plan ran;
+- a newer commit was pushed, which gets a plan and a run of its own;
+- the same branch is open as a pull request against two base branches, so it is
+  unclear which one to comment on. Close one of them and run the plan again.
+
+The download is by name, which fails only when the artifact is missing. An
+artifact without a model ends green, with "No terraform plans were found" in the
+comment. Set `expected-workspaces` on the aggregate step to the labels you expect
+to turn that red.
+
 What the plan says is still the fork's word. Its code can produce any plan, a
 harmless one included, and the check turns green on it, so do not let that check
 alone decide a merge.
