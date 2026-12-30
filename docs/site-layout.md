@@ -56,9 +56,10 @@ It also fails, at the same point, when the pull request's number is known but
 its commit is not: the event is not about that pull request's code
 (`issue_comment`, or `workflow_run` and `workflow_dispatch` with `pr-number`)
 and there is no `head-sha`. `GITHUB_SHA` is then a commit of the default
-branch, not the one planned. Pass `head-sha`. A `pr-number` that cannot be a
-pull request's, such as `1.5`, fails too, rather than file the run under
-`manual`.
+branch, not the one planned. Pass `head-sha`. A `pr-number` that is not a
+pull request's in plain digits, such as `0`, `1.5` or `1e3`, fails too, rather
+than file the run under `manual` or another number. An empty one counts as not
+given.
 
 ## One slug per workspace
 
@@ -86,7 +87,8 @@ written once. A page and its `run.json` can still be replaced in the bucket:
 - by a matrix leg whose workspace has the same slug, as above;
 - by a job that reports a workspace twice and syncs after each call. The first
   call's index entry then stays in the bucket too, and the history lists the
-  run twice. Sync once, after the last call.
+  run twice, as the Worker's home page can when the two entries are far apart.
+  Sync once, after the last call.
 
 So a reader must not keep a page or a record for good. The Worker keeps a
 parsed record for at most a minute, and lets the browser store no report and
@@ -110,7 +112,8 @@ It fails the step, naming the path, when there is:
   adds five, so that is about 2,000 workspaces in one job.
 
 So several calls in one job can share a `site-dir` if they are for the same
-pull request, commit and run, one after another. A call that failed halfway
+pull request, commit and run, one after another, and use one version of the
+action: a record another version wrote with other fields is refused. A call that failed halfway
 through writing leaves a tree the next one refuses. Start from a directory that
 is empty or missing, such as one under `${{ runner.temp }}`: on a self-hosted
 runner, one that outlives the job still holds the last run, and is refused.

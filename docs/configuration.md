@@ -38,7 +38,7 @@ Three actions, used together or separately:
 | `modules-json` | | Path to the `.terraform/modules/modules.json` that `terraform init` wrote for this root, relative to the step's directory like `plan`. Adds the Modules tab; see [below](#the-modules-tab). Empty for none. |
 | `base-modules-json` | | The same file from the base branch, to compare module versions with. Needs `modules-json`. |
 | `repeat-threshold` | `5` | An attribute change made identically to at least this many updated or replaced resources is listed once under Repeated changes in the HTML report, and folded out of the cards of updates. `0` turns this off. |
-| `pr-number` | from the event | Required on `workflow_run`. With `site-dir`, a number that cannot be a pull request's fails the step. |
+| `pr-number` | from the event | Required on `workflow_run`. With `site-dir`, anything but a pull request number in plain digits fails the step; empty counts as not given. |
 | `head-sha` | pull request head | Commit the check attaches to, and the one `site-dir` files the page under. |
 | `github-token` | `github.token` | Token used for the check run. |
 
