@@ -4,20 +4,22 @@
  * Renders a fresh `.preview/index.html`, serves it on 127.0.0.1 and drives the
  * locally installed Chrome over the DevTools protocol: grouping, folding,
  * filtering, the outline, the risk banner, the skip link, deep links, console
- * and CSP errors, and horizontal overflow per skin and theme. Node built-ins
- * only. Chrome comes from `CHROME_BIN` or the usual macOS/Linux paths; with
- * none installed the check is skipped and exits 0, which is why it is not part
- * of `npm run all` or CI.
+ * and CSP errors, and horizontal overflow per skin and theme. Last, the browser
+ * bundle renders the fixtures in a Web Worker, and a page with a strict policy
+ * shows its reports in sandboxed frames. Node built-ins only. Chrome comes from
+ * `CHROME_BIN` or the usual macOS/Linux paths; with none installed the check is
+ * skipped and exits 0, which is why it is not part of `npm run all` or CI.
  *
  *   npm run browser-check
  *   BROWSER_CHECK_SHOTS=/tmp/shots npm run browser-check   # also save screenshots
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { buildBrowser } from "./build-browser.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -56,12 +58,49 @@ const driftCut = readFileSync(join(ROOT, ".preview", "drift.html"));
 // A plan drawn with its sensitive values shown: the banner and the marks.
 const unmasked = readFileSync(join(ROOT, ".preview", "unmasked.html"));
 
+// The browser bundle, built from the source being checked, and a worker around
+// it as a page would write one. The worker's own policy lets it load scripts
+// from here and connect to nothing.
+const { outfile: rendererFile } = await buildBrowser({ outfile: join(ROOT, ".preview", "tf-diff-viz-browser.mjs") });
+const renderer = readFileSync(rendererFile);
+const WORKER = `
+import { renderPlan } from "./renderer.mjs";
+onmessage = ({ data }) => {
+  try {
+    const dom = typeof window !== "undefined" || typeof document !== "undefined";
+    postMessage({ dom, html: renderPlan(data.plan, data.options) });
+  } catch (error) {
+    postMessage({ error: String(error) });
+  }
+};`;
+const WORKER_POLICY = "default-src 'none'; script-src 'self'";
+// A page that frames a report, with the policy docs/browser.md gives.
+const { cspSources, renderPlan } = await import(pathToFileURL(rendererFile).href);
+const HOST_POLICY = [
+  "default-src 'none'",
+  `script-src 'self' ${cspSources().script.join(" ")}`,
+  `style-src 'self' ${cspSources().style.join(" ")}`,
+  "img-src data:",
+  "frame-src blob:",
+  "worker-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join("; ");
+let rendered = "";
+const requests = [];
+
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? "/", "http://x").pathname;
+  requests.push(path);
   if (path === "/" || path === "/index.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page);
   else if (path === "/rerun.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(rerun);
   else if (path === "/outputs.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(manyOutputs);
   else if (path === "/drift.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(driftCut);
+  else if (path === "/host.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><link rel="icon" href="data:,"><title>worker</title>`);
+  else if (path === "/frames.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": HOST_POLICY }).end(`<!doctype html><link rel="icon" href="data:,"><title>frames</title>`);
+  else if (path === "/worker.mjs") res.writeHead(200, { "content-type": "text/javascript", "content-security-policy": WORKER_POLICY }).end(WORKER);
+  else if (path === "/renderer.mjs") res.writeHead(200, { "content-type": "text/javascript" }).end(renderer);
+  else if (path === "/rendered.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(rendered);
   else if (path === "/unmasked.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(unmasked);
   else res.writeHead(404).end();
 });
@@ -143,8 +182,12 @@ function nextEvent(method) {
 
 // Every console error or warning, uncaught exception and CSP violation is a failure.
 const problems = [];
+// The sessions of sandboxed frames, which Chrome may run in a process of their own.
+const frameSessions = new Set();
+// Set by a check that wants a real confirm: collects its message and accepts it.
+let confirms = null;
 listeners.add((msg) => {
-  if (msg.sessionId !== sessionId) return;
+  if (msg.sessionId !== sessionId && !frameSessions.has(msg.sessionId)) return;
   const p = msg.params;
   if (msg.method === "Runtime.exceptionThrown") problems.push(`exception: ${p.exceptionDetails.exception?.description ?? p.exceptionDetails.text}`);
   if (msg.method === "Runtime.consoleAPICalled" && ["error", "warning", "assert"].includes(p.type)) {
@@ -153,7 +196,10 @@ listeners.add((msg) => {
   if (msg.method === "Log.entryAdded" && ["error", "warning"].includes(p.entry.level)) problems.push(`${p.entry.source}: ${p.entry.text}`);
   // A check that expects a confirm stands in for it; a real dialog would
   // block the page, so it is dismissed and counted.
-  if (msg.method === "Page.javascriptDialogOpening") {
+  if (msg.method === "Page.javascriptDialogOpening" && confirms && p.type === "confirm") {
+    confirms.push(p.message);
+    send("Page.handleJavaScriptDialog", { accept: true }, msg.sessionId).catch(() => {});
+  } else if (msg.method === "Page.javascriptDialogOpening") {
     problems.push(`unexpected ${p.type} dialog: ${p.message}`);
     cdp("Page.handleJavaScriptDialog", { accept: false }).catch(() => {});
   }
@@ -330,19 +376,25 @@ function helpers() {
   return { $$, section, panel, shown, risky, input, escape, waitFor, ancestorsOpen, emptyGroupsHidden, reviewed, stored, visible, reviewCounts, partlyShown, focusShown, driftPanel, driftRows, chips, chip };
 }
 
-/** Run `fn(h, arg)` in the page; it returns a list of failures. */
-async function evaluate(fn, arg) {
+/** Run `fn(h, arg)` in the page, or in a frame of it; it returns a list of failures. */
+async function evaluate(fn, arg, frame) {
   const expression = `(async () => (${fn})((${helpers})(), ${JSON.stringify(arg ?? null)}))()`;
-  const { result, exceptionDetails } = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  // As if the reader had acted: Chrome lets a frame of another origin move focus only then.
+  const userGesture = frame !== undefined;
+  const { result, exceptionDetails } = await send(
+    "Runtime.evaluate",
+    { expression, awaitPromise: true, returnByValue: true, userGesture, ...(frame?.contextId ? { contextId: frame.contextId } : {}) },
+    frame?.sessionId ?? sessionId,
+  );
   if (exceptionDetails) return [exceptionDetails.exception?.description ?? exceptionDetails.text];
   return result.value;
 }
 
 const results = [];
-async function check(name, fn, arg) {
+async function check(name, fn, arg, frame) {
   let failures;
   try {
-    failures = await evaluate(fn, arg);
+    failures = await evaluate(fn, arg, frame);
   } catch (error) {
     failures = [String(error)];
   }
@@ -3228,6 +3280,188 @@ try {
   }
 
   await cdp("Emulation.setEmulatedMedia", { media: "", features: [] });
+
+  /* ---------- the browser bundle, in a Web Worker ---------- */
+
+  await viewport(1440);
+  await open("", "host.html");
+  requests.length = 0;
+  const fixture = (name) => join(ROOT, "fixtures", name);
+  const untimed = (html) => html.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<time>");
+  const jobs = [
+    ...readdirSync(join(ROOT, "fixtures")).filter((name) => name.startsWith("plan-")).map((plan) => ({ plan })),
+    // Last, because its page is the one opened below: the Modules tab has a stylesheet and script of its own.
+    { plan: "plan-multi-provider.json", modules: "modules-multi-provider.json", base: "modules-multi-provider-base.json" },
+  ];
+  for (const { plan, modules, base: baseModules } of jobs) {
+    const out = join(ROOT, ".preview", "cli.html");
+    const flags = modules ? ["--modules", fixture(modules), "--base-modules", fixture(baseModules)] : [];
+    execFileSync(process.execPath, ["bin/tf-diff-viz.mjs", `prod=${fixture(plan)}`, ...flags, "-q", "-o", out], { cwd: ROOT, stdio: "ignore" });
+    const options = {
+      label: "prod",
+      directory: join(ROOT, "fixtures"),
+      ...(modules ? { modules: readFileSync(fixture(modules), "utf8"), baseModules: readFileSync(fixture(baseModules), "utf8") } : {}),
+    };
+    const answer = await evaluate(
+      (h, job) =>
+        new Promise((resolve) => {
+          const worker = new Worker("worker.mjs", { type: "module" });
+          const done = (value) => (worker.terminate(), resolve(value));
+          worker.onmessage = (event) => done(event.data);
+          worker.onerror = (event) => done({ error: event.message || "the worker did not load" });
+          setTimeout(() => done({ error: "no answer from the worker" }), 10_000);
+          worker.postMessage(job);
+        }),
+      { plan: readFileSync(fixture(plan), "utf8"), options },
+    );
+    rendered = answer.html ?? "";
+    const failures = [];
+    if (answer.html === undefined) failures.push(answer.error ?? String(answer));
+    else if (untimed(rendered) !== untimed(readFileSync(out, "utf8"))) failures.push("not the page the CLI writes");
+    if (answer.dom) failures.push("ran with a DOM, not in a worker");
+    const name = `Web Worker: draws ${plan}${modules ? ` with ${modules}` : ""} as the CLI does`;
+    results.push({ name, failures });
+    console.log(`${failures.length === 0 ? "ok  " : "FAIL"} ${name}${failures.length ? `\n       ${failures.join("\n       ")}` : ""}`);
+  }
+  const extra = [...new Set(requests)].filter((path) => path !== "/worker.mjs" && path !== "/renderer.mjs");
+  await check("Web Worker: requests nothing but its own two scripts", (h, extra) => extra, extra);
+
+  // A page whose policy did not name its own stylesheet and script would be unstyled and inert.
+  await open("", "rendered.html");
+  await check("Web Worker: the page it draws is styled and runs", async (h) => {
+    const out = [];
+    if (getComputedStyle(document.querySelector(".topbar")).display !== "flex") out.push("the stylesheet is not applied");
+    const root = document.documentElement;
+    const before = root.getAttribute("data-theme");
+    document.getElementById("theme-toggle").click();
+    if (root.getAttribute("data-theme") === before) out.push("the theme button does nothing");
+    document.querySelector('[data-tab="modules"]').click();
+    if (h.section("prod").querySelector('[data-panel="modules"]').hidden) out.push("the Modules tab does not open");
+    return out;
+  });
+
+  /* ---------- a report in a sandboxed frame ---------- */
+
+  // The frame has an opaque origin: no storage, and from srcdoc no address
+  // that can be written either. It takes the policy of the page around it.
+  await cdp("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  async function openFrame(html, how) {
+    await open("", "frames.html");
+    const attached = [];
+    const contexts = [];
+    const listener = (msg) => {
+      if (msg.sessionId !== sessionId) return;
+      if (msg.method === "Target.attachedToTarget" && msg.params.targetInfo.type === "iframe") attached.push(msg.params.sessionId);
+      if (msg.method === "Runtime.executionContextCreated") contexts.push(msg.params.context.id);
+    };
+    listeners.add(listener);
+    await evaluate(
+      (h, { html, how }) =>
+        new Promise((resolve) => {
+          const frame = document.createElement("iframe");
+          frame.setAttribute("sandbox", "allow-scripts allow-modals");
+          frame.width = 1300;
+          frame.height = 800;
+          frame.onload = () => resolve([]);
+          if (how === "srcdoc") frame.srcdoc = html;
+          else frame.src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+          document.body.append(frame);
+        }),
+      { html, how },
+    );
+    listeners.delete(listener);
+    const own = attached.at(-1);
+    if (!own) return { contextId: contexts.at(-1) };
+    frameSessions.add(own);
+    for (const domain of ["Page", "Runtime", "Log"]) await send(`${domain}.enable`, {}, own);
+    return { sessionId: own };
+  }
+
+  const framed = readFileSync(fixture("plan-mixed.json"), "utf8");
+  await open("", "frames.html");
+  await check("the page around the frames: its policy lets the worker run", (h, plan) =>
+    new Promise((resolve) => {
+      const worker = new Worker("worker.mjs", { type: "module" });
+      const done = (failures) => (worker.terminate(), resolve(failures));
+      worker.onmessage = ({ data }) => done(data.html ? [] : [data.error]);
+      worker.onerror = (event) => done([event.message || "the worker did not load"]);
+      setTimeout(() => done(["no answer from the worker"]), 10_000);
+      worker.postMessage({ plan });
+    }), framed);
+  for (const how of ["srcdoc", "blob:"]) {
+    for (const modules of [undefined, readFileSync(fixture("modules-multi-provider.json"), "utf8")]) {
+      const where = `sandboxed ${how} frame${modules ? ", with Modules" : ""}`;
+      const frame = await openFrame(renderPlan(framed, { label: "prod", modules }), how);
+
+      await check(`${where}: the page's policy lets the report's style and script in`, () => {
+        const out = [];
+        if (window.parent === window) out.push("not in the frame");
+        if (window.origin !== "null") out.push(`origin ${window.origin}`);
+        if (getComputedStyle(document.querySelector(".topbar")).display !== "flex") out.push("the stylesheet is not applied");
+        if (!document.querySelector(".stats button")) out.push("the script did not run");
+        return out;
+      }, null, frame);
+
+      await check(`${where}: a count, "/" and an output work from another tab`, (h) => {
+        const out = [];
+        const section = h.section("prod");
+        const tab = (name) => section.querySelector(`[role="tab"][data-tab="${name}"]`);
+        const shown = () => section.querySelector('[role="tab"][aria-selected="true"]').getAttribute("data-tab");
+
+        tab("outputs").click();
+        h.chip("prod", "delete").click();
+        const cards = h.$$(".res", h.panel("prod")).filter((c) => !c.hidden);
+        if (shown() !== "changes") out.push("the count did not open Changes");
+        if (cards.length === 0 || cards.some((c) => c.getAttribute("data-action") !== "delete")) out.push("the count did not filter");
+        h.chip("prod", "delete").click();
+
+        tab("outputs").click();
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
+        if (shown() !== "changes" || document.activeElement !== h.panel("prod").querySelector(".search")) out.push('"/" did not focus the filter');
+        document.activeElement.blur();
+
+        tab("outputs").click();
+        section.querySelector(".or-link").click();
+        if (!document.activeElement.classList.contains("od-name")) out.push("following an output did not focus its detail");
+        return out;
+      }, null, frame);
+
+      await check(`${where}: links inside the page go where they say, twice over`, async (h) => {
+        const out = [];
+        const section = h.section("prod");
+        const before = window.location.href.split("#")[0];
+        for (const [name, pick] of [
+          ["risk banner", () => section.querySelector(".risk-link")],
+          ["outline", () => document.querySelector(".outline .ol-link")],
+        ]) {
+          const link = pick();
+          if (!link) {
+            out.push(`no ${name} link`);
+            continue;
+          }
+          const id = link.getAttribute("data-target") ?? decodeURIComponent(link.getAttribute("href").split("/").pop());
+          for (const turn of ["first", "second"]) {
+            section.querySelector('[role="tab"][data-tab="outputs"]').click();
+            link.click();
+            const there = () => !h.panel("prod").hidden && h.visible(document.getElementById(id)) && h.ancestorsOpen(document.getElementById(id), section);
+            await h.waitFor(there, `the ${name} link, ${turn} time`);
+          }
+        }
+        if (window.location.href.split("#")[0] !== before) out.push(`the frame went to ${window.location.href}`);
+        return out;
+      }, null, frame);
+
+      confirms = [];
+      await check(`${where}: marking the plan asks first`, (h) => {
+        const out = [];
+        document.querySelector(".rv-box .js-rv-plan").click();
+        if (h.reviewed(h.panel("prod")).length !== h.$$(".res", h.panel("prod")).length) out.push("the plan is not marked");
+        return out;
+      }, null, frame);
+      if (confirms.length !== 1) problems.push(`${where}: ${confirms.length} confirms, not one`);
+      confirms = null;
+    }
+  }
 
   results.push({ name: "no console, CSP or script errors", failures: problems });
   console.log(`${problems.length === 0 ? "ok  " : "FAIL"} no console, CSP or script errors${problems.length ? `\n       ${problems.slice(0, 8).join("\n       ")}` : ""}`);

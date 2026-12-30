@@ -1,4 +1,5 @@
 import { diffAttributes, shadowContainsTrue } from "./attrdiff";
+import { compareText } from "./collate";
 import { driftOutcomes } from "./drift";
 import { buildModules, type ModulesInput } from "./modules";
 import { extractProviders } from "./providers";
@@ -108,6 +109,7 @@ export interface ParseOptions {
   now?: () => Date;
 }
 
+/** Leaves `name` as "Error": the report action logs the stack, which starts with it. */
 export class PlanParseError extends Error {}
 
 export function classifyActions(actions: readonly string[] | undefined): {
@@ -286,7 +288,7 @@ const ACTION_WEIGHT: Record<ChangeAction, number> = {
 function byWeightThenAddress(a: ResourceChange, b: ResourceChange): number {
   const weight = ACTION_WEIGHT[a.action] - ACTION_WEIGHT[b.action];
   if (weight !== 0) return weight;
-  return a.address.localeCompare(b.address);
+  return compareText(a.address, b.address);
 }
 
 export function parsePlan(input: unknown, options: ParseOptions): WorkspaceReport {
@@ -365,8 +367,8 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
       }
       outputs.push(toOutputChange(name, change, values, showSensitive));
     }
-    outputs.sort((a, b) => a.name.localeCompare(b.name));
-    unchangedOutputs.sort((a, b) => a.name.localeCompare(b.name));
+    outputs.sort((a, b) => compareText(a.name, b.name));
+    unchangedOutputs.sort((a, b) => compareText(a.name, b.name));
   }
 
   const now = (options.now ?? (() => new Date()))();

@@ -17,6 +17,7 @@
 import type { AttrChange } from "../types";
 import { formatJsonLines } from "../jsonfmt";
 import { diffLines, foldDiff, splitLines, type Segment } from "../linediff";
+import { utf8Length } from "../hash";
 import { escapeHtml } from "../util";
 import { formatValue } from "./format";
 import { INLINE_VALUE_BUDGET, hidesAfter, hidesBefore, renderAttrRow, sensitiveMark, showsSensitive, sr } from "./rows";
@@ -207,7 +208,7 @@ export function byteSize(bytes: number): string {
 }
 
 function size(side: Side): string {
-  return byteSize(side.bytes ?? Buffer.byteLength(side.text, "utf8"));
+  return byteSize(side.bytes ?? utf8Length(side.text));
 }
 
 function plural(n: number, word: string): string {

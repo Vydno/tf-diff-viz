@@ -5,9 +5,17 @@
  *
  * The plan goes through the real pipeline: `parsePlan` for the report action
  * and CLI, and `sanitizeWorkspaceReport` for a model read back from an
- * artifact by the aggregate action. Run with `npm run xss-check`.
+ * artifact by the aggregate action. The browser bundle then draws the same
+ * plan, and its page has to pass the same checks and be the CLI's. Run with
+ * `npm run xss-check`, after `npm run build`: the CLI is the one in bin/.
  */
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type * as Browser from "../src/browser/main";
 import { parsePlan } from "../src/core/parse";
 import { renderHtml } from "../src/core/render/html";
 import { CLIENT_SCRIPT, CLIENT_SCRIPT_MODULES } from "../src/core/render/client";
@@ -329,10 +337,10 @@ function plan(): unknown {
  * at most 256 characters, so it gets the short one. The registry module has a
  * major version change, so the banner and its registry link are drawn too.
  */
-function modulesFiles(): { manifest: ReturnType<typeof parseManifest>; base: ReturnType<typeof parseManifest> } {
-  const file = (entries: object[]) => parseManifest(JSON.stringify({ Modules: entries }), "modules.json");
+function modulesFiles(): { modules: string; baseModules: string } {
+  const file = (entries: object[]) => JSON.stringify({ Modules: entries });
   return {
-    manifest: file([
+    modules: file([
       { Key: "", Source: "", Dir: "." },
       // The call's source is the one shown, so this Source is only compared with the base's.
       { Key: "hostile", Source: "./hostile", Version: short("module.version"), Dir: NEVER_SHOWN },
@@ -343,7 +351,7 @@ function modulesFiles(): { manifest: ReturnType<typeof parseManifest>; base: Ret
       { Key: `test.${NEVER_SHOWN}`, Source: NEVER_SHOWN, Version: "1.0.0", Dir: NEVER_SHOWN },
       { Key: NEVER_SHOWN, Source: NEVER_SHOWN, Dir: NEVER_SHOWN },
     ]),
-    base: file([
+    baseModules: file([
       { Key: "hostile", Source: hostile("module.base-source"), Version: short("module.base-version") },
       { Key: "consul", Source: "registry.terraform.io/hashicorp/consul/aws", Version: "1.0.0" },
       { Key: "git", Source: `git::https://example.com/x.git?ref=${short("module.base-ref")}` },
@@ -369,6 +377,7 @@ function meta(prefix: string): ReportMeta {
 
 function buildReport(): { report: AggregateReport; title: string; version: string } {
   // The report action and the CLI: the parsed plan is rendered as is.
+  const files = modulesFiles();
   const direct = parsePlan(plan(), {
     label: hostile("label"),
     slug: hostile("slug"),
@@ -376,7 +385,7 @@ function buildReport(): { report: AggregateReport; title: string; version: strin
     workspace: hostile("workspace"),
     meta: meta("meta"),
     includeDataSources: true,
-    modules: modulesFiles(),
+    modules: { manifest: parseManifest(files.modules, "modules.json"), base: parseManifest(files.baseModules, "modules.json") },
   });
 
   // The aggregate action: a model read back from an artifact the pull request
@@ -833,6 +842,29 @@ if (linked === undefined || unescape(linked).length !== 256 || !linked.endsWith(
 const keyed = /<span class="dl-p">(\[&quot;XSS\[output\.key\][^<]*)<\/span>/.exec(html)?.[1];
 if (keyed === undefined || unescape(keyed).length !== 200 || !keyed.endsWith("…")) failures.push(`output.key is not cut to 200 characters: ${keyed?.length}`);
 
+// The browser bundle: the page a visitor's pasted plan becomes.
+const browserChecked = await (async () => {
+  const { renderPlan } = (await import(pathToFileURL(resolve(".preview/tf-diff-viz-browser.mjs")).href)) as typeof Browser;
+  const dir = mkdtempSync(join(tmpdir(), "tf-diff-viz-xss-"));
+  try {
+    const text = JSON.stringify(plan());
+    const { modules, baseModules } = modulesFiles();
+    const file = (name: string, content: string) => (writeFileSync(join(dir, name), content), join(dir, name));
+    const out = join(dir, "cli.html");
+    const flags = ["--modules", file("modules.json", modules), "--base-modules", file("base.json", baseModules), "--title", title, "-q", "-o", out];
+    execFileSync(process.execPath, ["bin/tf-diff-viz.mjs", `prod=${file("plan.json", text)}`, ...flags], { stdio: "pipe" });
+    const page = renderPlan(text, { label: "prod", title, directory: dir, modules, baseModules });
+    const untimed = (html: string) => html.replace(/(generated <code>| · )\d{4}-\d\d-\d\dT[\d:.]+Z/g, "$1<time>");
+    if (untimed(page) !== untimed(readFileSync(out, "utf8"))) failures.push("browser bundle: not the page the CLI writes");
+    if (!page.includes("XSS[resource.address]") || !page.includes("XSS[module.version]")) failures.push("browser bundle: the payloads never reached the page");
+    if (page.includes("XSS-NEVER")) failures.push("browser bundle: a Modules Dir reached the page");
+    return check(page);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
+failures.push(...browserChecked.failures.map((f) => `browser bundle: ${f}`));
+
 if (failures.length > 0) {
   console.error(`xss-check: FAIL (${failures.length} problem${failures.length === 1 ? "" : "s"})`);
   for (const failure of failures) console.error(`  - ${failure}`);
@@ -840,7 +872,8 @@ if (failures.length > 0) {
 } else {
   console.log(
     `xss-check: PASS — ${surfaces.size} hostile surfaces planted, ${reached} rendered verbatim and escaped, ` +
-      `${tags + budgetChecked.tags + sensitiveChecked.tags} tags / ` +
-      `${attributes + budgetChecked.attributes + sensitiveChecked.attributes} attributes inspected on three pages, CSP hashes match.`,
+      `${tags + budgetChecked.tags + sensitiveChecked.tags + browserChecked.tags} tags / ` +
+      `${attributes + budgetChecked.attributes + sensitiveChecked.attributes + browserChecked.attributes} attributes inspected on four pages, ` +
+      `CSP hashes match, and the browser bundle draws the CLI's page.`,
   );
 }

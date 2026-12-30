@@ -6,6 +6,7 @@
  * here is derived at render time from the model as it is, so a model written
  * by an older version renders the same way.
  */
+import { compareText } from "../collate";
 import type { ChangeAction, ResourceChange } from "../types";
 import { pathToString } from "../util";
 
@@ -160,7 +161,7 @@ export function moduleTitle(module: string): string {
 }
 
 function byName(a: string, b: string): number {
-  return a.localeCompare(b);
+  return compareText(a, b);
 }
 
 /** Bucket in first-seen order, then order the buckets by name. Members keep their order. */

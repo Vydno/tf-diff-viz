@@ -20,7 +20,7 @@ import {
   type WorkspaceReport,
 } from "../core/types";
 import { slugify, uniqueSlug } from "../core/util";
-import { VERSION } from "../core/version";
+import { VERSION } from "../version";
 import { HELP, UsageError, parseCliArgs, type CliOptions, type PlanTarget } from "./args";
 
 /** Built at runtime so the source file stays free of control characters. */

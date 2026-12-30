@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { branchName, invertedTime, layoutKind, readRunRecord, recordJson, runRecord, siteFiles, siteLocation, SiteLayoutError, workspaceLabel, type SiteContext } from "../src/core/site";
 import { emptyCounts } from "../src/core/types";
 import { slugify } from "../src/core/util";
-import { VERSION } from "../src/core/version";
+import { VERSION } from "../src/version";
 import grammar from "../fixtures/site-layout-grammar.json";
 import pkg from "../package.json";
 import { assignWorkspaceUrls, workspaceUrlTemplate } from "../src/core/validate";
