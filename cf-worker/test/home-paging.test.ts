@@ -10,7 +10,7 @@ import { createHandler } from "../src/index";
 import { parseIndexKey } from "../src/layout";
 import { LIMITS } from "../src/limits";
 import { MetaCache } from "../src/store";
-import { addRun, at, FakeBucket, inv, runJson, SHA_A, SHA_B, SHA_C, type RunSpec } from "./fake-bucket";
+import { addRun, at, FakeBucket, inv, random, runJson, SHA_A, SHA_B, SHA_C, type RunSpec } from "./fake-bucket";
 
 const BOUND = 1 + LIMITS.homeListCalls + LIMITS.homeCalls;
 const HOME = "https://plans.example.com/";
@@ -145,17 +145,6 @@ describe("runs that overlap", () => {
     expect(emptyBeforeLast(pages)).toBe(0);
     expect(pages.length).toBeLessThanOrEqual(fewest(runs, workspaces) + 1);
   }, 60_000);
-
-  /** mulberry32: a small seeded generator, so that a failure can be run again. */
-  function random(seed: number): () => number {
-    let a = seed;
-    return () => {
-      a = (a + 0x6d2b79f5) | 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-    };
-  }
 
   /**
    * Runs of random size, start, length and choice of workspaces. Each goes on

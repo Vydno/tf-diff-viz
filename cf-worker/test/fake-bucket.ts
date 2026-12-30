@@ -172,3 +172,14 @@ export function addRun(bucket: FakeBucket, spec: RunSpec): void {
 export function at(minutes: number): string {
   return new Date(Date.parse("2026-12-01T10:00:00.000Z") + minutes * 60_000).toISOString();
 }
+
+/** mulberry32: a small seeded generator, so that a failure can be run again. */
+export function random(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
