@@ -26,8 +26,17 @@ const MAX_TOKEN_LENGTH = 16 * 1024;
 const LEEWAY_S = 60;
 /** How long fetched keys are used before fetching again. */
 const KEYS_TTL_MS = 10 * 60 * 1000;
-/** An unknown key id refetches the keys, at most this often. */
+/** The least time between two fetches, whether the first one worked or not. */
 const MIN_REFETCH_MS = 30 * 1000;
+/**
+ * How long keys are accepted after the last good fetch when newer ones fail.
+ * Access keeps a key valid for 7 days after its regular rotation (every 6
+ * weeks), so an hour is not about that: it is for a key rotated by hand
+ * because it leaked, and still rides out a short outage of the endpoint.
+ */
+const KEYS_MAX_AGE_MS = 60 * 60 * 1000;
+/** How long one fetch of the keys may take, and a request may wait for it. */
+const FETCH_TIMEOUT_MS = 5000;
 
 const ALGORITHM = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 
@@ -65,42 +74,66 @@ function jsonPart(part: string): Record<string, unknown> | undefined {
   }
 }
 
+/**
+ * Wait for `work` to end either way, or for the signal, whichever comes first.
+ * The signal alone is enough: a promise may never settle when the request that
+ * started its fetch was cancelled.
+ */
+function settled(work: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    signal.addEventListener("abort", () => resolve(), { once: true });
+    work.then(resolve, () => resolve());
+  });
+}
+
 /** The team's signing keys by key id, fetched from `<issuer>/cdn-cgi/access/certs`. */
 export class AccessKeys {
   private keys = new Map<string, CryptoKey>();
+  /** When the last good fetch, and the last fetch of any outcome, started. */
   private fetchedAt = Number.NEGATIVE_INFINITY;
+  private attemptedAt = Number.NEGATIVE_INFINITY;
   private inflight: Promise<void> | undefined;
 
   constructor(
     private readonly issuer: string,
     private readonly fetcher: Fetcher,
     private readonly now: () => number,
+    private readonly deadline: (ms: number) => AbortSignal = (ms) => AbortSignal.timeout(ms),
   ) {}
 
   async key(kid: string): Promise<CryptoKey | undefined> {
-    const age = this.now() - this.fetchedAt;
-    if (age > KEYS_TTL_MS || (!this.keys.has(kid) && age > MIN_REFETCH_MS)) await this.refresh();
-    return this.keys.get(kid);
+    const now = this.now();
+    const known = this.loaded && this.keys.has(kid);
+    if ((!known || now - this.fetchedAt > KEYS_TTL_MS) && now - this.attemptedAt >= MIN_REFETCH_MS) {
+      await this.refresh(now);
+    } else if (!known && this.inflight) {
+      await settled(this.inflight, this.deadline(FETCH_TIMEOUT_MS));
+    }
+    return this.loaded ? this.keys.get(kid) : undefined;
   }
 
-  /** True once keys have been fetched successfully at least once. */
+  /** True while there are keys recent enough to check a token against. */
   get loaded(): boolean {
-    return this.keys.size > 0;
+    return this.keys.size > 0 && this.now() - this.fetchedAt <= KEYS_MAX_AGE_MS;
   }
 
-  private refresh(): Promise<void> {
-    this.inflight ??= this.load().finally(() => {
-      this.inflight = undefined;
-    });
-    return this.inflight;
+  /** Replaces a fetch still in flight: at the earliest 30 seconds on, that one is long past its deadline. */
+  private async refresh(now: number): Promise<void> {
+    this.attemptedAt = now;
+    const signal = this.deadline(FETCH_TIMEOUT_MS);
+    const attempt = settled(this.load(now, signal), signal);
+    this.inflight = attempt;
+    await attempt;
+    if (this.inflight === attempt) this.inflight = undefined;
   }
 
-  private async load(): Promise<void> {
-    // On failure the keys fetched before stay in use (Access keeps a rotated
-    // key valid for days); with none at all every token is refused.
+  private async load(startedAt: number, signal: AbortSignal): Promise<void> {
+    // On failure the keys fetched before stay in use, up to KEYS_MAX_AGE_MS;
+    // with none at all every token is refused.
     let body: unknown;
     try {
-      const response = await this.fetcher(`${this.issuer}/cdn-cgi/access/certs`, { headers: { Accept: "application/json" } });
+      const response = await this.fetcher(`${this.issuer}/cdn-cgi/access/certs`, { headers: { Accept: "application/json" }, signal });
       if (!response.ok) return;
       body = await response.json();
     } catch {
@@ -121,9 +154,10 @@ export class AccessKeys {
         // A key this runtime cannot import is skipped.
       }
     }
-    if (next.size === 0) return;
+    // Past the deadline a later fetch may have brought newer keys.
+    if (next.size === 0 || signal.aborted) return;
     this.keys = next;
-    this.fetchedAt = this.now();
+    this.fetchedAt = startedAt;
   }
 }
 

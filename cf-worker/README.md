@@ -127,9 +127,19 @@ than open. This protects against a route that bypasses Access by mistake,
 such as a second hostname or a policy that was removed.
 
 The team's signing keys are fetched from
-`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`. They are kept for
-10 minutes, and refetched sooner (at most every 30 seconds) when a token names
-a key that isn't known yet, which happens after Access rotates its keys.
+`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` and kept in the
+memory of each isolate:
+
+- They are fetched again after 10 minutes, or sooner when a token names a key
+  that isn't known yet, which happens after Access rotates its keys.
+- Two fetches start at least 30 seconds apart, whether the first one worked or
+  not. A new key can therefore be refused for up to 30 seconds.
+- A fetch gets 5 seconds, and no request waits longer than that for it.
+- If fetching fails, the last keys are accepted for one hour after the fetch
+  that brought them. After that, or when there were none, every token gets a
+  503 until a fetch works. Access keeps a key valid for 7 days after its
+  regular rotation, so the hour is there for a key you rotate by hand because
+  it leaked.
 
 ### 6. Deploy
 
