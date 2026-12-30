@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { branchName, invertedTime, layoutKind, readRunRecord, recordJson, runRecord, siteFiles, siteLocation, SiteLayoutError, type SiteContext } from "../src/core/site";
+import { branchName, invertedTime, layoutKind, readRunRecord, recordJson, runRecord, siteFiles, siteLocation, SiteLayoutError, workspaceLabel, type SiteContext } from "../src/core/site";
 import { emptyCounts } from "../src/core/types";
 import { slugify } from "../src/core/util";
 import { VERSION } from "../src/core/version";
@@ -187,11 +187,21 @@ describe("run.json", () => {
       counts: emptyCounts(),
       sensitive: false,
     });
-    expect(long.workspace).toBe(`${"\u{1F600}".repeat(119)}…`);
+    expect(long.workspace).toMatch(/^\u{1F600}{102}… [0-9a-f]{16}$/u);
+    expect(Array.from(long.workspace)).toHaveLength(120);
     expect(Array.from(long.ref)).toHaveLength(200);
     expect(Buffer.byteLength(JSON.stringify(long, null, 2))).toBeLessThan(4096);
     const fits = { ...record, ref: "r".repeat(200) };
     expect(runRecord(location, fits as never).ref).toBe(fits.ref);
+  });
+
+  it("keeps long labels apart that differ only where they are cut", () => {
+    const fits = "x".repeat(120);
+    expect(workspaceLabel(fits)).toBe(fits);
+    const [dev, prod] = [`${fits}/dev`, `${fits}/prod`].map(workspaceLabel);
+    expect(dev).not.toBe(prod);
+    expect(dev!.slice(0, 103)).toBe(prod!.slice(0, 103));
+    for (const cut of [dev!, prod!]) expect(workspaceLabel(cut)).toBe(cut);
   });
 
   it("says a plan with nothing to do has no changes", () => {

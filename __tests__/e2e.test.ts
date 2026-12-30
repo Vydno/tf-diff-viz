@@ -525,6 +525,20 @@ describe("bundled actions", () => {
         expect(files(join(cwd, "site"))).toHaveLength(6);
       });
 
+      it("refuses a second workspace whose long label differs only where run.json cuts it", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        const long = `infra/${"x".repeat(130)}`;
+        const first = site({ label: `${long}/dev`, slug: "same" }, cwd);
+        expect(first.status).toBe(0);
+        const page = join(cwd, "site", first.outputs["site-path"]!, "index.html");
+        const before = readFileSync(page, "utf8");
+        // The slug comes from the first 80 characters, so labels alone can meet like this too.
+        refused(site({ label: `${long}/prod`, slug: "same" }, cwd), 'already holds a report for the slug "same" in this run');
+        expect(readFileSync(page, "utf8")).toBe(before);
+        expect(site({ label: `${long}/dev`, slug: "same" }, cwd).status).toBe(0);
+        expect(files(join(cwd, "site"))).toHaveLength(3);
+      });
+
       it("takes a page from another version of the action", () => {
         const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
         expect(site({ label: "one" }, cwd).status).toBe(0);

@@ -10,6 +10,8 @@
  *
  * `run.json` describes the run and never holds a plan value, masked or not.
  */
+import { createHash } from "node:crypto";
+
 import { destructiveChanges, emptyCounts, totalChanges, type Counts } from "./types";
 import { VERSION } from "./version";
 
@@ -135,9 +137,19 @@ function label(value: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : value;
 }
 
-/** `workspace` as `run.json` holds it. Compare a label with a record's only in this form. */
+/** Hex digits of a cut workspace label's digest: 64 bits, so no two meet by accident. */
+const LABEL_DIGEST_CHARS = 16;
+
+/**
+ * `workspace` as `run.json` holds it. A label that has to be cut ends in a
+ * digest of all of it, so that two workspaces whose long labels start alike
+ * are still two, here and on the Worker's pages. Compare a label with a
+ * record's only in this form; it is its own.
+ */
 export function workspaceLabel(value: string): string {
-  return label(value, MAX_WORKSPACE_CHARS);
+  if (Array.from(value).length <= MAX_WORKSPACE_CHARS) return value;
+  const digest = createHash("sha256").update(value).digest("hex").slice(0, LABEL_DIGEST_CHARS);
+  return `${label(value, MAX_WORKSPACE_CHARS - LABEL_DIGEST_CHARS - 1)} ${digest}`;
 }
 
 /** What `run.json` says beyond the location; values that are absent are "" or null. */

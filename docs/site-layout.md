@@ -220,7 +220,9 @@ two spaces, with a final newline. Keys in this order:
 | `sensitive` | whether `index.html` shows sensitive values unmasked |
 | `path` | `index.html` of this run, relative to the root of the tree |
 
-A longer `workspace` or `ref` is cut and ends in `…`. They are labels only.
+A longer `workspace` or `ref` is cut and ends in `…`. After it, a cut
+`workspace` has a space and the first 16 hex digits of the SHA-256 of the whole
+label, so two long labels that start alike stay different. They are labels only.
 The Worker does not read a record over 16 KiB; these limits keep every record
 far below that.
 

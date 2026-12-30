@@ -203,9 +203,9 @@ async function earlierReports(siteDir: string, location: SiteLocation): Promise<
   return reports;
 }
 
+/** `workspace` is the label as `run.json` holds it, cut when it is long. */
 function refuseOther(earlier: RunRecord | undefined, workspace: string, location: SiteLocation): void {
-  // The record holds the label cut, so the whole one might never be the same.
-  if (earlier === undefined || earlier.workspace === workspaceLabel(workspace)) return;
+  if (earlier === undefined || earlier.workspace === workspace) return;
   throw new Error(
     `site-dir already holds a report for the slug "${location.slug}" in this run: ${JSON.stringify(earlier.workspace)} and ${JSON.stringify(workspace)} would be the same page. ` +
       "Give every workspace its own `label` or `slug`.",
@@ -232,7 +232,7 @@ export async function checkSiteDir(siteDir: string, outDir: string, outFiles: st
     }
     real.push(to);
   }
-  refuseOther((await earlierReports(site, location)).get(location.slug), workspace, location);
+  refuseOther((await earlierReports(site, location)).get(location.slug), workspaceLabel(workspace), location);
   return real.slice(1);
 }
 
