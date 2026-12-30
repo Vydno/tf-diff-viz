@@ -383,6 +383,32 @@ describe("entries that lead nowhere", () => {
     expect(pages[0]!.text).toMatch(/2\d\d entries were skipped/);
   });
 
+  const skipped = (pages: Page[]) => pages.map((p) => Number(/(\d+) entr(?:y was|ies were) skipped/.exec(p.text)?.[1] ?? 0));
+
+  it("are counted on the last page when they were read ahead of the runs on it", async () => {
+    const bucket = new FakeBucket();
+    honest(bucket, 1);
+    // As many as a page takes under one run id, so they are read first and together, also the one older than the honest run.
+    for (let k = 1; k < LIMITS.homeEntries; k++) bucket.putText(`index/workspaces/prod/${inv(at(k))}-9000-1.json`, "{}");
+    bucket.putText(`index/workspaces/prod/${inv(at(-1))}-9000-1.json`, "{}");
+    expect(skipped(await walk(bucket))).toEqual([LIMITS.homeEntries]);
+  });
+
+  it("are counted once when their run id has two pull requests in the link", async () => {
+    const bucket = new FakeBucket();
+    // The page ends among the runs of "x" and "y", with both of these going on after it: pr-1 longer than pr-2.
+    const both = { sha: SHA_A, run: "5-1" };
+    addRun(bucket, { ...both, scope: "pr-1", slug: "a", createdAt: at(1000) });
+    addRun(bucket, { ...both, scope: "pr-2", slug: "b", createdAt: at(990) });
+    for (let r = 0; r < 60; r++) addRun(bucket, { scope: "pr-3", sha: SHA_A, run: `${100 + r}-1`, slug: r % 2 ? "x" : "y", createdAt: at(900 + r) });
+    addRun(bucket, { ...both, scope: "pr-2", slug: "c", createdAt: at(500) });
+    bucket.putText(`index/workspaces/d/${inv(at(450))}-5-1.json`, "{}");
+    addRun(bucket, { ...both, scope: "pr-1", slug: "e", createdAt: at(400) });
+    const pages = await walk(bucket);
+    expect(parseHomeCursor(pages[0]!.after!)!.carried).toHaveLength(2);
+    expect(skipped(pages)).toEqual([1, 0]);
+  });
+
   it.each([1, 2, 3, 7])("do not take live runs of their millisecond with them when they have expired, %i keys at a time", async (shortPages) => {
     const bucket = new FakeBucket();
     bucket.shortPages = shortPages;

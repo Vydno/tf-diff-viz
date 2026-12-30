@@ -357,13 +357,15 @@ export class Store {
 
     const older = at ? seen.carried(index, at) : [];
     const more = index.complete !== undefined || index.sorted().some((e) => comparePlaces(e, at!) > 0 && !seen.covers(e));
+    const next = at && more ? formatHomeCursor(at, older) : undefined;
     return {
       runs,
-      skipped: seen.invalid(at, older),
+      // Without an older page, nothing else counts the entries read ahead.
+      skipped: seen.invalid(next === undefined ? undefined : at, older),
       workspaces: slugs.names.length,
       complete: slugs.complete,
       merged: merged.length,
-      next: at && more ? formatHomeCursor(at, older) : undefined,
+      next,
     };
   }
 
@@ -613,12 +615,14 @@ class SeenRuns {
     });
   }
 
-  /** Entries that failed validation and that no older page reads again. */
+  /** Entries that failed validation and that no older page reads again: all of them without `at`, where the older page starts. */
   invalid(at: Place | undefined, older: readonly CarriedRun[]): number {
-    const until = new Map(older.map((c) => [c.run, c.until]));
+    // The next page goes by the latest of the times its link gives for a run id.
+    const until = new Map<string, string>();
+    for (const c of older) if (c.until > (until.get(c.run) ?? "")) until.set(c.run, c.until);
     let count = 0;
     for (const [entry, result] of this.results) {
-      if (result.status === "invalid" && ((at && comparePlaces(entry, at) <= 0) || entry.inv <= (until.get(entry.run) ?? ""))) count++;
+      if (result.status === "invalid" && (!at || comparePlaces(entry, at) <= 0 || entry.inv <= (until.get(entry.run) ?? ""))) count++;
     }
     return count;
   }

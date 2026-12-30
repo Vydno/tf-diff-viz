@@ -2,7 +2,8 @@
  * The home page followed to its end over small random buckets, with `LIMITS`
  * shrunk so that every budget runs out within a few keys, and checked against
  * an answer worked out from the whole bucket at once: no run is lost, runs
- * come newest first, and no page makes more R2 calls than its bound.
+ * come newest first, every malformed entry is counted, and no page makes more
+ * R2 calls than its bound.
  *
  * Each bucket comes from its seed alone, and a failure names the seed. To run
  * one again, put it in `ONLY`.
@@ -93,6 +94,8 @@ interface Expected {
   named: Map<string, Place>;
   /** The workspaces each run has a page for. */
   pages: Map<string, string[]>;
+  /** Entries of merged workspaces that say nothing. */
+  invalid: number;
 }
 
 /** What the home page has to show, from all keys of the bucket. */
@@ -105,8 +108,13 @@ function reference(bucket: FakeBucket): Expected {
   const names = new Set([...bucket.objects.keys()].filter((key) => key.startsWith("index/workspaces/")).map((key) => key.split("/")[2]!));
   const merged = new Set([...names].filter((name) => WORKSPACES.includes(name)).sort().slice(0, LIMITS.homeWorkspaces));
   const named = new Map<string, Place>();
+  let invalid = 0;
   for (const { slug, inv, run, record } of entries) {
-    if (!merged.has(slug) || !record.scope) continue;
+    if (!merged.has(slug)) continue;
+    if (!record.scope) {
+      invalid++;
+      continue;
+    }
     const id = `${record.scope}/${record.sha}/${run}`;
     const known = named.get(id);
     if (!known || inv < known.inv) named.set(id, { inv, run });
@@ -118,24 +126,27 @@ function reference(bucket: FakeBucket): Expected {
     const id = `${ref.scope}/${ref.sha}/${ref.run}`;
     pages.set(id, [...(pages.get(id) ?? []), ref.slug]);
   }
-  return { named, pages };
+  return { named, pages, invalid };
 }
 
 async function check(seed: number): Promise<void> {
   const { limits, bucket } = generate(seed);
   setLimits(limits);
   const bound = 1 + LIMITS.homeListCalls + LIMITS.homeCalls;
-  const { named, pages } = reference(bucket);
+  const { named, pages, invalid } = reference(bucket);
   const failed = (what: string) => `seed ${seed}: ${what}`;
 
   const shown = new Set<string>();
   let last: Place | undefined;
+  let skipped = 0;
+  let linkFull = false;
   let after: HomeCursor | undefined;
   for (let page = 1; ; page++) {
     expect(page, failed("pages without an end")).toBeLessThan(500);
     bucket.resetCalls();
     const home: HomePage = await new Store(bucket, new MetaCache(), Date.parse(at(0)), "https://github.com").home(after);
     expect(bucket.total, failed(`R2 calls of page ${page}`)).toBeLessThanOrEqual(bound);
+    skipped += home.skipped;
     for (const { scope, sha, run, legs, complete } of home.runs) {
       const id = `${scope}/${sha}/${run}`;
       const place = named.get(id);
@@ -151,9 +162,13 @@ async function check(seed: number): Promise<void> {
     if (home.next === undefined) break;
     after = parseHomeCursor(home.next);
     expect(after, failed(`the link ${home.next} is refused`)).toBeDefined();
+    linkFull ||= after!.carried.length === LIMITS.homeCarried;
   }
   const lost = [...named.keys()].filter((id) => pages.has(id) && !shown.has(id));
   expect(lost, failed("runs lost")).toEqual([]);
+  // What a link had no room for is read, and counted, again.
+  if (linkFull) expect(skipped, failed("malformed entries")).toBeGreaterThanOrEqual(invalid);
+  else expect(skipped, failed("malformed entries")).toBe(invalid);
 }
 
 it.each(Array.from({ length: GROUPS }, (_, g) => [g * SEEDS_PER_GROUP + 1, (g + 1) * SEEDS_PER_GROUP]))(
