@@ -89,20 +89,21 @@ const large = () => parsePlan(generateLargePlan(), { label: "large" });
  * ------------------------------------------------------------------ */
 
 describe("layoutChanges", () => {
+  // Names every locale sorts alike: Lithuanian, say, puts "y" before "x".
   it("nests resources module › type, root first, both sorted by name", () => {
     const groups = layoutChanges(
       placed([
         res("module.b.aws_x.one", "update"),
         res("aws_z.root", "update"),
-        res("module.a.aws_y.two", "update"),
-        res("module.a.aws_x.three", "create"),
+        res("module.a.aws_c.two", "update"),
+        res("module.a.aws_a.three", "create"),
         res("aws_b.root", "update"),
       ]),
       claim,
     );
     expect(groups.map((g) => g.module)).toEqual(["", "module.a", "module.b"]);
     expect(groups[0]!.types.map((t) => t.type)).toEqual(["aws_b", "aws_z"]);
-    expect(groups[1]!.types.map((t) => t.type)).toEqual(["aws_x", "aws_y"]);
+    expect(groups[1]!.types.map((t) => t.type)).toEqual(["aws_a", "aws_c"]);
     expect(groups[1]!.size).toBe(2);
     expect(groups[1]!.tally).toMatchObject({ create: 1, update: 1, delete: 0 });
   });

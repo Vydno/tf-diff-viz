@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 import { ModulesFileError, type ModulesInput } from "../core/modules";
 import { readManifest } from "../core/modules-file";
-import { PlanParseError, parsePlan } from "../core/parse";
+import { PlanParseError, parsePlan, type ParseOptions } from "../core/parse";
 import { renderHtml } from "../core/render/html";
 import { changeSentence } from "../core/render/markdown";
 import {
@@ -20,9 +20,8 @@ import {
   type WorkspaceReport,
 } from "../core/types";
 import { slugify, uniqueSlug } from "../core/util";
+import { VERSION } from "../version";
 import { HELP, UsageError, parseCliArgs, type CliOptions, type PlanTarget } from "./args";
-
-const VERSION = "0.1.0";
 
 /** Built at runtime so the source file stays free of control characters. */
 const ESC = String.fromCharCode(27);
@@ -146,7 +145,11 @@ async function main(argv: string[]): Promise<number> {
 
   const options = parsed;
   const workspaces: WorkspaceReport[] = [];
+  // With --show-sensitive, the same plans parsed keeping sensitive values,
+  // for the HTML report alone; --json and the summary use `workspaces`.
+  const shownWorkspaces: WorkspaceReport[] = [];
   const takenSlugs = new Set<string>();
+  const generatedAt = new Date();
 
   // Read before any plan, so a wrong path fails before terraform runs.
   let modules: ModulesInput | undefined;
@@ -159,24 +162,26 @@ async function main(argv: string[]): Promise<number> {
     const path = options.run ? createPlan(target, options) : target.path;
     const json = await loadPlanJson(path, target, options);
 
-    workspaces.push(
-      parsePlan(json, {
-        label: target.label,
-        slug: uniqueSlug(slugify(target.label), takenSlugs),
-        directory: target.dir,
-        includeDataSources: options.includeDataSources,
-        includeDrift: options.includeDrift,
-        maxResources: options.maxResources,
-        maxAttrsPerResource: options.maxAttributes,
-        repeatThreshold: options.repeatThreshold,
-        ...(modules ? { modules } : {}),
-      }),
-    );
+    const parseOptions: ParseOptions = {
+      label: target.label,
+      slug: uniqueSlug(slugify(target.label), takenSlugs),
+      now: () => generatedAt,
+      directory: target.dir,
+      includeDataSources: options.includeDataSources,
+      includeDrift: options.includeDrift,
+      maxResources: options.maxResources,
+      maxAttrsPerResource: options.maxAttributes,
+      repeatThreshold: options.repeatThreshold,
+      ...(modules ? { modules } : {}),
+    };
+    const report = parsePlan(json, parseOptions);
+    workspaces.push(report);
+    shownWorkspaces.push(options.showSensitive ? parsePlan(json, { ...parseOptions, showSensitive: true }) : report);
   }
 
   const aggregate: AggregateReport = {
     schema: SCHEMA_VERSION,
-    generatedAt: new Date().toISOString(),
+    generatedAt: generatedAt.toISOString(),
     workspaces,
     counts: workspaces.reduce((acc, ws) => addCounts(acc, ws.counts), emptyCounts()),
     meta: {},
@@ -190,7 +195,7 @@ async function main(argv: string[]): Promise<number> {
   await mkdir(join(out, ".."), { recursive: true });
   await writeFile(
     out,
-    renderHtml(aggregate, { title: options.title, theme: options.theme, version: `v${VERSION}` }),
+    renderHtml({ ...aggregate, workspaces: shownWorkspaces }, { title: options.title, theme: options.theme, version: `v${VERSION}` }),
     "utf8",
   );
 
@@ -206,6 +211,16 @@ async function main(argv: string[]): Promise<number> {
     process.stdout.write("\n");
     for (const ws of workspaces) process.stdout.write(`${summarise(ws)}\n`);
     process.stdout.write(`\n  ${dim("report")} ${pathToFileURL(out).href}\n\n`);
+  }
+
+  // On stderr, so it never mixes with the path --quiet prints for scripts,
+  // and printed with --quiet too: it is about where the file may go.
+  if (options.showSensitive) {
+    process.stderr.write(
+      `${yellow("warning")} ${out} shows the values terraform marked sensitive, secrets among them. ` +
+        `Do not commit, upload or share it; keep it where only people allowed to see those secrets can open it.` +
+        `${options.json ? ` ${resolve(options.json)} stays masked.` : ""}\n`,
+    );
   }
 
   if (options.open) openInBrowser(out);

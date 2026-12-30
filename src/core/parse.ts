@@ -1,4 +1,5 @@
 import { diffAttributes, shadowContainsTrue } from "./attrdiff";
+import { compareText } from "./collate";
 import { driftOutcomes } from "./drift";
 import { buildModules, type ModulesInput } from "./modules";
 import { extractProviders } from "./providers";
@@ -97,9 +98,18 @@ export interface ParseOptions {
    * Modules tab; the plan's configuration alone never adds one.
    */
   modules?: ModulesInput;
+  /**
+   * Keep the values terraform marked sensitive, for an HTML report that shows
+   * them (`show-sensitive`, `--show-sensitive`). Rows and outputs keep their
+   * sensitive marks and gain `unmasked`, and so does the report. Only ever
+   * rendered by `renderHtml`: the model file, the comment, the job summary
+   * and the check run come from a parse without it.
+   */
+  showSensitive?: boolean;
   now?: () => Date;
 }
 
+/** Leaves `name` as "Error": the report action logs the stack, which starts with it. */
 export class PlanParseError extends Error {}
 
 export function classifyActions(actions: readonly string[] | undefined): {
@@ -145,6 +155,7 @@ export function shortProvider(providerName: string | undefined): string {
 function toResourceChange(
   raw: RawResourceChange,
   maxAttrs: number,
+  showSensitive: boolean,
 ): ResourceChange {
   const change = raw.change ?? {};
   const { action, createBeforeDestroy } = classifyActions(change.actions);
@@ -155,7 +166,7 @@ function toResourceChange(
     change.after_unknown,
     change.before_sensitive,
     change.after_sensitive,
-    { replacePaths: change.replace_paths ?? [], maxAttrs },
+    { replacePaths: change.replace_paths ?? [], maxAttrs, ...(showSensitive ? { showSensitive } : {}) },
   );
 
   const moduleAddress = raw.module_address ?? "";
@@ -199,7 +210,7 @@ interface OutputValues {
   prior: RawOutputValue | undefined;
 }
 
-function toOutputChange(name: string, raw: RawChange, values: OutputValues): OutputChange {
+function toOutputChange(name: string, raw: RawChange, values: OutputValues, showSensitive: boolean): OutputChange {
   const { action } = classifyActions(raw.actions);
   // An output can be an object or a list with only one sensitive member, in
   // which case terraform marks the leaf rather than the whole value. The output
@@ -210,18 +221,22 @@ function toOutputChange(name: string, raw: RawChange, values: OutputValues): Out
     shadowContainsTrue(raw.after_sensitive) ||
     values.planned?.sensitive === true ||
     values.prior?.sensitive === true;
+  const masked = sensitive && !showSensitive;
   const unknown = raw.after_unknown === true;
   const output: OutputChange = {
     name: outputName(name),
     action,
-    before: sensitive ? undefined : raw.before,
-    after: sensitive || unknown ? undefined : raw.after,
+    before: masked ? undefined : raw.before,
+    after: masked || unknown ? undefined : raw.after,
     sensitive,
     unknown,
   };
-  if (sensitive) return output;
+  if (masked) return output;
+  // Kept like any other output's, depth and type included, so the report
+  // draws it the same way; only the HTML report ever sees it.
+  if (sensitive) output.unmasked = true;
   // A type names an object's attributes, so it goes with the value: not for
-  // anything sensitive, which returned above.
+  // anything sensitive, which returned above unless it is shown.
   const type = typeText(values.planned?.type, MAX_TYPE_CHARS);
   const priorType = typeText(values.prior?.type, MAX_TYPE_CHARS);
   if (type) output.type = type;
@@ -237,14 +252,15 @@ function toOutputChange(name: string, raw: RawChange, values: OutputValues): Out
 }
 
 /** An output the plan leaves alone: its name, and unless it is sensitive, what it is and its size. */
-function toUnchangedOutput(name: string, raw: RawChange, values: OutputValues): UnchangedOutput {
+function toUnchangedOutput(name: string, raw: RawChange, values: OutputValues, showSensitive: boolean): UnchangedOutput {
   const sensitive =
     shadowContainsTrue(raw.before_sensitive) ||
     shadowContainsTrue(raw.after_sensitive) ||
     values.planned?.sensitive === true ||
     values.prior?.sensitive === true;
-  if (sensitive) return { name: outputName(name), sensitive: true };
-  const output: UnchangedOutput = { name: outputName(name), sensitive: false };
+  if (sensitive && !showSensitive) return { name: outputName(name), sensitive: true };
+  const output: UnchangedOutput = { name: outputName(name), sensitive };
+  if (sensitive) output.unmasked = true;
   const type = typeText(values.planned?.type, MAX_TYPE_CHARS) ?? typeText(values.prior?.type, MAX_TYPE_CHARS);
   if (type) output.type = type;
   // Nothing to measure in a value that is not known yet, wholly or in part.
@@ -272,7 +288,7 @@ const ACTION_WEIGHT: Record<ChangeAction, number> = {
 function byWeightThenAddress(a: ResourceChange, b: ResourceChange): number {
   const weight = ACTION_WEIGHT[a.action] - ACTION_WEIGHT[b.action];
   if (weight !== 0) return weight;
-  return a.address.localeCompare(b.address);
+  return compareText(a.address, b.address);
 }
 
 export function parsePlan(input: unknown, options: ParseOptions): WorkspaceReport {
@@ -299,13 +315,14 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
   const maxResources = options.maxResources ?? 2000;
   const includeDataSources = options.includeDataSources ?? false;
   const repeatThreshold = normalizeRepeatThreshold(options.repeatThreshold ?? DEFAULT_REPEAT_THRESHOLD);
+  const showSensitive = options.showSensitive === true;
 
   const counts: Counts = emptyCounts();
   const all: ResourceChange[] = [];
   const reads: ResourceChange[] = [];
 
   for (const raw of plan.resource_changes) {
-    const resource = toResourceChange(raw, maxAttrs);
+    const resource = toResourceChange(raw, maxAttrs, showSensitive);
     counts[resource.action] += 1;
     if (resource.action === "no-op") continue;
     // Reading a data source changes nothing, so it never sits among the
@@ -323,7 +340,7 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
   const drift: ResourceChange[] = [];
   if ((options.includeDrift ?? true) && Array.isArray(plan.resource_drift)) {
     for (const raw of plan.resource_drift) {
-      const resource = toResourceChange(raw, maxAttrs);
+      const resource = toResourceChange(raw, maxAttrs, showSensitive);
       if (resource.action === "no-op") continue;
       drift.push(resource);
     }
@@ -345,13 +362,13 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
       const change = (isPlainObject(raw) ? raw : {}) as RawChange;
       const values = { planned: outputValue(planned, name), prior: outputValue(prior, name) };
       if (classifyActions(change.actions).action === "no-op") {
-        unchangedOutputs.push(toUnchangedOutput(name, change, values));
+        unchangedOutputs.push(toUnchangedOutput(name, change, values, showSensitive));
         continue;
       }
-      outputs.push(toOutputChange(name, change, values));
+      outputs.push(toOutputChange(name, change, values, showSensitive));
     }
-    outputs.sort((a, b) => a.name.localeCompare(b.name));
-    unchangedOutputs.sort((a, b) => a.name.localeCompare(b.name));
+    outputs.sort((a, b) => compareText(a.name, b.name));
+    unchangedOutputs.sort((a, b) => compareText(a.name, b.name));
   }
 
   const now = (options.now ?? (() => new Date()))();
@@ -384,6 +401,7 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
   if (includeDataSources) report.dataReadsInMarkdown = true;
   if (options.directory) report.directory = options.directory;
   if (options.workspace) report.workspace = options.workspace;
+  if (showSensitive) report.unmasked = true;
   if (plan.timestamp) report.planTimestamp = plan.timestamp;
   if (all.length > resources.length) {
     report.resourcesTruncated = { shown: resources.length, total: all.length };

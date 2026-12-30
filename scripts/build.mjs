@@ -7,6 +7,7 @@
  * node treat the file as ESM regardless of any package.json next to it.
  */
 import { build } from "esbuild";
+import { buildBrowser } from "./build-browser.mjs";
 import { rm, mkdir, chmod } from "node:fs/promises";
 import { statSync } from "node:fs";
 
@@ -67,3 +68,7 @@ for (const { entry, outdir, name, executable } of TARGETS) {
   const size = (statSync(outfile).size / 1024).toFixed(0);
   console.log(`${outfile.padEnd(28)} ${size} kB`);
 }
+
+// Not committed, unlike the bundles above; built here too, so that a change
+// that ties the renderer to Node fails this build and not a later release.
+await buildBrowser({ minify });

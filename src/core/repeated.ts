@@ -25,7 +25,7 @@
  * `validate.ts` on a model's rebuilt resources, so a model can neither invent a
  * pattern nor hide a row behind one.
  */
-import { createHash } from "node:crypto";
+import { sha256Base64 } from "./hash";
 import type { AttrChange, JsonValue, RepeatedChange, ResourceChange } from "./types";
 
 /** Resources a change has to repeat on, unless configured otherwise. */
@@ -121,7 +121,7 @@ export function patternKey(change: Pick<AttrChange, "path" | "kind" | "before" |
   const after = change.after === undefined ? ABSENT : stableJson(change.after);
   if (before === undefined || after === undefined) return undefined;
   const key = `${JSON.stringify(change.path)}${change.kind}\n${before}\n${after}`;
-  return key.length <= MAX_PLAIN_KEY ? `=${key}` : `#${createHash("sha256").update(key, "utf8").digest("base64")}`;
+  return key.length <= MAX_PLAIN_KEY ? `=${key}` : `#${sha256Base64(key)}`;
 }
 
 /** Resources whose rows can repeat: in-place updates and replacements. */

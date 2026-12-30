@@ -7,6 +7,7 @@
  * report reads it from `configuration.provider_config` in the plan instead of
  * guessing.
  */
+import { compareText } from "./collate";
 import type { JsonValue, ProviderInstance, ProviderSetting } from "./types";
 import { isPlainObject } from "./util";
 
@@ -133,7 +134,7 @@ export function extractProviders(
       module: raw.module_address ?? "",
       settings: Object.entries(raw.expressions ?? {})
         .map(([settingName, value]) => renderSetting(settingName, value))
-        .sort((a, b) => a.name.localeCompare(b.name)),
+        .sort((a, b) => compareText(a.name, b.name)),
       resourceCount: 0,
       changeCount: 0,
       inferred: false,
@@ -198,7 +199,7 @@ export function extractProviders(
   return [...byKey.values()].sort(
     (a, b) =>
       b.changeCount - a.changeCount ||
-      a.module.localeCompare(b.module) ||
-      a.label.localeCompare(b.label),
+      compareText(a.module, b.module) ||
+      compareText(a.label, b.label),
   );
 }

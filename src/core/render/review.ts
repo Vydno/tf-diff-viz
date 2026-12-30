@@ -20,7 +20,7 @@
  * a literal part. The digest lands in a data attribute only; the stylesheet
  * and script, and so the CSP hashes, do not change.
  */
-import { createHash } from "node:crypto";
+import { sha256Hex } from "../hash";
 import type { ReportMeta } from "../types";
 
 /** Shared with the client script, which only ever touches keys under it. */
@@ -37,7 +37,7 @@ const SLUG = /^[A-Za-z0-9._-]{1,100}$/;
 const DIGEST_HEX = 16;
 
 export function digest(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex").slice(0, DIGEST_HEX);
+  return sha256Hex(text).slice(0, DIGEST_HEX);
 }
 
 /**
@@ -59,9 +59,36 @@ export function cardFingerprint(parts: readonly string[]): string {
  * values that may be digested (never a sensitive or unknown one).
  */
 export function valuesDigest(values: readonly unknown[]): string {
-  const hash = createHash("sha256");
-  for (const value of values) hash.update(JSON.stringify(value) ?? "null", "utf8");
-  return hash.digest("hex").slice(0, DIGEST_HEX);
+  return digest(values.map((value) => JSON.stringify(value) ?? "null").join(""));
+}
+
+/**
+ * The marks and the key of one workspace's section, handed out while it is
+ * drawn. A page that shows sensitive values takes no digest of its own: it is
+ * given the ids of the masked page of the same plan (`from`), so nothing the
+ * reader's browser stores can be used to check a guess at a secret. A card the
+ * masked page does not have is an error, never a digest of what is drawn here.
+ */
+export class ReviewIds {
+  private readonly marks = new Map<string, string>();
+  private storageKey: string | undefined;
+
+  constructor(private readonly from?: ReviewIds) {}
+
+  /** The mark of the card at `anchor`, an id no other card of the page has. */
+  mark(anchor: string, take: () => string): string {
+    const mark = this.from ? this.from.marks.get(anchor) : take();
+    if (mark === undefined) throw new Error("A card of the unmasked report is not in the masked one.");
+    this.marks.set(anchor, mark);
+    return mark;
+  }
+
+  key(take: () => string): string {
+    const key = this.from ? this.from.storageKey : take();
+    if (key === undefined) throw new Error("A workspace of the unmasked report has no review key in the masked one.");
+    this.storageKey = key;
+    return key;
+  }
 }
 
 /**

@@ -105,6 +105,14 @@ writeFileSync(
   renderHtml({ ...report, workspaces: [cut], counts: cut.counts }, { title: "Terraform plan", version: "v1.0.0", theme: parseSkin(process.env["THEME"]) }),
 );
 
+// A plan parsed with its sensitive values shown (`showSensitive`), so
+// browser-check sees the banner and the marks in every skin.
+const shown = parsePlan(load("plan-sensitive.json"), { label: "prod", directory: "envs/prod", showSensitive: true });
+writeFileSync(
+  ".preview/unmasked.html",
+  renderHtml({ ...report, workspaces: [shown], counts: shown.counts }, { title: "Terraform plan", version: "v1.0.0", theme: parseSkin(process.env["THEME"]) }),
+);
+
 // What a value's Copy button must give back: the string as the plan has it,
 // the after side when there is one. browser-check compares the clipboard
 // with this, keyed by workspace, address and attribute path.

@@ -11,10 +11,11 @@ import {
   type ResourceChange,
   type WorkspaceReport,
 } from "../types";
-import { createHash } from "node:crypto";
-import { cardFingerprint, reviewKey } from "./review";
+import { sha256Base64 } from "../hash";
+import { ReviewIds, cardFingerprint, reviewKey } from "./review";
 import { DEFAULT_SKIN, SKINS, SKIN_LABELS, type Skin } from "./skins";
 import { escapeHtml, safeHttpUrl, truncate } from "../util";
+import { maskReport } from "../mask";
 import { matchRepeated, type RepeatMatch } from "../repeated";
 import { ACTION_GLYPH, ACTION_TITLE, ACTION_VERB, formatValue } from "./format";
 import { renderCardBody } from "./card";
@@ -22,7 +23,7 @@ import { driftPageBudget, renderDriftPanels } from "./drift";
 import { moduleCount, modulesPageBudget, renderModulesPanels } from "./modules";
 import { type Budget, pageBudget } from "./longvalue";
 import { type OutputEntry, type OutputsBudget, layoutOutputs, outputsPageBudget, renderOutputsPanel } from "./outputs";
-import { INLINE_VALUE_BUDGET, attrLine, renderAddress, renderAttrRow, renderChips, sr } from "./rows";
+import { INLINE_VALUE_BUDGET, SENSITIVE_MARK, attrLine, renderAddress, renderAttrRow, renderChips, sr } from "./rows";
 import { changeSentence } from "./markdown";
 import { CLIENT_SCRIPT, CLIENT_SCRIPT_MODULES } from "./client";
 import {
@@ -38,7 +39,7 @@ import {
   type Tally,
   type TypeGroup,
 } from "./groups";
-import { MODULES_STYLESHEET, STYLESHEET } from "./theme";
+import { MODULES_STYLESHEET, STYLESHEET, UNMASKED_STYLESHEET } from "./theme";
 
 export interface HtmlOptions {
   /** Document title; defaults to "Terraform plan". */
@@ -64,6 +65,16 @@ const FAVICON = encodeURIComponent(
 
 const e = escapeHtml;
 
+/**
+ * What a report drawn with sensitive values shown says before anything else:
+ * a row of the top bar, which stays in view while the page scrolls, saying
+ * what it holds, how each such value is marked and who may read it.
+ */
+const UNMASKED_BANNER =
+  `<div class="unmasked" role="note"><strong>This report shows sensitive values unmasked.</strong> ` +
+  `Values terraform marked sensitive are shown as they are, each marked ${SENSITIVE_MARK}. ` +
+  `Keep it where only the people allowed to see those secrets can open it: never in a workflow artifact, a pull request or public hosting.</div>`;
+
 /* ------------------------------------------------------------------ *
  * resources
  * ------------------------------------------------------------------ */
@@ -73,7 +84,9 @@ function searchIndex(res: ResourceChange): string {
   const parts: string[] = [res.address, res.type, res.name, res.module, res.provider, res.action];
   for (const attr of res.attrs.slice(0, 80)) {
     parts.push(attr.path);
-    for (const value of [attr.before, attr.after]) {
+    // A sensitive value an unmasked report shows is drawn in its row only,
+    // never copied into an attribute.
+    for (const value of [attr.beforeSensitive ? undefined : attr.before, attr.afterSensitive ? undefined : attr.after]) {
       if (typeof value === "string" && value.length <= 60) parts.push(value);
       else if (typeof value === "number" || typeof value === "boolean") parts.push(String(value));
     }
@@ -153,7 +166,8 @@ function renderReviewBox(res: ResourceChange): string {
  * folding and one line stands in for them while folding is on; the markup is
  * the same either way. A replace never folds a row.
  *
- * `review` (Changes only) adds the Reviewed checkbox.
+ * `review` (Changes only) adds the Reviewed checkbox, and hands out the
+ * card's mark.
  *
  * `page` is the page's budget for long values, which the cards draw from in
  * document order.
@@ -164,7 +178,7 @@ function renderResource(
   open: boolean,
   kind = false,
   repeats?: readonly number[],
-  review = false,
+  review?: ReviewIds,
   page?: Budget,
 ): string {
   const flags: string[] = [];
@@ -204,8 +218,9 @@ function renderResource(
     page,
   );
   const body = `<div class="res-body cb">${card.html}</div>`;
-  const fingerprint = review ? cardFingerprint([res.address, res.action, flags.join(""), ...card.fingerprint]) : "";
-  const rv = review ? ` data-rv="${e(fingerprint)}"` : "";
+  const rv = review
+    ? ` data-rv="${e(review.mark(anchor, () => cardFingerprint([res.address, res.action, flags.join(""), ...card.fingerprint])))}"`
+    : "";
 
   return [
     `<details class="res res-${res.action}" id="${e(anchor)}" data-action="${e(res.action)}" data-search="${e(searchIndex(res))}"` +
@@ -425,9 +440,9 @@ function renderModuleToggle(name: string): string {
   );
 }
 
-function renderTypeGroup(group: TypeGroup, repeat: RepeatMatch, page: Budget): string {
+function renderTypeGroup(group: TypeGroup, repeat: RepeatMatch, page: Budget, review: ReviewIds): string {
   const cards = group.members
-    .map((p) => renderResource(p.res, p.anchor, p.open, false, repeat.rows[p.index], true, page))
+    .map((p) => renderResource(p.res, p.anchor, p.open, false, repeat.rows[p.index], review, page))
     .join("");
   const typeHint = group.typeHint === undefined ? "" : ` data-type-hint="${e(group.typeHint)}"`;
   return [
@@ -438,11 +453,11 @@ function renderTypeGroup(group: TypeGroup, repeat: RepeatMatch, page: Budget): s
   ].join("");
 }
 
-function renderModuleGroup(group: ModuleGroup, repeat: RepeatMatch, page: Budget): string {
+function renderModuleGroup(group: ModuleGroup, repeat: RepeatMatch, page: Budget, review: ReviewIds): string {
   return [
     `<details class="grp grp-mod" id="${e(group.id)}"${group.open ? " open" : ""}>`,
     renderGroupSummary(moduleTitle(group.module), group.size, group.tally, "", true),
-    `<div class="grp-body">${group.types.map((type) => renderTypeGroup(type, repeat, page)).join("")}</div>`,
+    `<div class="grp-body">${group.types.map((type) => renderTypeGroup(type, repeat, page, review)).join("")}</div>`,
     `</details>`,
   ].join("");
 }
@@ -451,7 +466,7 @@ function renderModuleGroup(group: ModuleGroup, repeat: RepeatMatch, page: Budget
 function renderModuleGroups(placed: readonly Placed[], page: Budget): string {
   return groupByModule(placed.map((p) => ({ module: p.res.module, p })))
     .map(([moduleName, members]) => {
-      const cards = members.map(({ p }) => renderResource(p.res, p.anchor, p.open, true, undefined, false, page)).join("");
+      const cards = members.map(({ p }) => renderResource(p.res, p.anchor, p.open, true, undefined, undefined, page)).join("");
       return `<div class="module" data-module="${e(moduleName)}"><h3>${e(moduleTitle(moduleName))}</h3>${cards}</div>`;
     })
     .join("");
@@ -463,7 +478,7 @@ function listText(items: readonly string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout, page: Budget): string {
+function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout, page: Budget, review: ReviewIds): string {
   if (totalChanges(ws.counts) === 0 && ws.resources.length === 0) {
     // Changes is the tab a workspace opens on, so name what the other tabs
     // hold rather than suggest the plan does nothing at all.
@@ -485,7 +500,7 @@ function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout, page: 
   return (
     renderToolbar(layout.repeat.patterns.length > 0) +
     renderRepeatedCard(ws, layout.repeat) +
-    `<div class="tree">${layout.groups.map((group) => renderModuleGroup(group, layout.repeat, page)).join("")}</div>` +
+    `<div class="tree">${layout.groups.map((group) => renderModuleGroup(group, layout.repeat, page, review)).join("")}</div>` +
     `<div class="no-results">No resources match the current filter.</div>` +
     // Shown instead when cards do match, but Hide reviewed hides every one.
     `<div class="rv-empty rv-ui" hidden>Every resource that matches is reviewed and hidden. ` +
@@ -908,6 +923,7 @@ function renderWorkspace(
   outputsBudget: OutputsBudget,
   driftPanel: string,
   modulesPanel: string,
+  review: ReviewIds,
 ): string {
   const sub: string[] = [];
   if (ws.directory) sub.push(`<span>dir <code>${e(ws.directory)}</code></span>`);
@@ -929,7 +945,7 @@ function renderWorkspace(
   }
 
   const sections: Record<SectionTab, { count: number; render: () => string }> = {
-    changes: { count: totalChanges(ws.counts), render: () => renderChangesPanel(ws, layout, page) },
+    changes: { count: totalChanges(ws.counts), render: () => renderChangesPanel(ws, layout, page, review) },
     // Counts changed outputs only, as every other count of outputs does; the
     // tab shows unchanged ones too, but only beside a change.
     outputs: { count: ws.outputs.length, render: () => renderOutputsPanel(ws, outputs, outputsBudget) },
@@ -977,9 +993,10 @@ function renderWorkspace(
     .join("");
 
   // Only Changes cards are reviewed. The key's digest fallback reads the
-  // panel as rendered, so it changes whenever what a reader sees does.
+  // panel as rendered, masked, so it changes whenever what a reader sees does,
+  // but for a secret.
   const reviewable = layout.changes.length > 0;
-  const key = reviewable ? ` data-rv-key="${e(reviewKey(meta, ws.slug, () => changes))}"` : "";
+  const key = reviewable ? ` data-rv-key="${e(review.key(() => reviewKey(meta, ws.slug, () => changes)))}"` : "";
   const risky = layout.changes.filter((p) => isDestructive(p.res.action)).length;
 
   return [
@@ -1158,8 +1175,15 @@ function renderKeys(changes: boolean, outputs: boolean, drift: boolean): string 
   ].join("");
 }
 
-function cspHash(content: string): string {
-  return `'sha256-${createHash("sha256").update(content, "utf8").digest("base64")}'`;
+/** The CSP sources that name one page's stylesheet and script. */
+interface PageSources {
+  script: string;
+  style: string;
+}
+
+function pageSources(script: string, style: string): PageSources {
+  const source = (content: string) => `'sha256-${sha256Base64(content)}'`;
+  return { script: source(script), style: source(style) };
 }
 
 /**
@@ -1168,37 +1192,64 @@ function cspHash(content: string): string {
  * inline code, no forms, no framing of other documents. Even if some plan value
  * slipped past escaping, the browser would refuse to run it.
  */
-function contentSecurityPolicy(script: string, style: string): string {
+function contentSecurityPolicy({ script, style }: PageSources): string {
   return [
     "default-src 'none'",
-    `script-src ${cspHash(script)}`,
-    `style-src ${cspHash(style)}`,
+    `script-src ${script}`,
+    `style-src ${style}`,
     "img-src data:",
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");
 }
 
-const CONTENT_SECURITY_POLICY = contentSecurityPolicy(CLIENT_SCRIPT, STYLESHEET);
+const PLAIN_SOURCES = pageSources(CLIENT_SCRIPT, STYLESHEET);
+const CONTENT_SECURITY_POLICY = contentSecurityPolicy(PLAIN_SOURCES);
 
 /**
  * A report with a Modules tab carries that tab's rules and script as well;
  * one without carries neither. Still one stylesheet and one script.
  */
 const MODULES_STYLE = STYLESHEET + MODULES_STYLESHEET;
-const MODULES_CSP = contentSecurityPolicy(CLIENT_SCRIPT_MODULES, MODULES_STYLE);
+const MODULES_SOURCES = pageSources(CLIENT_SCRIPT_MODULES, MODULES_STYLE);
+const MODULES_CSP = contentSecurityPolicy(MODULES_SOURCES);
 
-export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): string {
-  const title = options.title ?? "Terraform plan";
-  const multi = report.workspaces.length > 1;
-  const skin = options.theme ?? DEFAULT_SKIN;
+/**
+ * What a page that shows a report in a frame has to allow in its own policy,
+ * which such a frame inherits: the stylesheets and scripts of every report
+ * this build draws, without and with a Modules tab.
+ */
+export function cspSources(): { style: string[]; script: string[] } {
+  const pages = [PLAIN_SOURCES, MODULES_SOURCES];
+  return { style: pages.map((page) => page.style), script: pages.map((page) => page.script) };
+}
+
+/**
+ * A report drawn with sensitive values shown carries the rules of its banner
+ * and marks as well, with or without a Modules tab; any other report's
+ * stylesheet, and so its policy, stays as it was.
+ */
+const UNMASKED_STYLE = STYLESHEET + UNMASKED_STYLESHEET;
+const UNMASKED_CSP = contentSecurityPolicy(pageSources(CLIENT_SCRIPT, UNMASKED_STYLE));
+const MODULES_UNMASKED_STYLE = MODULES_STYLE + UNMASKED_STYLESHEET;
+const MODULES_UNMASKED_CSP = contentSecurityPolicy(pageSources(CLIENT_SCRIPT_MODULES, MODULES_UNMASKED_STYLE));
+
+/** The workspaces of a page as drawn, and what the page around them needs to know. */
+interface DrawnWorkspaces {
+  html: string;
+  layouts: WorkspaceLayout[];
+  /** Per workspace, for the unmasked page of the same plan to take over. */
+  review: ReviewIds[];
+  anyModules: boolean;
+  anyOutputs: boolean;
+}
+
+/** `masked` is the same report drawn masked, for one that shows sensitive values. */
+function drawWorkspaces(report: AggregateReport, masked?: DrawnWorkspaces): DrawnWorkspaces {
   const taken = reserveIds(report.workspaces);
   const layouts = layoutWorkspaces(report.workspaces, taken);
   // After every card and group of every workspace: no output can take their ids.
   const outputs = report.workspaces.map((ws) => layoutOutputs(ws, taken));
-  const skinOptions = SKINS.map(
-    (name) => `<option value="${e(name)}"${name === skin ? " selected" : ""}>${e(SKIN_LABELS[name])}</option>`,
-  ).join("");
   // Every workspace's long values draw from one budget, in document order.
   // The Outputs panels draw from one of their own, so no output can take a
   // line diff from a resource in a later workspace; each panel is sure of its
@@ -1218,17 +1269,39 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
   const modulesHtml = renderModulesPanels(modulesOf, modulesPageBudget(modulesOf.length));
   const modulesPanels = report.workspaces.map(() => "");
   modulesOf.forEach((m, k) => (modulesPanels[m.i] = modulesHtml[k]!));
-  const anyModules = modulesPanels.some((panel) => panel !== "");
+  const review = report.workspaces.map((_, i) => new ReviewIds(masked?.review[i]));
+  const html = report.workspaces
+    .map((ws, i) => renderWorkspace(ws, layouts[i]!, outputs[i]!, report.meta ?? {}, page, outputsBudget, driftPanels[i]!, modulesPanels[i]!, review[i]!))
+    .join("");
+  return { html, layouts, review, anyModules: modulesPanels.some((panel) => panel !== ""), anyOutputs: outputPanels > 0 };
+}
+
+export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): string {
+  const title = options.title ?? "Terraform plan";
+  const multi = report.workspaces.length > 1;
+  const skin = options.theme ?? DEFAULT_SKIN;
+  const skinOptions = SKINS.map(
+    (name) => `<option value="${e(name)}"${name === skin ? " selected" : ""}>${e(SKIN_LABELS[name])}</option>`,
+  ).join("");
+  // Parsed with sensitive values kept (`show-sensitive`): the page says so
+  // in its top bar and its footer, and marks its root for anything that reads it.
+  const unmasked = report.workspaces.some((ws) => ws.unmasked === true);
+  // Such a page is drawn twice. The first drawing is the masked page's, by the
+  // same code, and every digest is taken there; only its marks and keys are
+  // kept. The second one supplies the values and takes no digest at all.
+  const drawn = drawWorkspaces(report, unmasked ? drawWorkspaces(maskReport(report)) : undefined);
+  const { layouts, anyModules, anyOutputs } = drawn;
   const anyChanges = layouts.some((layout) => layout.changes.length > 0);
-  const anyOutputs = outputPanels > 0;
   const anyDrift = layouts.some((layout) => layout.drift.length > 0);
+  const style = anyModules ? (unmasked ? MODULES_UNMASKED_STYLE : MODULES_STYLE) : unmasked ? UNMASKED_STYLE : STYLESHEET;
+  const policy = anyModules ? (unmasked ? MODULES_UNMASKED_CSP : MODULES_CSP) : unmasked ? UNMASKED_CSP : CONTENT_SECURITY_POLICY;
 
   return [
     `<!doctype html>`,
-    `<html lang="en" data-theme="light" data-skin="${e(skin)}">`,
+    `<html lang="en" data-theme="light" data-skin="${e(skin)}"${unmasked ? ` data-sensitive="unmasked"` : ""}>`,
     `<head>`,
     `<meta charset="utf-8">`,
-    `<meta http-equiv="Content-Security-Policy" content="${e(anyModules ? MODULES_CSP : CONTENT_SECURITY_POLICY)}">`,
+    `<meta http-equiv="Content-Security-Policy" content="${e(policy)}">`,
     `<meta name="referrer" content="no-referrer">`,
     `<meta name="viewport" content="width=device-width, initial-scale=1">`,
     `<meta name="robots" content="noindex, nofollow">`,
@@ -1236,7 +1309,7 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     // Inline favicon: reports are often opened from disk or a bare bucket,
     // where a /favicon.ico request would just 404 in the console.
     `<link rel="icon" href="data:image/svg+xml,${FAVICON}">`,
-    `<style>${anyModules ? MODULES_STYLE : STYLESHEET}</style>`,
+    `<style>${style}</style>`,
     `</head>`,
     `<body>`,
     // Before the sidebar, which can hold thousands of tab stops.
@@ -1248,15 +1321,16 @@ export function renderHtml(report: AggregateReport, options: HtmlOptions = {}): 
     `<div class="controls">`,
     `<select class="icon-btn" id="skin-select" aria-label="Colour theme">${skinOptions}</select>`,
     `<button type="button" class="icon-btn" id="theme-toggle">☾ Dark</button>`,
-    `</div>`,
+    // Joined onto the line before, so a masked report stays byte for byte what it was.
+    `</div>${unmasked ? `\n${UNMASKED_BANNER}` : ""}`,
     `</header>`,
     `<div class="app">`,
     renderSidebar(report.workspaces, layouts),
     `<main id="${MAIN_ID}" tabindex="-1">${multi ? renderWorkspacePicker(report.workspaces) : ""}` +
-      `${report.workspaces.map((ws, i) => renderWorkspace(ws, layouts[i]!, outputs[i]!, report.meta ?? {}, page, outputsBudget, driftPanels[i]!, modulesPanels[i]!)).join("")}` +
+      drawn.html +
       `${anyChanges || anyOutputs || anyDrift ? renderKeys(anyChanges, anyOutputs, anyDrift) : ""}</main>`,
     `</div>`,
-    `<footer>Generated by <strong>tf-diff-viz</strong>${options.version ? ` ${e(options.version)}` : ""} · ${e(report.generatedAt)} · sensitive values are redacted before this file is written.</footer>`,
+    `<footer>Generated by <strong>tf-diff-viz</strong>${options.version ? ` ${e(options.version)}` : ""} · ${e(report.generatedAt)} · ${unmasked ? "sensitive values are shown unmasked in this file." : "sensitive values are redacted before this file is written."}</footer>`,
     `<script>${anyModules ? CLIENT_SCRIPT_MODULES : CLIENT_SCRIPT}</script>`,
     `</body>`,
     `</html>`,
