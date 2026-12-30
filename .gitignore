@@ -14,6 +14,11 @@ coverage/
 # Never commit a real plan
 *.tfplan
 *.tfplan.json
+
+# Left by running terraform inside examples/plans/
+.terraform/
+*.tfstate
+*.tfstate.*
 tf-diff-viz-report/
 tf-diff-viz-reports/
 tf-diff-viz-site/

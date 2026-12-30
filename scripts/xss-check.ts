@@ -5,16 +5,24 @@
  *
  * The plan goes through the real pipeline: `parsePlan` for the report action
  * and CLI, and `sanitizeWorkspaceReport` for a model read back from an
- * artifact by the aggregate action. Run with `npm run xss-check`.
+ * artifact by the aggregate action. The browser bundle then draws the same
+ * plan, and its page has to pass the same checks and be the CLI's. Run with
+ * `npm run xss-check`, after `npm run build`: the CLI is the one in bin/.
  */
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type * as Browser from "../src/browser/main";
 import { parsePlan } from "../src/core/parse";
 import { renderHtml } from "../src/core/render/html";
 import { CLIENT_SCRIPT, CLIENT_SCRIPT_MODULES } from "../src/core/render/client";
-import { MODULES_STYLESHEET, STYLESHEET } from "../src/core/render/theme";
+import { MODULES_STYLESHEET, STYLESHEET, UNMASKED_STYLESHEET } from "../src/core/render/theme";
 import { sanitizeWorkspaceReport } from "../src/core/validate";
 import { parseManifest } from "../src/core/modules";
-import { addCounts, emptyCounts, type AggregateReport, type ReportMeta } from "../src/core/types";
+import { addCounts, emptyCounts, type AggregateReport, type ReportMeta, type WorkspaceReport } from "../src/core/types";
 
 /** Each one breaks out of a different context: text, attribute, raw text element, URL, template. */
 const BREAKERS = [
@@ -329,10 +337,10 @@ function plan(): unknown {
  * at most 256 characters, so it gets the short one. The registry module has a
  * major version change, so the banner and its registry link are drawn too.
  */
-function modulesFiles(): { manifest: ReturnType<typeof parseManifest>; base: ReturnType<typeof parseManifest> } {
-  const file = (entries: object[]) => parseManifest(JSON.stringify({ Modules: entries }), "modules.json");
+function modulesFiles(): { modules: string; baseModules: string } {
+  const file = (entries: object[]) => JSON.stringify({ Modules: entries });
   return {
-    manifest: file([
+    modules: file([
       { Key: "", Source: "", Dir: "." },
       // The call's source is the one shown, so this Source is only compared with the base's.
       { Key: "hostile", Source: "./hostile", Version: short("module.version"), Dir: NEVER_SHOWN },
@@ -343,7 +351,7 @@ function modulesFiles(): { manifest: ReturnType<typeof parseManifest>; base: Ret
       { Key: `test.${NEVER_SHOWN}`, Source: NEVER_SHOWN, Version: "1.0.0", Dir: NEVER_SHOWN },
       { Key: NEVER_SHOWN, Source: NEVER_SHOWN, Dir: NEVER_SHOWN },
     ]),
-    base: file([
+    baseModules: file([
       { Key: "hostile", Source: hostile("module.base-source"), Version: short("module.base-version") },
       { Key: "consul", Source: "registry.terraform.io/hashicorp/consul/aws", Version: "1.0.0" },
       { Key: "git", Source: `git::https://example.com/x.git?ref=${short("module.base-ref")}` },
@@ -369,6 +377,7 @@ function meta(prefix: string): ReportMeta {
 
 function buildReport(): { report: AggregateReport; title: string; version: string } {
   // The report action and the CLI: the parsed plan is rendered as is.
+  const files = modulesFiles();
   const direct = parsePlan(plan(), {
     label: hostile("label"),
     slug: hostile("slug"),
@@ -376,7 +385,7 @@ function buildReport(): { report: AggregateReport; title: string; version: strin
     workspace: hostile("workspace"),
     meta: meta("meta"),
     includeDataSources: true,
-    modules: modulesFiles(),
+    modules: { manifest: parseManifest(files.modules, "modules.json"), base: parseManifest(files.baseModules, "modules.json") },
   });
 
   // The aggregate action: a model read back from an artifact the pull request
@@ -472,11 +481,14 @@ function check(html: string): { failures: string[]; tags: number; attributes: nu
   const style = between(html, "<style>", "</style>");
   const script = between(html, "<script>", "</script>");
   if (!csp) failures.push("no Content-Security-Policy meta tag");
-  // A report with a Modules tab adds that tab's rules and script, and only then.
+  // A report with a Modules tab adds that tab's rules and script, and only then;
+  // one drawn with sensitive values shown adds the rules for its marks, and only then.
   const modules = html.includes('data-tab="modules"');
-  const stylesheet = modules ? STYLESHEET + MODULES_STYLESHEET : STYLESHEET;
+  const unmasked = /^<!doctype html>\n?<html [^>]*\bdata-sensitive="unmasked"/.test(html);
+  const stylesheet = (modules ? STYLESHEET + MODULES_STYLESHEET : STYLESHEET) + (unmasked ? UNMASKED_STYLESHEET : "");
+  const sheetName = (modules ? "STYLESHEET + MODULES_STYLESHEET" : "STYLESHEET") + (unmasked ? " + UNMASKED_STYLESHEET" : "");
   const clientScript = modules ? CLIENT_SCRIPT_MODULES : CLIENT_SCRIPT;
-  if (!style || style.body !== stylesheet) failures.push(`the <style> element does not hold exactly ${modules ? "STYLESHEET + MODULES_STYLESHEET" : "STYLESHEET"}`);
+  if (!style || style.body !== stylesheet) failures.push(`the <style> element does not hold exactly ${sheetName}`);
   if (!script || script.body !== clientScript) failures.push(`the <script> element does not hold exactly ${modules ? "CLIENT_SCRIPT_MODULES" : "CLIENT_SCRIPT"}`);
   if (csp && style && !csp.includes(`style-src ${sha256(style.body)}`)) failures.push("style-src hash does not match the <style> element");
   if (csp && script && !csp.includes(`script-src ${sha256(script.body)}`)) failures.push("script-src hash does not match the <script> element");
@@ -560,6 +572,115 @@ function budgetReport(): AggregateReport {
   return { schema: ws.schema, generatedAt: "2026-01-01T00:00:00Z", workspaces: [ws], counts: ws.counts, meta: {} };
 }
 
+/**
+ * A third page, drawn with `showSensitive`: hostile values sit where terraform
+ * marked them sensitive, in a resource, a nested map and list, a replaced
+ * attribute, drift, and outputs of every shape, short and too long for a row,
+ * so they are rendered as values rather than as the placeholder. Alongside it, the two models that may leave the runner: the
+ * same plan parsed masked, which is what the report action writes, and the
+ * unmasked one read back as a file, which the rebuild must strip.
+ */
+function sensitiveReport(): { report: AggregateReport; masked: WorkspaceReport; rebuilt: unknown } {
+  const resource = (name: string, actions: string[], change: Record<string, unknown>) => ({
+    address: `aws_db_instance.${name}`,
+    mode: "managed",
+    type: "aws_db_instance",
+    name,
+    provider_name: "registry.terraform.io/hashicorp/aws",
+    change: { actions, after_unknown: {}, replace_paths: [], ...change },
+  });
+  const plan = {
+    format_version: "1.2",
+    terraform_version: "1.9.8",
+    resource_changes: [
+      resource("update", ["update"], {
+        before: { password: short("sens.before"), tags: { k: "old" }, list: ["old"] },
+        after: { password: short("sens.after"), tags: { k: hostile("sens.map") }, list: [hostile("sens.list")] },
+        before_sensitive: { password: true, tags: { k: true }, list: [true] },
+        after_sensitive: { password: true, tags: { k: true }, list: [true] },
+      }),
+      resource("create", ["create"], {
+        before: null,
+        after: { password: hostile("sens.create") },
+        before_sensitive: false,
+        after_sensitive: { password: true },
+      }),
+      resource("replace", ["delete", "create"], {
+        before: { key: hostile("sens.replace-old") },
+        after: { key: short("sens.replace-new") },
+        before_sensitive: { key: true },
+        after_sensitive: { key: true },
+        replace_paths: [["key"]],
+      }),
+      // A whole object marked at once, holding a value long enough to be a block.
+      resource("block", ["update"], {
+        before: { config: { script: "echo old" } },
+        after: { config: { script: `${hostile("sens.block")}\n${"line\n".repeat(4)}` } },
+        before_sensitive: { config: true },
+        after_sensitive: { config: true },
+      }),
+      // Drawn as long values: a line diff of text and one of JSON, and a value
+      // of one line, too long for a row, whose sides differ at the end.
+      resource("long", ["update"], {
+        before: {
+          pem: `begin\n${hostile("sens.line-removed")}\nend`,
+          json: JSON.stringify({ [short("sens.json-key")]: hostile("sens.json-before"), pad: "x".repeat(200) }),
+          line: `${"x".repeat(900)}${hostile("sens.long-before")}`,
+        },
+        after: {
+          pem: `begin\n${hostile("sens.line-added")}\nend\n${Array.from({ length: 30 }, (_, i) => (i === 29 ? hostile("sens.line-last") : "same")).join("\n")}`,
+          json: JSON.stringify({ [short("sens.json-key")]: hostile("sens.json-after"), pad: "x".repeat(200) }),
+          line: `${"x".repeat(900)}${hostile("sens.long-after")}`,
+        },
+        before_sensitive: { pem: true, json: true, line: true },
+        after_sensitive: { pem: true, json: true, line: true },
+      }),
+    ],
+    resource_drift: [
+      resource("update", ["update"], {
+        before: { password: hostile("sens.drift-before"), tags: { k: short("sens.drift-map-before") }, key: `a\n${hostile("sens.drift-line-before")}` },
+        after: { password: hostile("sens.drift-after"), tags: { k: short("sens.drift-map-after") }, key: `a\n${hostile("sens.drift-line-after")}` },
+        before_sensitive: { password: true, tags: { k: true }, key: true },
+        after_sensitive: { password: true, tags: { k: true }, key: true },
+      }),
+    ],
+    output_changes: {
+      object: {
+        actions: ["update"],
+        before: { [short("sens.output-key")]: hostile("sens.output-key-before"), text: `a\n${hostile("sens.output-line-before")}` },
+        after: { [short("sens.output-key")]: hostile("sens.output-key-after"), text: `a\n${hostile("sens.output-line-after")}` },
+        after_unknown: false,
+        before_sensitive: { text: true },
+        after_sensitive: { text: true },
+      },
+      list: {
+        actions: ["create"],
+        before: null,
+        after: [hostile("sens.output-item"), `${"x".repeat(900)}${hostile("sens.output-long")}`],
+        after_unknown: false,
+        before_sensitive: false,
+        after_sensitive: true,
+      },
+      // Quoted in the table's summary.
+      quoted: { actions: ["update"], before: short("s.sum-b"), after: short("s.sum-a"), after_unknown: false, before_sensitive: true, after_sensitive: true },
+      secret: {
+        actions: ["update"],
+        before: short("sens.output-before"),
+        after: hostile("sens.output-after"),
+        after_unknown: false,
+        before_sensitive: true,
+        after_sensitive: true,
+      },
+    },
+  };
+  const ws = parsePlan(plan, { label: "unmasked", showSensitive: true });
+  return {
+    report: { schema: ws.schema, generatedAt: "2026-01-01T00:00:00Z", workspaces: [ws], counts: ws.counts, meta: {} },
+    masked: parsePlan(plan, { label: "unmasked" }),
+    rebuilt: sanitizeWorkspaceReport(JSON.parse(JSON.stringify(ws))),
+  };
+}
+
 /* ------------------------------------------------------------------ *
  * main
  * ------------------------------------------------------------------ */
@@ -570,7 +691,42 @@ const { failures, tags, attributes } = check(html);
 const budgetHtml = renderHtml(budgetReport(), { title, version });
 const budgetChecked = check(budgetHtml);
 failures.push(...budgetChecked.failures.map((f) => `budget page: ${f}`));
-const pages = [html, budgetHtml];
+const sensitive = sensitiveReport();
+const sensitiveHtml = renderHtml(sensitive.report, { title, version });
+const sensitiveChecked = check(sensitiveHtml);
+failures.push(...sensitiveChecked.failures.map((f) => `unmasked page: ${f}`));
+if (!sensitiveHtml.includes('data-sensitive="unmasked"')) failures.push("the unmasked page does not say it is unmasked");
+if (html.includes("data-sensitive") || budgetHtml.includes("data-sensitive")) failures.push("a masked page says it is unmasked");
+// Each surface where it is drawn, not just on the page.
+const inSensitive = (s: string, needle: string, times = 1) => {
+  if (sensitiveHtml.split(needle).length - 1 < times) failures.push(`surface "${s}" never reached ${JSON.stringify(needle.slice(0, 60))} on the unmasked page`);
+};
+inSensitive("sens.line-removed", `<li class="ld" data-o="2">XSS[sens.line-removed]`);
+inSensitive("sens.line-added", `<li class="la" data-n="2">XSS[sens.line-added]`);
+inSensitive("sens.json-key", `<pre class="lv-orig">\n{&quot;XSS[sens.json-key]`);
+inSensitive("sens.long-before", `${"x".repeat(900)}XSS[sens.long-before]`);
+inSensitive("sens.long-after", `${"x".repeat(900)}XSS[sens.long-after]`);
+inSensitive("sens.output-key", `<span class="dl-p">[&quot;XSS[sens.output-key]`);
+inSensitive("s.sum-b", `<td class="or-sum">&quot;XSS[s.sum-b]`);
+const sensitiveDrift = /<div class="tabpanel" role="tabpanel" id="[^"]*--panel-drift"[\s\S]*?(?=<div class="tabpanel"|<\/section><section class="ws"|<details class="keys)/.exec(sensitiveHtml)?.[0] ?? "";
+for (const s of [...surfaces].filter((x) => x.startsWith("sens.drift-"))) {
+  if (!sensitiveDrift.includes(`XSS[${s}]`)) failures.push(`surface "${s}" never reached the Drift tab of the unmasked page`);
+}
+// Every value on this page is sensitive: none may be offered to the clipboard,
+// every row is marked, and the review ids are those of the masked page.
+if (sensitiveHtml.replace(CLIENT_SCRIPT, "").replace(STYLESHEET, "").includes("js-lv-copy")) failures.push("the unmasked page has a Copy button on a sensitive value");
+const reviewIds = (page: string) => [...page.matchAll(/ data-rv(?:-key)?="[^"]*"/g)].map((m) => m[0]).join();
+const maskedPage = renderHtml({ ...sensitive.report, workspaces: [sensitive.masked] }, { title, version });
+if (reviewIds(sensitiveHtml) !== reviewIds(maskedPage)) failures.push("the review ids of the unmasked page are not those of the masked one");
+// A model is what travels by artifact: neither may carry the values the page shows.
+const maskedModel = JSON.stringify(sensitive.masked);
+const rebuiltModel = JSON.stringify(sensitive.rebuilt);
+if (rebuiltModel.includes('"unmasked":')) failures.push("a model rebuilt from an unmasked one still says it is unmasked");
+for (const s of [...surfaces].filter((s) => s.startsWith("sens.") || s.startsWith("s.sum-"))) {
+  if (maskedModel.includes(`XSS[${s}]`)) failures.push(`surface "${s}" is in the masked model of the unmasked page`);
+  if (rebuiltModel.includes(`XSS[${s}]`)) failures.push(`surface "${s}" survives the rebuild of an unmasked model`);
+}
+const pages = [html, budgetHtml, sensitiveHtml];
 
 // A check that never saw the payload proves nothing: every surface that is
 // rendered at all must have reached the page, escaped.
@@ -686,6 +842,29 @@ if (linked === undefined || unescape(linked).length !== 256 || !linked.endsWith(
 const keyed = /<span class="dl-p">(\[&quot;XSS\[output\.key\][^<]*)<\/span>/.exec(html)?.[1];
 if (keyed === undefined || unescape(keyed).length !== 200 || !keyed.endsWith("…")) failures.push(`output.key is not cut to 200 characters: ${keyed?.length}`);
 
+// The browser bundle: the page a visitor's pasted plan becomes.
+const browserChecked = await (async () => {
+  const { renderPlan } = (await import(pathToFileURL(resolve(".preview/tf-diff-viz-browser.mjs")).href)) as typeof Browser;
+  const dir = mkdtempSync(join(tmpdir(), "tf-diff-viz-xss-"));
+  try {
+    const text = JSON.stringify(plan());
+    const { modules, baseModules } = modulesFiles();
+    const file = (name: string, content: string) => (writeFileSync(join(dir, name), content), join(dir, name));
+    const out = join(dir, "cli.html");
+    const flags = ["--modules", file("modules.json", modules), "--base-modules", file("base.json", baseModules), "--title", title, "-q", "-o", out];
+    execFileSync(process.execPath, ["bin/tf-diff-viz.mjs", `prod=${file("plan.json", text)}`, ...flags], { stdio: "pipe" });
+    const page = renderPlan(text, { label: "prod", title, directory: dir, modules, baseModules });
+    const untimed = (html: string) => html.replace(/(generated <code>| · )\d{4}-\d\d-\d\dT[\d:.]+Z/g, "$1<time>");
+    if (untimed(page) !== untimed(readFileSync(out, "utf8"))) failures.push("browser bundle: not the page the CLI writes");
+    if (!page.includes("XSS[resource.address]") || !page.includes("XSS[module.version]")) failures.push("browser bundle: the payloads never reached the page");
+    if (page.includes("XSS-NEVER")) failures.push("browser bundle: a Modules Dir reached the page");
+    return check(page);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
+failures.push(...browserChecked.failures.map((f) => `browser bundle: ${f}`));
+
 if (failures.length > 0) {
   console.error(`xss-check: FAIL (${failures.length} problem${failures.length === 1 ? "" : "s"})`);
   for (const failure of failures) console.error(`  - ${failure}`);
@@ -693,6 +872,8 @@ if (failures.length > 0) {
 } else {
   console.log(
     `xss-check: PASS — ${surfaces.size} hostile surfaces planted, ${reached} rendered verbatim and escaped, ` +
-      `${tags + budgetChecked.tags} tags / ${attributes + budgetChecked.attributes} attributes inspected on two pages, CSP hashes match.`,
+      `${tags + budgetChecked.tags + sensitiveChecked.tags + browserChecked.tags} tags / ` +
+      `${attributes + budgetChecked.attributes + sensitiveChecked.attributes + browserChecked.attributes} attributes inspected on four pages, ` +
+      `CSP hashes match, and the browser bundle draws the CLI's page.`,
   );
 }

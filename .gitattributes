@@ -3,5 +3,10 @@ dist/** linguist-generated=true
 aggregate/dist/** linguist-generated=true
 discover/dist/** linguist-generated=true
 
+# The example plans are printed by terraform (scripts/example-plans/generate.mjs).
+examples/plans/*/*.json linguist-generated=true
+examples/plans/drift/cloud.json -linguist-generated
+
 * text=auto eol=lf
 *.png binary
+*.gz binary

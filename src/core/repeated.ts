@@ -25,7 +25,7 @@
  * `validate.ts` on a model's rebuilt resources, so a model can neither invent a
  * pattern nor hide a row behind one.
  */
-import { sha256Base64 } from "./sha256";
+import { sha256Base64 } from "./hash";
 import type { AttrChange, JsonValue, RepeatedChange, ResourceChange } from "./types";
 
 /** Resources a change has to repeat on, unless configured otherwise. */

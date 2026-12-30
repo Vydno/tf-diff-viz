@@ -5,9 +5,10 @@
  * locally installed Chrome over the DevTools protocol: grouping, folding,
  * filtering, the outline, the risk banner, the skip link, deep links, console
  * and CSP errors, and horizontal overflow per skin and theme. Last, the browser
- * bundle renders the fixtures in a Web Worker. Node built-ins only. Chrome comes from `CHROME_BIN` or the usual macOS/Linux paths; with
- * none installed the check is skipped and exits 0, which is why it is not part
- * of `npm run all` or CI.
+ * bundle renders the fixtures in a Web Worker, and a page with a strict policy
+ * shows its reports in sandboxed frames. Node built-ins only. Chrome comes from
+ * `CHROME_BIN` or the usual macOS/Linux paths; with none installed the check is
+ * skipped and exits 0, which is why it is not part of `npm run all` or CI.
  *
  *   npm run browser-check
  *   BROWSER_CHECK_SHOTS=/tmp/shots npm run browser-check   # also save screenshots
@@ -17,7 +18,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildBrowser } from "./build-browser.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -54,6 +55,8 @@ const RERUN_CHANGED = JSON.parse(readFileSync(join(ROOT, ".preview", "rerun.json
 const manyOutputs = readFileSync(join(ROOT, ".preview", "outputs.html"));
 // The generated plan with its resource list cut short, for the Drift tab's `cut` rows.
 const driftCut = readFileSync(join(ROOT, ".preview", "drift.html"));
+// A plan drawn with its sensitive values shown: the banner and the marks.
+const unmasked = readFileSync(join(ROOT, ".preview", "unmasked.html"));
 
 // The browser bundle, built from the source being checked, and a worker around
 // it as a page would write one. The worker's own policy lets it load scripts
@@ -71,6 +74,18 @@ onmessage = ({ data }) => {
   }
 };`;
 const WORKER_POLICY = "default-src 'none'; script-src 'self'";
+// A page that frames a report, with the policy docs/browser.md gives.
+const { cspSources, renderPlan } = await import(pathToFileURL(rendererFile).href);
+const HOST_POLICY = [
+  "default-src 'none'",
+  `script-src 'self' ${cspSources().script.join(" ")}`,
+  `style-src 'self' ${cspSources().style.join(" ")}`,
+  "img-src data:",
+  "frame-src blob:",
+  "worker-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join("; ");
 let rendered = "";
 const requests = [];
 
@@ -82,9 +97,11 @@ const server = createServer((req, res) => {
   else if (path === "/outputs.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(manyOutputs);
   else if (path === "/drift.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(driftCut);
   else if (path === "/host.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><link rel="icon" href="data:,"><title>worker</title>`);
+  else if (path === "/frames.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": HOST_POLICY }).end(`<!doctype html><link rel="icon" href="data:,"><title>frames</title>`);
   else if (path === "/worker.mjs") res.writeHead(200, { "content-type": "text/javascript", "content-security-policy": WORKER_POLICY }).end(WORKER);
   else if (path === "/renderer.mjs") res.writeHead(200, { "content-type": "text/javascript" }).end(renderer);
   else if (path === "/rendered.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(rendered);
+  else if (path === "/unmasked.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(unmasked);
   else res.writeHead(404).end();
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -165,8 +182,12 @@ function nextEvent(method) {
 
 // Every console error or warning, uncaught exception and CSP violation is a failure.
 const problems = [];
+// The sessions of sandboxed frames, which Chrome may run in a process of their own.
+const frameSessions = new Set();
+// Set by a check that wants a real confirm: collects its message and accepts it.
+let confirms = null;
 listeners.add((msg) => {
-  if (msg.sessionId !== sessionId) return;
+  if (msg.sessionId !== sessionId && !frameSessions.has(msg.sessionId)) return;
   const p = msg.params;
   if (msg.method === "Runtime.exceptionThrown") problems.push(`exception: ${p.exceptionDetails.exception?.description ?? p.exceptionDetails.text}`);
   if (msg.method === "Runtime.consoleAPICalled" && ["error", "warning", "assert"].includes(p.type)) {
@@ -175,7 +196,10 @@ listeners.add((msg) => {
   if (msg.method === "Log.entryAdded" && ["error", "warning"].includes(p.entry.level)) problems.push(`${p.entry.source}: ${p.entry.text}`);
   // A check that expects a confirm stands in for it; a real dialog would
   // block the page, so it is dismissed and counted.
-  if (msg.method === "Page.javascriptDialogOpening") {
+  if (msg.method === "Page.javascriptDialogOpening" && confirms && p.type === "confirm") {
+    confirms.push(p.message);
+    send("Page.handleJavaScriptDialog", { accept: true }, msg.sessionId).catch(() => {});
+  } else if (msg.method === "Page.javascriptDialogOpening") {
     problems.push(`unexpected ${p.type} dialog: ${p.message}`);
     cdp("Page.handleJavaScriptDialog", { accept: false }).catch(() => {});
   }
@@ -352,19 +376,25 @@ function helpers() {
   return { $$, section, panel, shown, risky, input, escape, waitFor, ancestorsOpen, emptyGroupsHidden, reviewed, stored, visible, reviewCounts, partlyShown, focusShown, driftPanel, driftRows, chips, chip };
 }
 
-/** Run `fn(h, arg)` in the page; it returns a list of failures. */
-async function evaluate(fn, arg) {
+/** Run `fn(h, arg)` in the page, or in a frame of it; it returns a list of failures. */
+async function evaluate(fn, arg, frame) {
   const expression = `(async () => (${fn})((${helpers})(), ${JSON.stringify(arg ?? null)}))()`;
-  const { result, exceptionDetails } = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  // As if the reader had acted: Chrome lets a frame of another origin move focus only then.
+  const userGesture = frame !== undefined;
+  const { result, exceptionDetails } = await send(
+    "Runtime.evaluate",
+    { expression, awaitPromise: true, returnByValue: true, userGesture, ...(frame?.contextId ? { contextId: frame.contextId } : {}) },
+    frame?.sessionId ?? sessionId,
+  );
   if (exceptionDetails) return [exceptionDetails.exception?.description ?? exceptionDetails.text];
   return result.value;
 }
 
 const results = [];
-async function check(name, fn, arg) {
+async function check(name, fn, arg, frame) {
   let failures;
   try {
-    failures = await evaluate(fn, arg);
+    failures = await evaluate(fn, arg, frame);
   } catch (error) {
     failures = [String(error)];
   }
@@ -3101,6 +3131,154 @@ try {
     }
   }
 
+  // A report drawn with sensitive values shown says so in the top bar, pinned
+  // wherever the bar is; its marks and banner keep 4.5:1, in
+  // every skin and theme, without widening the page. A masked report has none.
+  await cdp("Emulation.setEmulatedMedia", { media: "", features: [] });
+  await viewport(1440, false);
+  await open();
+  await check("a masked report has no unmasked banner or marks", (h) => {
+    const out = [];
+    if (document.documentElement.hasAttribute("data-sensitive")) out.push("the page says it is unmasked");
+    const drawn = h.$$(".unmasked, .sens").length;
+    if (drawn > 0) out.push(`${drawn} banner or marks drawn`);
+    return out;
+  });
+  for (const width of [1440, 390]) {
+    await viewport(width, false);
+    for (const skin of ["terraform", "github", "aws"]) {
+      for (const theme of ["light", "dark"]) {
+        await cdp("Emulation.setEmulatedMedia", { media: "", features: [{ name: "prefers-color-scheme", value: theme }] });
+        await open("#prod/changes", "unmasked.html");
+        await evaluate((h, { skin, theme }) => {
+          const select = document.getElementById("skin-select");
+          select.value = skin;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          if (document.documentElement.getAttribute("data-theme") !== theme) document.getElementById("theme-toggle").click();
+          return [];
+        }, { skin, theme });
+        await check(`unmasked: banner in view, values and marks readable, no overflow (${skin}, ${theme}, ${width}px)`, async (h, { skin, theme, width }) => {
+          const out = [];
+          const root = document.documentElement;
+          if (root.getAttribute("data-skin") !== skin || root.getAttribute("data-theme") !== theme) out.push("skin or theme not applied");
+          if (root.getAttribute("data-sensitive") !== "unmasked") out.push("the page does not say it is unmasked");
+          const parse = (c) => {
+            const p = /rgba?\(([^)]+)\)/.exec(c)[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+            return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+          };
+          const over = (top, under) => {
+            const a = top[3] + under[3] * (1 - top[3]);
+            return [0, 1, 2].map((i) => (a === 0 ? 0 : (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / a)).concat([a]);
+          };
+          const lum = (c) => {
+            const v = c.slice(0, 3).map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+            return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+          };
+          const ratio = (el) => {
+            const chain = [];
+            for (let n = el; n; n = n.parentElement) chain.push(n);
+            let bg = [255, 255, 255, 1];
+            let owner = chain.length;
+            for (let i = chain.length - 1; i >= 0; i--) {
+              const b = parse(getComputedStyle(chain[i]).backgroundColor);
+              if (b[3] > 0) {
+                bg = over(b, bg);
+                owner = i;
+              }
+            }
+            const fg = parse(getComputedStyle(el).color);
+            for (let k = 0; k < owner; k++) fg[3] *= Number(getComputedStyle(chain[k]).opacity);
+            const [l1, l2] = [lum(over(fg, bg)), lum(bg)];
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          };
+
+          const banner = document.querySelector(".topbar .unmasked");
+          if (!banner || !h.visible(banner)) return [...out, "no banner in the top bar"];
+          if (!banner.textContent.includes("This report shows sensitive values unmasked.")) out.push(`banner says ${JSON.stringify(banner.textContent.slice(0, 60))}`);
+          for (const el of [banner, banner.querySelector("strong"), banner.querySelector(".sens")]) {
+            const r = ratio(el);
+            if (r < 4.5) out.push(`banner ${el.tagName.toLowerCase()}${el.className ? `.${el.className}` : ""} ${r.toFixed(2)}:1`);
+          }
+
+          // Every attribute row, every fold open: the widest the cards get.
+          const section = h.section("prod");
+          section.querySelector('[data-level="attributes"]')?.click();
+          for (const fold of h.$$(".lf > details", section)) fold.open = true;
+          await new Promise((r) => setTimeout(r, 30));
+          const changes = h.panel("prod");
+          for (const value of ["SECRET-create-password", "SECRET-update-new", "SECRET-map-new", "SECRET-list-new"]) {
+            if (!changes.innerText.includes(value)) out.push(`${value} is not shown on Changes`);
+          }
+          // Long secrets are drawn whole, and nothing on the page copies one.
+          for (const value of ["SECRETNewline11", "-tail-old", "-tail-new", "SECRET-policy-new", "SECRET-settings-new"]) {
+            if (!changes.innerText.includes(value)) out.push(`${value} is not shown on Changes`);
+          }
+          // The one long value that is not secret is the `endpoint` output's.
+          const copies = h.$$(".js-lv-copy").filter((b) => !b.closest(".od")?.querySelector(".od-name").textContent.endsWith("endpoint"));
+          if (copies.length > 0) out.push(`${copies.length} Copy buttons on sensitive values`);
+          const marks = h.$$(".sens", changes).filter((el) => h.visible(el));
+          if (marks.length < 6) out.push(`only ${marks.length} sensitive marks shown on Changes`);
+          for (const mark of marks) {
+            const r = ratio(mark);
+            if (r < 4.5) {
+              out.push(`mark ${r.toFixed(2)}:1`);
+              break;
+            }
+          }
+          const wide = Math.max(root.scrollWidth, document.body.scrollWidth);
+          if (wide > width) out.push(`Changes: page is ${wide}px wide in ${width}px`);
+
+          // The banner is the first thing on the page; where the top bar is
+          // pinned (over 620px) it is still in view at the bottom of the page.
+          window.scrollTo(0, 0);
+          await new Promise((r) => setTimeout(r, 30));
+          const first = banner.getBoundingClientRect();
+          if (first.top < 0 || first.bottom > innerHeight || first.height === 0) out.push(`banner not in view on load: ${Math.round(first.top)}..${Math.round(first.bottom)}`);
+          if (width > 620) {
+            window.scrollTo(0, document.body.scrollHeight);
+            await new Promise((r) => setTimeout(r, 30));
+            const box = banner.getBoundingClientRect();
+            if (box.top < 0 || box.bottom > innerHeight || box.height === 0) out.push(`banner out of view after scrolling: ${Math.round(box.top)}..${Math.round(box.bottom)}`);
+          }
+          // It must leave room for the page: the top bar holds under half the window.
+          const bar = document.querySelector(".topbar").getBoundingClientRect();
+          if (bar.height > innerHeight / 2) out.push(`top bar is ${Math.round(bar.height)}px of ${innerHeight}px`);
+
+          // Outputs: a changed sensitive output shows its values, marked.
+          location.hash = "#prod/outputs";
+          const outputs = section.querySelector('[data-panel="outputs"]');
+          await h.waitFor(() => !outputs.hidden, "Outputs to show");
+          outputs.querySelector('[data-of="all"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const row = h.$$("tr.or[data-sens]", outputs).find((r) => r.textContent.includes("db_password"));
+          if (!row) out.push("no sensitive row for db_password on Outputs");
+          else {
+            if (!row.textContent.includes("SECRET-output-new")) out.push("db_password does not show its value");
+            const mark = row.querySelector(".sens");
+            if (!mark || !h.visible(mark)) out.push("db_password is not marked sensitive");
+            else if (ratio(mark) < 4.5) out.push(`output mark ${ratio(mark).toFixed(2)}:1`);
+          }
+          // The object's detail, with a long secret in it, in both views.
+          h.$$("tr.or[data-sens]", outputs).find((r) => r.textContent.includes("credentials"))?.querySelector("a")?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          for (const view of ["structure", "raw"]) {
+            outputs.querySelector(`[data-ov="${view}"]`).click();
+            await new Promise((r) => setTimeout(r, 30));
+            if (!outputs.innerText.includes("SECRET-object-new")) out.push(`credentials does not show its value in ${view}`);
+          }
+          const wideOutputs = Math.max(root.scrollWidth, document.body.scrollWidth);
+          if (wideOutputs > width) out.push(`Outputs: page is ${wideOutputs}px wide in ${width}px`);
+          return out;
+        }, { skin, theme, width });
+        if (shots) {
+          await evaluate(() => (window.scrollTo(0, 0), []));
+          const { data } = await cdp("Page.captureScreenshot", { format: "png" });
+          writeFileSync(join(shots, `${skin}-${theme}-${width}-unmasked.png`), Buffer.from(data, "base64"));
+        }
+      }
+    }
+  }
+
   await cdp("Emulation.setEmulatedMedia", { media: "", features: [] });
 
   /* ---------- the browser bundle, in a Web Worker ---------- */
@@ -3161,6 +3339,129 @@ try {
     if (h.section("prod").querySelector('[data-panel="modules"]').hidden) out.push("the Modules tab does not open");
     return out;
   });
+
+  /* ---------- a report in a sandboxed frame ---------- */
+
+  // The frame has an opaque origin: no storage, and from srcdoc no address
+  // that can be written either. It takes the policy of the page around it.
+  await cdp("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  async function openFrame(html, how) {
+    await open("", "frames.html");
+    const attached = [];
+    const contexts = [];
+    const listener = (msg) => {
+      if (msg.sessionId !== sessionId) return;
+      if (msg.method === "Target.attachedToTarget" && msg.params.targetInfo.type === "iframe") attached.push(msg.params.sessionId);
+      if (msg.method === "Runtime.executionContextCreated") contexts.push(msg.params.context.id);
+    };
+    listeners.add(listener);
+    await evaluate(
+      (h, { html, how }) =>
+        new Promise((resolve) => {
+          const frame = document.createElement("iframe");
+          frame.setAttribute("sandbox", "allow-scripts allow-modals");
+          frame.width = 1300;
+          frame.height = 800;
+          frame.onload = () => resolve([]);
+          if (how === "srcdoc") frame.srcdoc = html;
+          else frame.src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+          document.body.append(frame);
+        }),
+      { html, how },
+    );
+    listeners.delete(listener);
+    const own = attached.at(-1);
+    if (!own) return { contextId: contexts.at(-1) };
+    frameSessions.add(own);
+    for (const domain of ["Page", "Runtime", "Log"]) await send(`${domain}.enable`, {}, own);
+    return { sessionId: own };
+  }
+
+  const framed = readFileSync(fixture("plan-mixed.json"), "utf8");
+  await open("", "frames.html");
+  await check("the page around the frames: its policy lets the worker run", (h, plan) =>
+    new Promise((resolve) => {
+      const worker = new Worker("worker.mjs", { type: "module" });
+      const done = (failures) => (worker.terminate(), resolve(failures));
+      worker.onmessage = ({ data }) => done(data.html ? [] : [data.error]);
+      worker.onerror = (event) => done([event.message || "the worker did not load"]);
+      setTimeout(() => done(["no answer from the worker"]), 10_000);
+      worker.postMessage({ plan });
+    }), framed);
+  for (const how of ["srcdoc", "blob:"]) {
+    for (const modules of [undefined, readFileSync(fixture("modules-multi-provider.json"), "utf8")]) {
+      const where = `sandboxed ${how} frame${modules ? ", with Modules" : ""}`;
+      const frame = await openFrame(renderPlan(framed, { label: "prod", modules }), how);
+
+      await check(`${where}: the page's policy lets the report's style and script in`, () => {
+        const out = [];
+        if (window.parent === window) out.push("not in the frame");
+        if (window.origin !== "null") out.push(`origin ${window.origin}`);
+        if (getComputedStyle(document.querySelector(".topbar")).display !== "flex") out.push("the stylesheet is not applied");
+        if (!document.querySelector(".stats button")) out.push("the script did not run");
+        return out;
+      }, null, frame);
+
+      await check(`${where}: a count, "/" and an output work from another tab`, (h) => {
+        const out = [];
+        const section = h.section("prod");
+        const tab = (name) => section.querySelector(`[role="tab"][data-tab="${name}"]`);
+        const shown = () => section.querySelector('[role="tab"][aria-selected="true"]').getAttribute("data-tab");
+
+        tab("outputs").click();
+        h.chip("prod", "delete").click();
+        const cards = h.$$(".res", h.panel("prod")).filter((c) => !c.hidden);
+        if (shown() !== "changes") out.push("the count did not open Changes");
+        if (cards.length === 0 || cards.some((c) => c.getAttribute("data-action") !== "delete")) out.push("the count did not filter");
+        h.chip("prod", "delete").click();
+
+        tab("outputs").click();
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
+        if (shown() !== "changes" || document.activeElement !== h.panel("prod").querySelector(".search")) out.push('"/" did not focus the filter');
+        document.activeElement.blur();
+
+        tab("outputs").click();
+        section.querySelector(".or-link").click();
+        if (!document.activeElement.classList.contains("od-name")) out.push("following an output did not focus its detail");
+        return out;
+      }, null, frame);
+
+      await check(`${where}: links inside the page go where they say, twice over`, async (h) => {
+        const out = [];
+        const section = h.section("prod");
+        const before = window.location.href.split("#")[0];
+        for (const [name, pick] of [
+          ["risk banner", () => section.querySelector(".risk-link")],
+          ["outline", () => document.querySelector(".outline .ol-link")],
+        ]) {
+          const link = pick();
+          if (!link) {
+            out.push(`no ${name} link`);
+            continue;
+          }
+          const id = link.getAttribute("data-target") ?? decodeURIComponent(link.getAttribute("href").split("/").pop());
+          for (const turn of ["first", "second"]) {
+            section.querySelector('[role="tab"][data-tab="outputs"]').click();
+            link.click();
+            const there = () => !h.panel("prod").hidden && h.visible(document.getElementById(id)) && h.ancestorsOpen(document.getElementById(id), section);
+            await h.waitFor(there, `the ${name} link, ${turn} time`);
+          }
+        }
+        if (window.location.href.split("#")[0] !== before) out.push(`the frame went to ${window.location.href}`);
+        return out;
+      }, null, frame);
+
+      confirms = [];
+      await check(`${where}: marking the plan asks first`, (h) => {
+        const out = [];
+        document.querySelector(".rv-box .js-rv-plan").click();
+        if (h.reviewed(h.panel("prod")).length !== h.$$(".res", h.panel("prod")).length) out.push("the plan is not marked");
+        return out;
+      }, null, frame);
+      if (confirms.length !== 1) problems.push(`${where}: ${confirms.length} confirms, not one`);
+      confirms = null;
+    }
+  }
 
   results.push({ name: "no console, CSP or script errors", failures: problems });
   console.log(`${problems.length === 0 ? "ok  " : "FAIL"} no console, CSP or script errors${problems.length ? `\n       ${problems.slice(0, 8).join("\n       ")}` : ""}`);

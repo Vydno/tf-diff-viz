@@ -105,7 +105,7 @@ export class ModulesFileError extends Error {
  */
 export type Manifest = Map<string, ModuleEntry>;
 
-const quote = (text: string) => JSON.stringify(text.length > 80 ? `${text.slice(0, 80)}…` : text);
+const quoted = (text: string) => JSON.stringify(text.length > 80 ? `${text.slice(0, 80)}…` : text);
 
 /**
  * Read a `modules.json` as `terraform init` writes it:
@@ -119,13 +119,17 @@ const quote = (text: string) => JSON.stringify(text.length > 80 ? `${text.slice(
  * again (`keyKind` leaves them out of the rows). `Dir` is never read; other
  * fields are ignored. A `Version` of "" counts as none, which is how
  * terraform writes none.
+ *
+ * Errors quote the key they are about, and the engine's account of what is
+ * not JSON, which quotes the text. With `quote: false` they say only where in
+ * the file: for a caller that shows them where the file must not appear.
  */
-export function parseManifest(text: string, name: string): Manifest {
+export function parseManifest(text: string, name: string, { quote = true }: { quote?: boolean } = {}): Manifest {
   let data: unknown;
   try {
     data = JSON.parse(text);
   } catch (error) {
-    throw new ModulesFileError(`${name} is not valid JSON: ${(error as Error).message}`);
+    throw new ModulesFileError(`${name} is not valid JSON${quote ? `: ${(error as Error).message}` : "."}`);
   }
   const entries = isBag(data) ? data["Modules"] : undefined;
   if (!Array.isArray(entries)) {
@@ -150,18 +154,25 @@ export function parseManifest(text: string, name: string): Manifest {
       return;
     }
     if (key.length > MAX_KEY_CHARS) throw new ModulesFileError(`${where}: \`Key\` is longer than ${MAX_KEY_CHARS} characters.`);
-    if (out.has(key)) throw new ModulesFileError(`${name} has two entries for key ${quote(key)}; terraform writes one per module.`);
+    if (out.has(key)) {
+      throw new ModulesFileError(
+        quote
+          ? `${name} has two entries for key ${quoted(key)}; terraform writes one per module.`
+          : `${where} has the \`Key\` of an earlier entry; terraform writes one per module.`,
+      );
+    }
+    const which = quote ? `${where} (${quoted(key)})` : where;
     const source = entry["Source"];
-    if (typeof source !== "string") throw new ModulesFileError(`${where} (${quote(key)}) has no string \`Source\`.`);
+    if (typeof source !== "string") throw new ModulesFileError(`${which} has no string \`Source\`.`);
     if (source.length > MAX_STRING) {
-      throw new ModulesFileError(`${where} (${quote(key)}): \`Source\` is longer than ${MAX_STRING} characters.`);
+      throw new ModulesFileError(`${which}: \`Source\` is longer than ${MAX_STRING} characters.`);
     }
     const version = entry["Version"];
     if (version !== undefined && typeof version !== "string") {
-      throw new ModulesFileError(`${where} (${quote(key)}): \`Version\` is not a string.`);
+      throw new ModulesFileError(`${which}: \`Version\` is not a string.`);
     }
     if (version !== undefined && version.length > MAX_VERSION_CHARS) {
-      throw new ModulesFileError(`${where} (${quote(key)}): \`Version\` is longer than ${MAX_VERSION_CHARS} characters.`);
+      throw new ModulesFileError(`${which}: \`Version\` is longer than ${MAX_VERSION_CHARS} characters.`);
     }
     out.set(key, version ? { source, version } : { source });
   });

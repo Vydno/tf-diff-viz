@@ -2,11 +2,11 @@
  * SHA-256 (FIPS 180-4) in plain TypeScript, for the CSP hashes and the
  * fingerprints a report carries.
  *
- * The renderer runs in Node and in a browser's Web Worker, and is synchronous.
- * `node:crypto` exists only in the first, and WebCrypto answers only through a
- * promise, so both runtimes use this one implementation: the hashes a page is
- * drawn with cannot depend on where it was drawn. The tests compare it with
- * `node:crypto`. Nothing secret is hashed, so timing does not matter.
+ * For the browser bundle, which gets this module in place of hash.ts. The
+ * renderer is synchronous, a browser has no `node:crypto`, and WebCrypto
+ * answers only through a promise. The hashes a page is drawn with cannot
+ * depend on where it was drawn, so the tests compare the two. Nothing secret
+ * is hashed, so timing does not matter.
  */
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
