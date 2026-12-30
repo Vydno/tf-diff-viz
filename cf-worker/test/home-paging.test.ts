@@ -568,6 +568,44 @@ describe("the cursor", () => {
     expect(runsOf(cards)).toEqual(["pr-1/5-1"]);
   });
 
+  it("does not make a page read the entries of a shown run past its end", async () => {
+    const bucket = new FakeBucket();
+    const shown = { scope: "pr-1", sha: SHA_A, run: "5-1" };
+    addRun(bucket, { ...shown, slug: "a", createdAt: at(1000) });
+    // The run goes on with one entry before a full page of others, and with many after it.
+    addRun(bucket, { ...shown, slug: "b", createdAt: at(900) });
+    for (let r = 0; r < LIMITS.homeEntries; r++) addRun(bucket, { scope: "pr-2", sha: SHA_B, run: `${100 + r}-1`, slug: "c", createdAt: at(500 + r) });
+    for (let k = 0; k < 30; k++) addRun(bucket, { ...shown, slug: "b", createdAt: at(k) });
+    const newest = inv(at(1000));
+    const { cards } = await open(bucket, `${newest}~5-1~a.${newest}.5-1.${newest}.${inv(at(0))}`);
+    expect(cards).toHaveLength(LIMITS.homeEntries);
+    // The entry the link names, the one before the others, and theirs.
+    expect(bucket.calls.get).toBe(2 + LIMITS.homeEntries);
+  });
+
+  it("makes a page list as many more entries as it carries runs", async () => {
+    const bucket = new FakeBucket();
+    // Every run has its later entry in "a" and its earlier one in "b", where single runs follow.
+    const carried = LIMITS.homeCarried / 2;
+    for (let r = 0; r < carried; r++) for (const [slug, minutes] of [["a", 1000], ["b", 500]] as const) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: `${100 + r}-1`, slug, createdAt: at(minutes + r) });
+    for (let r = 0; r < 200; r++) addRun(bucket, { scope: "pr-2", sha: SHA_B, run: `${1000 + r}-1`, slug: "b", createdAt: at(r) });
+    const link = Array.from({ length: carried }, (_, r) => `~a.${inv(at(1000 + r))}.${100 + r}-1.${inv(at(500 + r))}`).join("");
+    const { cards } = await open(bucket, `${inv(at(1000))}~100-1${link}`);
+    expect(cards).toHaveLength(LIMITS.homeEntries);
+    // One list for each workspace is enough to fill the page.
+    expect(bucket.listed.filter((o) => !o.delimiter && o.prefix.startsWith("index/"))).toHaveLength(2);
+  });
+
+  it("keeps the runs that end soonest when it has no room for all, and of those the ones shown last", () => {
+    const run = (n: number, from: string, end: string): CarriedRun => ({ slug: "a", inv: from, run: `${n}-1`, until: end, end });
+    const kept = (runs: CarriedRun[]) => parseHomeCursor(formatHomeCursor({ inv: T, run: "7-1" }, runs))!.carried.map((c) => c.run);
+    const soon = Array.from({ length: LIMITS.homeCarried }, (_, n) => run(100 + n, inv(at(60)), inv(at(-1))));
+    // Shown last, but it goes on for longest.
+    expect(kept([run(1, T, OLDER), ...soon]).sort()).toEqual(soon.map((c) => c.run).sort());
+    expect(kept([run(1, inv(at(61)), inv(at(-1))), ...soon])).not.toContain("1-1");
+    expect(kept([run(1, T, inv(at(-1))), ...soon])).toContain("1-1");
+  });
+
   it("cannot raise the cost of a page", async () => {
     const { bucket } = overlapping(LIMITS.homeCarried, 130, LIMITS.homeCarried);
     const [first] = [await open(bucket)];
