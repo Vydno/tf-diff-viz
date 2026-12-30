@@ -286,7 +286,9 @@ describe("the browser bundle", () => {
     const second = execFileSync(process.execPath, [join(ROOT, "scripts", "build-browser.mjs"), "--out", again], { cwd: work, encoding: "utf8" });
     const bytes = readFileSync(bundle);
     expect(readFileSync(again).equals(bytes)).toBe(true);
-    expect(second).toBe(printed.replace(/^\S+/, second.split(" ")[0]!));
+    // The name is padded to a column, so only what follows it can be compared.
+    const afterName = (line: string): string => line.replace(/^\S+\s+/, "");
+    expect(afterName(second)).toBe(afterName(printed));
     expect(second).toContain(createHash("sha256").update(bytes).digest("hex"));
   });
 
