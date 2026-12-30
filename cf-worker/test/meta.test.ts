@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanText, forgeLinks, parseRunMeta, safeHttpsUrl } from "../src/meta";
+import { cleanText, forgeLinks, forgeOrigin, parseRunMeta, safeHttpsUrl } from "../src/meta";
 import { runJson, SHA_A, type RunSpec } from "./fake-bucket";
 
 const spec: RunSpec = { scope: "pr-12", sha: SHA_A, run: "500-1", slug: "prod", createdAt: "2026-12-01T10:00:00.000Z" };
@@ -110,6 +110,42 @@ describe("run.json validation", () => {
     expect(parse({ createdAt: "2026-12-01T12:00:00+02:00" })?.createdAt).toBe("2026-12-01T10:00:00.000Z");
     expect(parse({ createdAt: "2026-13-45T99:00:00Z" })?.createdAt).toBeUndefined();
     expect(parse({ createdAt: 1764583200000 })?.createdAt).toBeUndefined();
+  });
+});
+
+describe("the forge origin", () => {
+  it.each<[string | undefined, string | undefined]>([
+    [undefined, "https://github.com"],
+    [" ", "https://github.com"],
+    ["https://ghe.example.com", "https://ghe.example.com"],
+    ["https://GHE.example.com:443/", "https://ghe.example.com"],
+    ["https://ghe.example.com:8443", "https://ghe.example.com:8443"],
+    ["ghe.example.com", undefined],
+    ["http://ghe.example.com", undefined],
+    ["https://ghe.example.com/path", undefined],
+    ["https://ghe.example.com/?x", undefined],
+    ["https://u:p@ghe.example.com", undefined],
+    ["javascript:alert(1)", undefined],
+  ])("reads %j as %j", (value, origin) => {
+    expect(forgeOrigin(value)).toBe(origin);
+  });
+
+  it.each([
+    "https://evil.example/x",
+    "https://github.com.evil.example/acme/infra",
+    "https://github.com:8443/acme/infra",
+    "https://github.com@evil.example/acme/infra",
+    "https://gist.github.com/x",
+  ])("drops the run URL %s and the links made from it", (runUrl) => {
+    const meta = parse({ runUrl });
+    expect(meta?.runUrl).toBeUndefined();
+    expect(forgeLinks(meta!)).toEqual({});
+  });
+
+  it("accepts a GitHub Enterprise Server host when it is the one set", () => {
+    const read = (runUrl: string) => parseRunMeta(JSON.stringify(runJson({ ...spec, patch: { runUrl } })), expectAll, "https://ghe.example.com");
+    expect(forgeLinks(read("https://ghe.example.com/acme/infra/actions/runs/500")!).pr).toBe("https://ghe.example.com/acme/infra/pull/12");
+    expect(read("https://github.com/acme/infra/actions/runs/500")?.runUrl).toBeUndefined();
   });
 });
 

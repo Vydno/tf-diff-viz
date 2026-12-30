@@ -446,6 +446,24 @@ describe("untrusted metadata", () => {
     }
   });
 
+  it("links to the configured forge only", async () => {
+    addRun(bucket, { scope: "pr-9", sha: SHA_A, run: "1-1", slug: "prod", createdAt: at(0), patch: { runUrl: "https://evil.example/x" } });
+    addRun(bucket, { scope: "pr-8", sha: SHA_A, run: "2-1", slug: "prod", createdAt: at(1), patch: { runUrl: "https://ghe.example.com/acme/infra/actions/runs/2" } });
+    const external = async () => {
+      const found = new Set<string>();
+      for (const path of ["/", "/pr/9", `/pr/9?sha=${SHA_A}`, `/view/pr-9/${SHA_A}/1-1/prod`, "/pr/8", `/view/pr-8/${SHA_A}/2-1/prod`]) {
+        for (const h of hrefs((await get(path)).body)) if (h.startsWith("https:")) found.add(new URL(h).origin);
+      }
+      return [...found];
+    };
+    expect(await external()).toEqual([]);
+    handle = createHandler({ now: () => now });
+    env.GITHUB_ORIGIN = "https://ghe.example.com";
+    expect(await external()).toEqual(["https://ghe.example.com"]);
+    env.GITHUB_ORIGIN = "ghe.example.com";
+    expect((await get("/")).res.status).toBe(500);
+  });
+
   it("skips entries that fail validation and says so", async () => {
     seed();
     const dir = `runs/pr-12/${SHA_A}/200-1/prod/`;

@@ -50,6 +50,8 @@ export interface Env {
    * one read every report the viewer can open and send it out. See README.
    */
   REPORT_SANDBOX?: string;
+  /** Where links to runs, pull requests and commits may go: "https://github.com" (default) or a GitHub Enterprise Server origin. */
+  GITHUB_ORIGIN?: string;
   /** `https://<team>.cloudflareaccess.com`; with ACCESS_AUD turns on JWT checks. */
   ACCESS_TEAM_DOMAIN?: string;
   /** The Access application's audience (AUD) tag. */

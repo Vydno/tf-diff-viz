@@ -29,7 +29,7 @@ export interface RunMeta extends RunRef {
   ref: string;
   actor: string;
   repository: string;
-  /** An https URL, or undefined. */
+  /** An https URL on the configured forge, or undefined. */
   runUrl: string | undefined;
   /** Normalised ISO time, or undefined when missing or malformed. */
   createdAt: string | undefined;
@@ -82,6 +82,24 @@ export function safeHttpsUrl(value: unknown): string | undefined {
   return url.href;
 }
 
+const DEFAULT_FORGE_ORIGIN = "https://github.com";
+
+/** The GITHUB_ORIGIN variable as an origin; undefined when it is set to anything but one. */
+export function forgeOrigin(value: string | undefined): string | undefined {
+  const v = (value ?? "").trim();
+  if (v === "") return DEFAULT_FORGE_ORIGIN;
+  const href = safeHttpsUrl(v);
+  if (href === undefined) return undefined;
+  const { origin } = new URL(href);
+  return href === `${origin}/` ? origin : undefined;
+}
+
+/** A run URL on the forge; the pages call these links GitHub, so any other host is dropped. */
+function forgeUrl(value: unknown, forge: string): string | undefined {
+  const href = safeHttpsUrl(value);
+  return href !== undefined && new URL(href).origin === forge ? href : undefined;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -111,9 +129,9 @@ function createdAt(value: unknown): { iso: string; ms: number } | undefined {
 /**
  * Validate the text of a run.json. `expect` holds what the key it was found
  * under says (all four parts for `runs/...`, slug and run for an index entry);
- * a file claiming anything else is rejected.
+ * a file claiming anything else is rejected. A run URL outside `forge` is dropped.
  */
-export function parseRunMeta(text: string, expect: Partial<RunRef>): RunMeta | undefined {
+export function parseRunMeta(text: string, expect: Partial<RunRef>, forge: string = DEFAULT_FORGE_ORIGIN): RunMeta | undefined {
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -152,7 +170,7 @@ export function parseRunMeta(text: string, expect: Partial<RunRef>): RunMeta | u
     ref: cleanText(data["ref"], 200),
     actor: str(data["actor"], ACTOR),
     repository: str(data["repository"], REPOSITORY),
-    runUrl: safeHttpsUrl(data["runUrl"]),
+    runUrl: forgeUrl(data["runUrl"], forge),
     createdAt: time?.iso,
     createdMs: time?.ms,
     counts: c,

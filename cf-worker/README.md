@@ -93,6 +93,10 @@ Edit `wrangler.jsonc`:
   `workers_dev` and `preview_urls` are `false`, so the custom domain is the
   only address the worker has. Keep it that way: Access protects a hostname,
   and a `*.workers.dev` address would not be behind it.
+- `vars.GITHUB_ORIGIN`: leave it empty for github.com. For GitHub Enterprise
+  Server, set your server's origin, for example `https://github.example.com`.
+  Links to runs, pull requests and commits are shown only when the run's URL
+  is on this origin. Anything that is not an https origin gives a 500.
 
 ### 4. Put the hostname behind Cloudflare Access before the first deploy
 
@@ -220,8 +224,9 @@ frame-ancestors 'none'`, plus `base-uri` and `form-action 'none'`.
   16 KiB; otherwise it is skipped and the page says how many entries were
   skipped. Labels are stripped of control and bidirectional characters and
   shortened. Links are built only from validated fields. `runUrl` must be
-  plain `https` without credentials. PR and commit links are made only from a
-  well-formed `owner/repo`. Every value is HTML-escaped where it is inserted.
+  plain `https` without credentials, on the origin set by `GITHUB_ORIGIN`;
+  otherwise the run gets no links to GitHub. PR and commit links are made only
+  from a well-formed `owner/repo`. Every value is HTML-escaped where it is inserted.
 - **No paths from the request reach the bucket unchecked.** The URL parser
   resolves `..` and `%2e%2e` before the worker sees the path, and the result
   must still match the grammar. A request outside it never touches R2.

@@ -26,6 +26,9 @@
     // file in the bucket can then read every report the viewer can open and send it out.
     // Don't use it together with show-sensitive. See README.
     "REPORT_SANDBOX": "strict",
+    // Where links to runs, pull requests and commits may go. Empty means https://github.com;
+    // for GitHub Enterprise Server, set its origin, such as "https://github.example.com".
+    "GITHUB_ORIGIN": "",
     // Set both to have the worker verify the Cloudflare Access token itself.
     "ACCESS_TEAM_DOMAIN": "",
     "ACCESS_AUD": ""

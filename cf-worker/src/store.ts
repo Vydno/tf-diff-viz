@@ -93,6 +93,8 @@ export class Store {
     private readonly bucket: ReadOnlyBucket,
     private readonly cache: MetaCache,
     private readonly now: number,
+    /** The origin run.json may link to. */
+    private readonly forge: string,
   ) {}
 
   /** Read and validate one run.json (or index entry), at most one `get`. */
@@ -106,7 +108,7 @@ export class Store {
     if (object.size > MAX_RUN_JSON_BYTES) {
       await object.body.cancel();
     } else {
-      meta = parseRunMeta(await object.text(), expect);
+      meta = parseRunMeta(await object.text(), expect, this.forge);
     }
     this.cache.set(key, meta ?? null, this.now);
     return meta ? { status: "ok", meta } : { status: "invalid" };

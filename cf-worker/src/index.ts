@@ -13,6 +13,7 @@ import { accessConfig, checkAccess, type AccessKeys, type Fetcher } from "./acce
 import type { Env } from "./env";
 import { DATA_CSP, headers, htmlResponse, sandboxMode, textResponse, withoutBody, type SandboxMode } from "./http";
 import { isSha, isSlug, parseRawPath, parseViewPath, prScope, runKey } from "./layout";
+import { forgeOrigin } from "./meta";
 import { serveRaw } from "./raw";
 import { MetaCache, parseHomeCursor, Store } from "./store";
 import { STYLESHEET, STYLESHEET_PATH } from "./style";
@@ -37,12 +38,12 @@ function badRequest(message: string): Response {
   return htmlResponse(messagePage("Bad request", message), 400);
 }
 
-async function route(request: Request, env: Env, deps: HandlerDeps, mode: SandboxMode): Promise<Response> {
+async function route(request: Request, env: Env, deps: HandlerDeps, mode: SandboxMode, forge: string): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   const query = url.searchParams;
   const now = deps.now();
-  const store = new Store(env.BUCKET, deps.cache, now);
+  const store = new Store(env.BUCKET, deps.cache, now, forge);
 
   if (path === STYLESHEET_PATH) {
     return new Response(STYLESHEET, {
@@ -143,10 +144,12 @@ export function createHandler(overrides: Partial<HandlerDeps> = {}) {
 
     const mode = sandboxMode(env.REPORT_SANDBOX);
     if (!mode) return textResponse('REPORT_SANDBOX must be "strict" or "same-origin"', 500);
+    const forge = forgeOrigin(env.GITHUB_ORIGIN);
+    if (!forge) return textResponse('GITHUB_ORIGIN must be an https origin, such as "https://github.example.com"', 500);
 
     let response: Response;
     try {
-      response = await route(request, env, deps, mode);
+      response = await route(request, env, deps, mode, forge);
     } catch (err) {
       console.error(`request failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 500));
       response = htmlResponse(messagePage("Storage error", "The bucket could not be read. Try again in a moment."), 502);
