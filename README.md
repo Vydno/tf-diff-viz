@@ -12,7 +12,7 @@ leaving GitHub.
 <details>
 <summary><b>Providers tab</b> — what the root actually talks to, read from the plan</summary>
 <p align="center">
-  <img src="docs/images/report-providers.png" alt="The Providers tab, listing aws, aws.us, cloudflare, datadog and a module-scoped alias" width="880">
+  <img src="docs/images/screenshot-modules-providers-github-light-readme.png" alt="The Providers tab, listing aws, cloudflare, datadog and the alias aws.us_east_1" width="880">
 </p>
 </details>
 

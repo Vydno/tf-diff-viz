@@ -116,10 +116,7 @@ describe("images in the docs", () => {
   });
 
   it("come from npm run media", () => {
-    // Not one of ours yet: no example plan has a provider alias inside a
-    // module, or a provider setting withheld for its name.
-    const byHand = ["report-providers.png"];
-    expect(readdirSync(IMAGES).sort()).toEqual([...README_SHOTS.map(screenshotName), ...byHand].sort());
+    expect(readdirSync(IMAGES).sort()).toEqual(README_SHOTS.map(screenshotName).sort());
     for (const shot of README_SHOTS) {
       const png = readFileSync(join(IMAGES, screenshotName(shot)));
       const { width, height, scale } = SIZES[shot.size];

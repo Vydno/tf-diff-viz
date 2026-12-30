@@ -53,7 +53,10 @@ export function screenshotName(shot: Shot): string {
 export const CLIP = { webm: "demo.webm", mp4: "demo.mp4", poster: "demo-poster.png" } as const;
 
 /** The screenshots the README shows, committed under `docs/images/` with the same names. */
-export const README_SHOTS: readonly Shot[] = [{ plan: "mixed", tab: "changes", skin: "github", mode: "light", size: "readme" }];
+export const README_SHOTS: readonly Shot[] = [
+  { plan: "mixed", tab: "changes", skin: "github", mode: "light", size: "readme" },
+  { plan: "modules", tab: "providers", skin: "github", mode: "light", size: "readme" },
+];
 
 interface FileEntry {
   file: string;
