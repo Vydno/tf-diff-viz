@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
 import { createHandler } from "../src/index";
 import { LIMITS } from "../src/limits";
@@ -16,7 +16,9 @@ let now: number;
 
 function fresh(): void {
   bucket = new FakeBucket();
-  env = { BUCKET: bucket };
+  // The access check has tests of its own, in handler-access.test.ts.
+  env = { BUCKET: bucket, ACCESS_IN_FRONT_IS_ONLY_CHECK: "true" };
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   now = NOW;
   handle = createHandler({ now: () => now, cache: new MetaCache(), fetch: async () => new Response("", { status: 500 }) });
 }
@@ -312,6 +314,17 @@ describe("workspaces", () => {
     expect(seen).toHaveLength(60);
     expect(new Set(seen).size).toBe(60);
     expect(seen[0]).toContain("/159-1/");
+  });
+
+  it("shows only this workspace, whatever the listing returns", async () => {
+    seed();
+    const list = bucket.list.bind(bucket);
+    // As if R2 honoured a cursor made for another prefix.
+    bucket.list = (options) => list({ ...options, prefix: "index/workspaces/staging/" });
+    const { res, body } = await get("/workspace/prod");
+    expect(res.status).toBe(200);
+    expect(hrefs(body).filter((h) => h.startsWith("/view/"))).toEqual([]);
+    expect(body).not.toContain("infra/staging");
   });
 
   it("refuses a cursor R2 does not accept", async () => {

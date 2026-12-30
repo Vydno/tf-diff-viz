@@ -133,17 +133,25 @@ export function createHandler(overrides: Partial<HandlerDeps> = {}) {
     ...overrides,
   };
 
+  let saidUnchecked = false;
+
   return async function handle(request: Request, env: Env): Promise<Response> {
     const method = request.method;
     if (method !== "GET" && method !== "HEAD") {
       return textResponse("Method not allowed: this site is read-only.", 405, { Allow: "GET, HEAD" });
     }
 
-    const access = await checkAccess(request, accessConfig(env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD), deps);
+    const config = accessConfig(env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD, env.ACCESS_IN_FRONT_IS_ONLY_CHECK);
+    if (config.kind === "off" && !saidUnchecked) {
+      // Once per isolate, on its first request: variables arrive with a request.
+      saidUnchecked = true;
+      console.warn("ACCESS_IN_FRONT_IS_ONLY_CHECK is set: this Worker does not check Access tokens, Cloudflare Access in front of it is the only check");
+    }
+    const access = await checkAccess(request, config, deps);
     if (!access.ok) {
       // A fixed reason, never the token or its claims.
       console.warn(`access check failed: ${access.reason}`);
-      const text = access.status === 403 ? "Forbidden" : access.status === 503 ? "Cannot verify access right now" : "Access check is misconfigured";
+      const text = access.status === 403 ? "Forbidden" : access.status === 503 ? "Cannot verify access right now" : access.reason;
       return textResponse(text, access.status);
     }
 

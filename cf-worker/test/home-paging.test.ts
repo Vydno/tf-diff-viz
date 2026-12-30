@@ -14,6 +14,8 @@ import { addRun, at, FakeBucket, inv, runJson, SHA_A, SHA_B, SHA_C, type RunSpec
 
 const BOUND = 1 + LIMITS.homeListCalls + LIMITS.homeCalls;
 const HOME = "https://plans.example.com/";
+/** These tests are about paging; access.test.ts and handler-access.test.ts cover the Access check. */
+const env = (bucket: FakeBucket) => ({ BUCKET: bucket, ACCESS_IN_FRONT_IS_ONLY_CHECK: "true" });
 
 interface Page {
   /** `<scope>/<run>: <slugs>` of each card. */
@@ -27,7 +29,7 @@ interface Page {
 async function open(bucket: FakeBucket, after?: string): Promise<Page> {
   bucket.resetCalls();
   const handle = createHandler({ now: () => Date.parse(at(0)), cache: new MetaCache() });
-  const res = await handle(new Request(after === undefined ? HOME : `${HOME}?after=${encodeURIComponent(after)}`), { BUCKET: bucket });
+  const res = await handle(new Request(after === undefined ? HOME : `${HOME}?after=${encodeURIComponent(after)}`), env(bucket));
   expect(res.status).toBe(200);
   const text = await res.text();
   const cards = text
@@ -516,7 +518,7 @@ describe("the cursor", () => {
     ["too many runs", `${T}~7-1${`~a.${NEWER}.1-1.${T}`.repeat(LIMITS.homeCarried + 1)}`],
     ["too much of it", `${T}~7-1~a.${NEWER}.1-1.${T}${`.${T}`.repeat(LIMITS.homeCursorChars / 14)}`],
   ])("is refused with %s", async (_name, after) => {
-    const res = await createHandler()(new Request(`${HOME}?after=${encodeURIComponent(after)}`), { BUCKET: new FakeBucket() });
+    const res = await createHandler()(new Request(`${HOME}?after=${encodeURIComponent(after)}`), env(new FakeBucket()));
     expect(res.status).toBe(400);
   });
 
@@ -576,7 +578,7 @@ describe("a run with more keys than one list gives", () => {
     expect(text).toContain(NOTE);
     const link = /<p class="note">[^<]*<a href="([^"]*)"/.exec(text)![1]!;
     expect(link).toBe(`/view/pr-1/${SHA_A}/5-1/${ws(0)}`);
-    const run = await (await createHandler()(new Request(new URL(link, HOME)), { BUCKET: bucket })).text();
+    const run = await (await createHandler()(new Request(new URL(link, HOME)), env(bucket))).text();
     expect(run).toContain(`>${ws(500)}</a>`);
   });
 
@@ -594,7 +596,7 @@ describe("a run with more keys than one list gives", () => {
     const { text } = await open(bucket);
     expect(text).toContain(NOTE);
     expect(text).not.toContain("<b>");
-    const run = await (await createHandler()(new Request(`${HOME}view/pr-1/${SHA_A}/1000-1/${ws(0)}`), { BUCKET: bucket })).text();
+    const run = await (await createHandler()(new Request(`${HOME}view/pr-1/${SHA_A}/1000-1/${ws(0)}`), env(bucket))).text();
     expect(run).toContain(`>${ws(129)}</a>`);
   });
 });

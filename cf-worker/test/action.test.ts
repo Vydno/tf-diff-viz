@@ -39,7 +39,7 @@ beforeAll(() => {
   for (const [key, content] of tree) bucket.putText(key, content);
   const handle = createHandler({ cache: new MetaCache() });
   get = async (path) => {
-    const res = await handle(new Request(`https://plans.example.com${path}`), { BUCKET: bucket });
+    const res = await handle(new Request(`https://plans.example.com${path}`), { BUCKET: bucket, ACCESS_IN_FRONT_IS_ONLY_CHECK: "true" });
     return { status: res.status, type: res.headers.get("Content-Type") ?? "", body: await res.text() };
   };
 }, 60_000);

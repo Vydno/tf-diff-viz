@@ -91,8 +91,37 @@ worker says so. If its `run.json` is gone, the report is still shown.
 
 In the R2 section of the dashboard, create an R2 API token with **Object Read
 & Write** permission, limited to **this bucket only**. Store its access key ID
-and secret as GitHub Actions secrets, and use them in the upload step from
-[`docs/hosting.md`](../docs/hosting.md). The worker doesn't use this token.
+and secret as GitHub Actions secrets for the upload step. The worker doesn't
+use this token.
+
+Give the report action a **`site-dir`**, and sync that directory to the root of
+the bucket. `site-dir` is what writes the `runs/` and `index/` keys above:
+
+```yaml
+- uses: Vydno/tf-diff-viz@v1
+  id: report
+  with:
+    # ...your plan and label...
+    site-dir: ${{ runner.temp }}/tf-diff-viz-bucket
+
+- name: Publish to R2
+  env:
+    AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+    AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+    AWS_SESSION_TOKEN: ""
+    AWS_REGION: auto
+    AWS_DEFAULT_REGION: auto
+    ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+    SITE_DIR: ${{ steps.report.outputs.site-dir }}
+  run: |
+    aws s3 sync "$SITE_DIR" "s3://${{ vars.R2_BUCKET }}/" \
+      --no-follow-symlinks --endpoint-url "$ENDPOINT" --only-show-errors
+```
+
+In [`docs/hosting.md`](../docs/hosting.md), a recipe that uploads to
+`pr-<n>/<run_id>/` does not fit: the worker never lists those keys. A recipe
+with `site-dir` fits, but may also set `show-sensitive: true`. The worker
+doesn't need that; leave it out unless every reader may see your secrets.
 
 ### 3. Point the worker at your bucket and hostname
 
@@ -122,12 +151,11 @@ In Zero Trust, add a **self-hosted** Access application:
 
 Create the application first, so the hostname is never reachable without it.
 
-### 5. Optionally, have the worker check the Access token too
+### 5. Give the worker what it needs to check the Access token
 
-Access already blocks unauthenticated requests at the edge. To also have the
-worker verify the `Cf-Access-Jwt-Assertion` header itself (signature against
-your team's keys, issuer, audience, expiry), set both variables in
-`wrangler.jsonc`:
+Access blocks unauthenticated requests at the edge, and the worker verifies the
+`Cf-Access-Jwt-Assertion` header itself as well (signature against your team's
+keys, issuer, audience, expiry). Set both variables in `wrangler.jsonc`:
 
 ```jsonc
 "vars": {
@@ -136,10 +164,20 @@ your team's keys, issuer, audience, expiry), set both variables in
 }
 ```
 
-With both set, a request without a valid token gets a 403. With only one set,
-every request gets a 500, so a half-finished configuration fails closed rather
-than open. This protects against a route that bypasses Access by mistake,
-such as a second hostname or a policy that was removed.
+With both set, a request without a valid token gets a 403. **With neither set,
+which is how the file ships, or only one, every request gets a 500** that names
+what is missing, so an unfinished configuration fails closed. The check
+protects against a route that bypasses Access by mistake, such as a second
+hostname or an Access application that was removed.
+
+**Running without this check.** Set `ACCESS_IN_FRONT_IS_ONLY_CHECK` to exactly
+`"true"` and leave the other two empty. The worker then serves every report to
+whoever reaches it, and Cloudflare Access in front of it is the only check: if
+the Access application is missing, covers another hostname or is deleted later,
+the reports are public. The worker logs one line saying so when an isolate gets
+its first request. Any other value leaves the worker refusing. If either
+`ACCESS_TEAM_DOMAIN` or `ACCESS_AUD` is set, this variable is ignored, so it can
+never switch off a check you configured.
 
 The team's signing keys are fetched from
 `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` and kept in the
@@ -305,15 +343,21 @@ fit is paged, or the page says what it left out:
 Fetch API or to Cloudflare services like R2, KV, or D1". Per invocation it
 allows 50 "subrequests" on Workers Free and 10,000 on Paid, and, in a row of its
 own, 1,000 "subrequests to internal services" on Free and by default 10,000 on
-Paid. The heaviest page (501) fits either plan if R2 bindings count as internal
-services, which the page does not spell out. It also gives a request on Free
-10 ms of CPU time. Measured in Node on a laptop (Apple M5 Pro), not on
-Cloudflare, the home page with 60 runs took about 11 ms of CPU for 100
-workspaces and 7 ms for 20 as the first request of a new process, and about
-2 ms and 0.5 ms once the code was warm. So a bucket with around 100 workspaces
-may need the paid plan; that has not been tried on Cloudflare. A Worker has at
+Paid. The subrequests of the heaviest page (501) fit either plan if R2 bindings
+count as internal services, which the page does not spell out. A Worker has at
 most six calls waiting for a response at once and queues the rest. With 100
 workspaces, the home page waits on about 17 rounds of `list`.
+
+CPU time is a separate limit, and **it has not been measured on Cloudflare**.
+Workers Free allows 10 ms of CPU per request. Measured in Node on a laptop
+(Apple M5 Pro), the home page with 60 runs took about 11 ms of CPU for 100
+workspaces and 7 ms for 20 as the first request of a new process, and about
+2 ms and 0.5 ms once the code was warm. In a rougher run there, `/pr/<n>` with
+5,000 keys also came near or over 10 ms. So Free may not be enough for a bucket
+with around 100 workspaces or a pull request with thousands of keys. If
+Cloudflare reports that the Worker exceeded its CPU limit (error 1102), move to
+Workers Paid, which allows far more, or lower `homeWorkspaces`,
+`scopeListPages` and `scopePageReads` in `src/limits.ts`.
 
 R2 bills `list` as a Class A operation and `get`/`head` as Class B. A home
 page view with *W* workspaces costs about 1 + *W* Class A operations, plus one
@@ -334,8 +378,10 @@ npm run dev                                    # http://localhost:8787
 ```
 
 The seed script writes only to wrangler's local simulator under
-`.wrangler/state`. Access isn't involved locally. To try the token checks, set
-the two variables and send a header yourself.
+`.wrangler/state`. Access isn't involved locally, so `npm run dev` passes
+`--var ACCESS_IN_FRONT_IS_ONLY_CHECK:true`; a plain `npx wrangler dev` refuses
+every request, as a deploy would. To try the token checks, set the two
+variables from step 5, which win over that flag, and send a header yourself.
 
 ## What it does not do
 
