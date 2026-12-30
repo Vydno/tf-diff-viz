@@ -63,16 +63,18 @@ jobs:
           done
       # In copies, because Terraform 1.6 cannot initialise a template that holds
       # these tests. The provider is mocked: no credentials, nothing is created.
-      - name: terraform test, the R2 templates
+      - name: terraform test, every template
         run: |
-          for name in r2-access r2-access-history; do
+          for file in examples/hosting/*/versions.tf; do
+            name=$(basename "$(dirname "$file")")
             echo "::group::$name"
             dir="$RUNNER_TEMP/$name"
             cp -R "examples/hosting/$name" "$dir"
-            cp examples/hosting/tests/access.tftest.hcl "$dir/"
-            if [ -f "examples/hosting/tests/$name.tftest.hcl" ]; then
-              cp "examples/hosting/tests/$name.tftest.hcl" "$dir/"
-            fi
+            # Not optional: a template without tests fails here.
+            cp "examples/hosting/tests/$name.tftest.hcl" "$dir/"
+            case "$name" in
+              r2-*) cp examples/hosting/tests/access.tftest.hcl "$dir/" ;;
+            esac
             terraform -chdir="$dir" init -backend=false -input=false
             terraform -chdir="$dir" test
             echo "::endgroup::"

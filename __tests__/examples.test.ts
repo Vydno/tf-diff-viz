@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { exampleFiles, variants } from "../scripts/example-variants.mjs";
@@ -150,6 +150,100 @@ describe("example workflows", () => {
       "examples/workflows/r2-single-workspace.yml": r2,
       "examples/workflows/s3-single-workspace.yml": ["presigned-link"],
     });
+  });
+});
+
+/** The steps of every job, with the job's name. */
+function allSteps(source: string): { job: string; step: Node }[] {
+  return Object.entries(node(readYaml(source)["jobs"], "jobs")).flatMap(([job, value]) =>
+    (node(value, job)["steps"] as unknown[]).map((step) => ({ job, step: node(step, `a step of ${job}`) })),
+  );
+}
+
+/** What makes a storage workflow publish more than it should, or to more people. */
+function leaks(source: string): string[] {
+  const found: string[] = [];
+  const events = Object.keys(node(readYaml(source)["on"], "on"));
+  // The only event these are written for. pull_request_target would hand the
+  // secrets and the OIDC token to a pull request from a fork.
+  if (events.join() !== "pull_request") found.push(`runs on ${events.join()}`);
+  for (const { job, step } of allSteps(source)) {
+    const uses = String(step["uses"] ?? "");
+    const given = step["with"] === undefined ? {} : node(step["with"], `${uses}: with`);
+    if ("show-sensitive" in given) found.push(`${job}: show-sensitive is set`);
+    // Everyone who can read the repository can open an artifact, so only the
+    // masked model may be one: not site-dir, out-dir or a path that is either.
+    if (/upload.*artifact/i.test(uses) && given["path"] !== "${{ steps.report.outputs.model-file }}") {
+      found.push(`${job}: uploads ${String(given["path"])} as an artifact`);
+    }
+  }
+  return found;
+}
+
+describe("storage workflows", () => {
+  const files = exampleFiles().filter((file) => file.startsWith("examples/workflows/"));
+
+  it("are the four that these checks were written for", () => {
+    expect(files.map((file) => file.replace("examples/workflows/", ""))).toEqual([
+      "r2-matrix.yml",
+      "r2-monorepo.yml",
+      "r2-single-workspace.yml",
+      "s3-single-workspace.yml",
+    ]);
+  });
+
+  it.each(files)("%s as shipped keeps secrets and unmasked pages in", (file) => {
+    expect(leaks(read(file))).toEqual([]);
+  });
+
+  it.each(files)("%s with its optional lines shows secrets only where the option says so", (file) => {
+    for (const variant of variants(read(file), file)) {
+      const expected = ["show-sensitive", "all-options"].includes(variant.name) ? [expect.stringMatching(/: show-sensitive is set$/)] : [];
+      expect(leaks(variant.source), variant.name).toEqual(expected);
+    }
+  });
+
+  it("r2-monorepo.yml selects the terraform workspace before it plans", () => {
+    const steps = allSteps(read("examples/workflows/r2-monorepo.yml"))
+      .filter(({ job }) => job === "plan")
+      .map(({ step }) => step);
+    const at = (command: string): number => steps.findIndex((step) => String(step["run"]).startsWith(command));
+    const select = at("terraform workspace select");
+    expect(steps[select]).toEqual({
+      if: "matrix.workspace",
+      run: 'terraform workspace select -- "$WORKSPACE"',
+      "working-directory": "${{ matrix.dir }}",
+      env: { WORKSPACE: "${{ matrix.workspace }}" },
+    });
+    expect(select).toBeGreaterThan(at("terraform init"));
+    expect(select).toBeLessThan(at("terraform plan"));
+  });
+});
+
+/**
+ * The rest of the templates is checked by `terraform test`, see
+ * examples/hosting/tests/. That cannot create the upload token: the permission is
+ * looked up in a list, and Terraform mocks every list as empty.
+ */
+describe("the R2 upload token", () => {
+  it.each(["r2-access", "r2-access-history"])("%s may only read and write objects in the reports bucket", (name) => {
+    const dir = `examples/hosting/${name}`;
+    const tokens = readdirSync(join(ROOT, dir))
+      .filter((file) => file.endsWith(".tf"))
+      .flatMap((file) => read(`${dir}/${file}`).match(/^resource "cloudflare_(?:account|api)_token".*/gm) ?? []);
+    expect(tokens).toEqual(['resource "cloudflare_account_token" "upload" {']);
+
+    const source = read(`${dir}/token.tf`).replace(/^ *#.*\n/gm, "");
+    expect(source.match(/group\.name.*/g)).toEqual(['group.name == "Workers R2 Storage Bucket Item Write"']);
+    const policies = /^  policies = \[\{\n([\s\S]*?)^  \}\]$/m.exec(source)?.[1];
+    expect(policies?.split("\n").map((line) => line.trim().replace(/ +/g, " "))).toEqual([
+      'effect = "allow"',
+      "permission_groups = [{ id = local.object_write_id }]",
+      "resources = jsonencode({",
+      '"com.cloudflare.edge.r2.bucket.${var.account_id}_default_${cloudflare_r2_bucket.reports.name}" = "*"',
+      "})",
+      "",
+    ]);
   });
 });
 

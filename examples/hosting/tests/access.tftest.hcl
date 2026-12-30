@@ -1,12 +1,14 @@
-# The checks on who may read the reports, for r2-access and r2-access-history.
+# Who may read the reports and when they expire, for r2-access and
+# r2-access-history.
 # Cloudflare is mocked: no credentials, and no calls to it.
 #
 # The tests are not in the templates' own directories because Terraform 1.6
 # refuses to initialise a directory that holds a test with a mock provider.
 # .github/workflows/templates.yml copies them in and runs them.
 #
-# Every run is limited to the Access application and what it needs: the upload
-# token looks up a permission in a list, and a mocked list is always empty.
+# Every run is limited to what it checks: the upload token looks up a permission
+# in a list, and a mocked list is always empty. __tests__/examples.test.ts reads
+# the token's rights from token.tf instead.
 
 mock_provider "cloudflare" {}
 
@@ -16,6 +18,49 @@ variables {
   access_team_domain = "https://your-team.cloudflareaccess.com" # r2-access-history only
   hostname           = "plans.example.com"
   allowed_emails     = ["devops@example.com"]
+}
+
+run "closed" {
+  plan_options {
+    target = [cloudflare_zero_trust_access_application.reports, cloudflare_r2_managed_domain.off]
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_policy.readers.decision == "allow"
+    error_message = "The policy does not ask for a sign-in: any other decision than allow opens the reports or locks everyone out."
+  }
+  assert {
+    condition     = [for rule in cloudflare_zero_trust_access_policy.readers.include : rule.email.email] == ["devops@example.com"]
+    error_message = "The policy lets in someone else than the people listed."
+  }
+  assert {
+    condition     = [for policy in cloudflare_zero_trust_access_application.reports.policies : policy.id] == [cloudflare_zero_trust_access_policy.readers.id]
+    error_message = "The application uses another policy than the one checked here."
+  }
+  assert {
+    condition     = [for d in cloudflare_zero_trust_access_application.reports.destinations : "${d.type} ${d.uri}"] == ["public plans.example.com"]
+    error_message = "The application does not cover the whole hostname."
+  }
+  assert {
+    condition     = cloudflare_r2_managed_domain.off.enabled == false && cloudflare_r2_managed_domain.off.bucket_name == cloudflare_r2_bucket.reports.name
+    error_message = "The bucket's r2.dev address is on, which goes around Access."
+  }
+}
+
+run "reports_expire" {
+  plan_options {
+    target = [cloudflare_r2_bucket_lifecycle.reports]
+  }
+  variables {
+    retention_days = 14
+  }
+  assert {
+    condition = {
+      for rule in cloudflare_r2_bucket_lifecycle.reports.rules :
+      rule.conditions.prefix => rule.delete_objects_transition.condition.max_age
+      if rule.enabled && rule.delete_objects_transition != null
+    } == { "runs/" = 14 * 86400, "index/" = 14 * 86400 }
+    error_message = "runs/ and index/ do not expire together after retention_days."
+  }
 }
 
 run "nobody_allowed" {

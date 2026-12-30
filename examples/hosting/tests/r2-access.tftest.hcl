@@ -81,3 +81,28 @@ run "replacing_the_application_replaces_the_domain" {
     error_message = "The application was replaced and the domain stayed up: the bucket was public in between."
   }
 }
+
+run "renaming_the_hostname_replaces_both" {
+  plan_options {
+    target = [cloudflare_r2_custom_domain.reports]
+  }
+  variables {
+    hostname = "reports.example.com"
+  }
+  override_resource {
+    target = cloudflare_zero_trust_access_application.reports
+    values = { id = "application-4" }
+  }
+  override_resource {
+    target = cloudflare_r2_custom_domain.reports
+    values = { zone_name = "domain-4" }
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_application.reports.id == "application-4"
+    error_message = "The application was moved in place: Access left the old hostname while the bucket still answered there."
+  }
+  assert {
+    condition     = cloudflare_r2_custom_domain.reports.zone_name == "domain-4" && cloudflare_r2_custom_domain.reports.domain == "reports.example.com"
+    error_message = "The bucket's domain was not replaced along with the application."
+  }
+}
