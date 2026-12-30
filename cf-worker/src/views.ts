@@ -104,9 +104,9 @@ export function homePage(data: HomePage, now: number, paged: boolean): string {
     return group;
   });
   const notes: Html[] = [];
-  if (data.workspaces > data.merged) {
+  if (data.workspaces > data.merged || !data.complete) {
     notes.push(
-      html`<p class="note">This bucket has ${data.workspaces}${data.workspaces >= 1000 ? "+" : ""} workspaces; recent runs are merged from the first ${data.merged} (by name). Use pull request or workspace pages for the rest.</p>`,
+      html`<p class="note">This bucket has ${data.workspaces}${data.complete ? "" : "+"} workspaces; recent runs are merged from the first ${data.merged} (by name). Use pull request or workspace pages for the rest.</p>`,
     );
   }
   const body = main(html`<h1>Recent runs</h1>

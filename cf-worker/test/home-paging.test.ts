@@ -5,11 +5,12 @@
  * otherwise, every run is shown once and no page is empty.
  */
 import { describe, expect, it } from "vitest";
-import { formatHomeCursor, parseHomeCursor, placeOfJunk, type CarriedRun } from "../src/home-cursor";
+import { comparePlaces, formatHomeCursor, parseHomeCursor, placeOfJunk, type CarriedRun } from "../src/home-cursor";
 import { createHandler } from "../src/index";
+import { parseIndexKey } from "../src/layout";
 import { LIMITS } from "../src/limits";
 import { MetaCache } from "../src/store";
-import { addRun, at, FakeBucket, inv, SHA_A, SHA_B } from "./fake-bucket";
+import { addRun, at, FakeBucket, inv, runJson, SHA_A, SHA_B, SHA_C, type RunSpec } from "./fake-bucket";
 
 const BOUND = 1 + LIMITS.homeListCalls + LIMITS.homeCalls;
 const HOME = "https://plans.example.com/";
@@ -34,7 +35,8 @@ async function open(bucket: FakeBucket, after?: string): Promise<Page> {
     .slice(1)
     .map((card) => {
       const views = [...card.matchAll(/href="\/view\/([^"]*)"/g)].map((m) => m[1]!.split("/"));
-      return `${views[0]![0]}/${views[0]![2]}: ${views.map((v) => v[3]).sort().join(" ")}`;
+      // The note on a card cut short links to one of its workspaces again.
+      return `${views[0]![0]}/${views[0]![2]}: ${[...new Set(views.map((v) => v[3]))].sort().join(" ")}`;
     });
   const older = /href="\/\?after=([^"]*)"/.exec(text)?.[1];
   return { cards, text, calls: bucket.total, after: older === undefined ? undefined : decodeURIComponent(older) };
@@ -42,6 +44,7 @@ async function open(bucket: FakeBucket, after?: string): Promise<Page> {
 
 async function walk(bucket: FakeBucket, limit = 400): Promise<Page[]> {
   const pages: Page[] = [];
+  const links = new Set<string>();
   let after: string | undefined;
   do {
     expect(pages.length, "pages without an end").toBeLessThan(limit);
@@ -50,6 +53,10 @@ async function walk(bucket: FakeBucket, limit = 400): Promise<Page[]> {
     expect(page.after?.length ?? 0).toBeLessThanOrEqual(LIMITS.homeCursorChars);
     pages.push(page);
     after = page.after;
+    if (after !== undefined) {
+      expect(links.has(after), `the link ${after} a second time`).toBe(false);
+      links.add(after);
+    }
   } while (after !== undefined);
   return pages;
 }
@@ -58,15 +65,36 @@ const ws = (n: number) => `ws-${String(n).padStart(3, "0")}`;
 const card = (run: string, slugs: string[], scope = "pr-1") => `${scope}/${run}: ${[...slugs].sort().join(" ")}`;
 const emptyBeforeLast = (pages: Page[]) => pages.slice(0, -1).filter((p) => p.cards.length === 0).length;
 
-/** Groups of `overlap` runs that start a second apart, their workspaces three seconds apart, the groups an hour apart. */
+/** The most entries of other runs that stand between the first and the last entry of one run, in the indexes `/` merges. */
+function widest(bucket: FakeBucket): number {
+  const slugs = [...new Set([...bucket.objects.keys()].filter((k) => k.startsWith("index/")).map((k) => k.split("/")[2]!))].sort();
+  const merged = new Set(slugs.slice(0, LIMITS.homeWorkspaces));
+  const runs = [...bucket.objects.keys()]
+    .map(parseIndexKey)
+    .filter((e) => e !== undefined && merged.has(e.slug))
+    .sort((a, b) => comparePlaces(a!, b!))
+    .map((e) => e!.run);
+  const first = new Map<string, number>();
+  const count = new Map<string, number>();
+  let most = 0;
+  runs.forEach((run, i) => {
+    if (!first.has(run)) first.set(run, i);
+    count.set(run, (count.get(run) ?? 0) + 1);
+    most = Math.max(most, i + 1 - first.get(run)! - count.get(run)!);
+  });
+  return most;
+}
+
+/** Groups of `overlap` runs that start a second apart and go on until long after the last of them started, the groups ten hours apart. */
 function overlapping(overlap: number, workspaces: number, runs: number): { bucket: FakeBucket; cards: string[] } {
   const bucket = new FakeBucket();
   const slugs = Array.from({ length: workspaces }, (_, w) => ws(w));
+  const pace = Math.max(1 / 20, overlap / 20 / (workspaces - 1));
   const cards: string[] = [];
   for (let r = 0; r < runs; r++) {
-    const start = Math.floor(r / overlap) * 60 + (r % overlap) / 60;
+    const start = Math.floor(r / overlap) * 600 + (r % overlap) / 60;
     const run = `${1000 + r}-1`;
-    slugs.forEach((slug, w) => addRun(bucket, { scope: "pr-1", sha: SHA_A, run, slug, createdAt: at(start + w / 20), html: "x" }));
+    slugs.forEach((slug, w) => addRun(bucket, { scope: "pr-1", sha: SHA_A, run, slug, createdAt: at(start + w * pace), html: "x" }));
     cards.push(card(run, slugs));
   }
   return { bucket, cards: cards.reverse() };
@@ -75,12 +103,40 @@ function overlapping(overlap: number, workspaces: number, runs: number): { bucke
 /** Pages when every one but the last is as full as whole runs make it. */
 const fewest = (runs: number, workspaces: number) => Math.ceil(runs / Math.max(1, Math.floor(LIMITS.homeEntries / workspaces)));
 
+/** Whether a link names as many runs as it may, or has no room for one more of a `ws-000` workspace. */
+function atLimit(after: string): boolean {
+  const longest = `~${ws(0)}.${inv(at(0))}.9999-1.${inv(at(0))}.${inv(at(0))}`.length;
+  return parseHomeCursor(after)!.carried.length === LIMITS.homeCarried || after.length + longest > LIMITS.homeCursorChars;
+}
+
+/** The runs of these cards. Where R2 returns short pages, a card may not list all its workspaces. */
+const runsOf = (cards: string[]) => cards.map((c) => c.split(":")[0]!);
+
+/** Every run is shown, and shown again only after a page whose link had no room left. */
+function expectWhole(pages: Page[], cards: string[]): void {
+  const shownOn = new Map<string, number>();
+  pages.forEach((page, p) => {
+    for (const c of runsOf(page.cards)) {
+      const before = shownOn.get(c);
+      if (before !== undefined) expect(pages.slice(before, p).some((q) => atLimit(q.after!)), `${c} on pages ${before} and ${p}`).toBe(true);
+      shownOn.set(c, p);
+    }
+  });
+  expect([...shownOn.keys()].sort()).toEqual(runsOf(cards).sort());
+}
+
 describe("runs that overlap", () => {
-  const cases = [2, 3, 5].flatMap((overlap) => [2, 15, 21, 25, 30, 41, 60, 100, 130].map((workspaces) => [overlap, workspaces] as const));
+  const cases = [
+    ...[45, 50, 55].map((overlap) => [overlap, 2] as const),
+    ...[4, 5, 8].map((overlap) => [overlap, 15] as const),
+    ...[4, 5].flatMap((overlap) => [21, 25, 30].map((workspaces) => [overlap, workspaces] as const)),
+    ...[2, 3, 5].flatMap((overlap) => [60, 100, 130].map((workspaces) => [overlap, workspaces] as const)),
+  ];
 
   it.each(cases)("are shown once each, newest first: %i at a time, %i workspaces", async (overlap, workspaces) => {
     const runs = overlap * 4;
     const { bucket, cards } = overlapping(overlap, workspaces, runs);
+    expect(widest(bucket)).toBeGreaterThan(LIMITS.homeEntries);
     const pages = await walk(bucket);
     // Past the merged workspaces and the reads, a card has links without details, and is still whole.
     expect(pages.flatMap((p) => p.cards)).toEqual(cards);
@@ -99,22 +155,27 @@ describe("runs that overlap", () => {
     };
   }
 
-  /** Runs of random size, start, pace and choice of workspaces; some have a job that ended much later. */
+  /**
+   * Runs of random size, start, length and choice of workspaces. Each goes on
+   * while so many others start that more than a page of their entries lies
+   * between its own, and some have a job that ended much later still.
+   */
   function generated(seed: number): { bucket: FakeBucket; cards: string[]; largest: number } {
     const next = random(seed);
     const int = (from: number, to: number) => from + Math.floor(next() * (to - from + 1));
     const bucket = new FakeBucket();
-    const all = [2, 8, 40, 130][seed % 4]!;
+    const all = [5, 8, 40, 130][seed % 4]!;
     const gap = [0.01, 1, 20][int(0, 2)]!;
+    const others = Math.ceil((2 * LIMITS.homeEntries) / Math.min(all, LIMITS.homeWorkspaces)) + 1;
     const cards: string[] = [];
     let largest = 0;
     let start = 0;
-    for (let r = 0; r < int(20, 45); r++) {
+    for (let r = others + int(15, 30); r > 0; r--) {
       const run = `${int(1, 9)}${100 + r}-${int(1, 2)}`;
       const scope = next() < 0.3 ? "manual" : `pr-${int(1, 3)}`;
       const slugs = Array.from({ length: all }, (_, w) => ws(w)).filter(() => next() < 0.8);
       if (slugs.length === 0) slugs.push(ws(0));
-      const pace = next() * 0.2;
+      const pace = (gap * others * (0.8 + next() * 0.4)) / slugs.length;
       slugs.forEach((slug, w) => {
         const late = next() < 0.02 ? int(100, 3000) : 0;
         addRun(bucket, { scope, sha: SHA_A, run, slug, createdAt: at(start + w * pace + late), html: "x" });
@@ -123,6 +184,7 @@ describe("runs that overlap", () => {
       largest = Math.max(largest, slugs.length);
       start += next() * gap;
     }
+    expect(widest(bucket), "entries of other runs inside one run").toBeGreaterThan(LIMITS.homeEntries);
     return { bucket, cards, largest };
   }
 
@@ -134,16 +196,14 @@ describe("runs that overlap", () => {
     expect(pages.length).toBeLessThanOrEqual(fewest(cards.length, Math.min(largest, LIMITS.homeEntries)) + 1);
   }, 60_000);
 
-  it.each([7, 100])("are never lost when R2 returns %i keys at a time", async (shortPages) => {
-    for (const seed of [1, 2, 3, 4]) {
+  it.each([1, 2, 7, 100])("are never lost when R2 returns %i keys at a time, and repeated only past the link's limits", async (shortPages) => {
+    // The large ones take thousands of pages of one key.
+    for (const seed of shortPages < 7 ? [1, 4, 5, 8] : [1, 2, 3, 4, 5, 6, 7, 8]) {
       const { bucket, cards } = generated(seed);
       bucket.shortPages = shortPages;
-      const pages = await walk(bucket);
-      const runs = (list: string[]) => new Set(list.map((c) => c.split(":")[0]));
-      expect(runs(pages.flatMap((p) => p.cards))).toEqual(runs(cards));
-      expect(emptyBeforeLast(pages)).toBe(0);
+      expectWhole(await walk(bucket, 2000), cards);
     }
-  }, 60_000);
+  }, 120_000);
 
   it("are shown once when the jobs of one span all the others", async () => {
     const bucket = new FakeBucket();
@@ -186,6 +246,98 @@ describe("one workflow run for several pull requests", () => {
     const cards = (await walk(bucket)).flatMap((p) => p.cards);
     expect(cards.filter((c) => c.includes("/5-1:"))).toEqual(["pr-1/5-1: a z", "pr-2/5-1: a z"]);
     expect(cards).toHaveLength(402);
+  });
+
+  it.each([undefined, 7, 1])("shows a hundred of them in one millisecond within the bound, %s keys at a time", async (shortPages) => {
+    const bucket = new FakeBucket();
+    const expected: string[] = [];
+    // The most calls an entry can cost: each has to be read, and names a directory of its own.
+    for (const run of ["7-1", "6-1", "5-1"]) {
+      for (let w = 0; w < LIMITS.homeWorkspaces; w++) {
+        addRun(bucket, { scope: `pr-${w + 1}`, sha: SHA_A, run, slug: ws(w), createdAt: at(0) });
+        expected.push(`pr-${w + 1}/${run}`);
+      }
+    }
+    bucket.shortPages = shortPages;
+    const pages = await walk(bucket);
+    expect(runsOf(pages.flatMap((p) => p.cards)).sort()).toEqual(expected.sort());
+    // Even next to the longest link, which here names sixty entries that are there.
+    const newest = inv(at(0));
+    const crafted = Array.from({ length: LIMITS.homeCarried }, (_, w) => `~${ws(w)}.${newest}.5-1.${newest}`).join("");
+    const page = await open(bucket, `${newest}~5-1${crafted}`);
+    expect(page.calls).toBeLessThanOrEqual(BOUND);
+    expect(page.cards.length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it.each([undefined, 7, 1])("shows each of them once when their entries alternate, %s keys at a time", async (shortPages) => {
+    const bucket = new FakeBucket();
+    bucket.shortPages = shortPages;
+    const expected: string[] = [];
+    for (let r = 0; r < 60; r++) {
+      const run = `${1000 + r}-1`;
+      // The same minutes under both, in other workspaces.
+      for (const [w, slug] of ["a", "b", "c"].entries()) {
+        addRun(bucket, { scope: "pr-1", sha: SHA_A, run, slug, createdAt: at(r * 2 + w * 20) });
+        addRun(bucket, { scope: "pr-2", sha: SHA_B, run, slug: `${slug}2`, createdAt: at(r * 2 + w * 20) });
+      }
+      expected.push(card(run, ["a", "b", "c"]), card(run, ["a2", "b2", "c2"], "pr-2"));
+    }
+    const pages = await walk(bucket);
+    expectWhole(pages, expected);
+    if (shortPages === undefined) expect(pages.flatMap((p) => p.cards).sort()).toEqual(expected.sort());
+  }, 60_000);
+});
+
+describe("entries planted under the run id of an honest run", () => {
+  const RUNS = 200;
+  const honest = (r: number, slug: string): RunSpec => ({ scope: "pr-1", sha: SHA_A, run: `${1000 + r}-1`, slug, createdAt: at(r * 10 + (slug === "prod" ? 3 : 0)) });
+
+  function victims(): { bucket: FakeBucket; cards: string[] } {
+    const bucket = new FakeBucket();
+    for (let r = 0; r < RUNS; r++) for (const slug of ["app", "prod"]) addRun(bucket, honest(r, slug));
+    return { bucket, cards: Array.from({ length: RUNS }, (_, r) => card(`${1000 + r}-1`, ["app", "prod"])) };
+  }
+
+  it.each([
+    [1, undefined],
+    [60, undefined],
+    [60, 7],
+  ])("do not hide it when they name another pull request at its times: %i runs, %s keys at a time", async (planted, shortPages) => {
+    const { bucket, cards } = victims();
+    bucket.shortPages = shortPages;
+    for (let k = 0; k < planted; k++) {
+      const r = 50 + k;
+      const evil = { scope: "pr-666", sha: SHA_C, run: `${1000 + r}-1` };
+      addRun(bucket, { ...evil, slug: "evil", createdAt: at(100_000 + k) });
+      for (const slug of ["app", "prod"]) addRun(bucket, { ...evil, slug, createdAt: honest(r, slug).createdAt, noIndex: true });
+      cards.push(card(evil.run, ["app", "evil", "prod"], "pr-666"));
+    }
+    expect(runsOf((await walk(bucket)).flatMap((p) => p.cards)).sort()).toEqual(runsOf(cards).sort());
+  }, 60_000);
+
+  it("do not hide it when the entry is junk and its directory holds a record more", async () => {
+    const { bucket, cards } = victims();
+    for (let r = 50; r < 110; r++) {
+      const run = `${1000 + r}-1`;
+      bucket.putText(`index/workspaces/evil/${inv(at(100_000 + r))}-${run}.json`, "{}");
+      bucket.putText(`runs/pr-1/${SHA_A}/${run}/evil/run.json`, JSON.stringify(runJson({ ...honest(r, "app"), slug: "evil" })));
+    }
+    expect((await walk(bucket)).flatMap((p) => p.cards).sort()).toEqual(cards.sort());
+  });
+
+  it("do not hide it when there are more of them than one run reads", async () => {
+    const { bucket, cards } = victims();
+    for (let k = 0; k < 350; k++) bucket.putText(`index/workspaces/evil/${inv(at(1003 + k / 100))}-1100-1.json`, "{}");
+    expect((await walk(bucket)).flatMap((p) => p.cards).sort()).toEqual(cards.sort());
+  });
+
+  it("cannot vouch for it in a link when they name something else", async () => {
+    const { bucket } = victims();
+    addRun(bucket, { scope: "pr-666", sha: SHA_C, run: "1050-1", slug: "evil", createdAt: at(100_000) });
+    const newest = inv(at(100_000));
+    // Everything the honest run has is said to come later than what is accounted for.
+    const { cards } = await open(bucket, `${inv(at(505))}~1-1~evil.${newest}.1050-1.${newest}.${inv(at(0))}`);
+    expect(cards[0]).toBe("pr-1/1050-1: app prod");
   });
 });
 
@@ -240,21 +392,61 @@ describe("entries that lead nowhere", () => {
     expect(pages[0]!.text).toMatch(/2\d\d entries were skipped/);
   });
 
+  it.each([1, 2, 3, 7])("do not take live runs of their millisecond with them when they have expired, %i keys at a time", async (shortPages) => {
+    const bucket = new FakeBucket();
+    bucket.shortPages = shortPages;
+    // As many expired as a page lists, so that it ends where its lists do, and as many live.
+    const each = LIMITS.homeListRounds * shortPages;
+    for (let r = 0; r < 2 * each; r++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: `${100 + r}-1`, slug: "prod", createdAt: at(0), noReport: r < each, noMeta: r < each });
+    expect((await walk(bucket)).flatMap((p) => p.cards)).toEqual(Array.from({ length: each }, (_, r) => card(`${100 + each + r}-1`, ["prod"])));
+  });
+
   it.each([
-    ["before every time", (k: number) => `0000-junk${k}`, 60],
-    // Past 10,000 of these, the one run of the same millisecond behind them goes with them.
-    ["in the middle of a time", (k: number) => `${inv(at(30))}-0junk${k}`, 59],
-    ["after a time", (k: number) => `${inv(at(30))}-zz${k}`, 60],
-    ["between times", (k: number) => `${inv(at(30)).slice(0, 9)}x${k}`, 60],
-    ["after every time", (k: number) => `z${k}`, 60],
-  ])("do not end the paging when they are outside the grammar, %s", async (_name, name, shown) => {
+    ["before every time", (k: number) => `0000-junk${k}`],
+    ["after a time", (k: number) => `${inv(at(30))}-zz${k}`],
+    ["between times", (k: number) => `${inv(at(30)).slice(0, 9)}x${k}`],
+    ["after every time", (k: number) => `z${k}`],
+  ])("do not end the paging when they are outside the grammar, %s", async (_name, name) => {
     const bucket = new FakeBucket();
     honest(bucket, 60);
     for (let k = 0; k < 11_000; k++) bucket.putText(`index/workspaces/prod/${name(100_000 + k)}`, "x");
     const cards = (await walk(bucket)).flatMap((p) => p.cards);
-    expect(cards).toHaveLength(shown);
+    expect(cards).toHaveLength(60);
     expect(cards.at(-1)).toBe("pr-1/100-1: prod");
   }, 60_000);
+
+  /** Keys a page lists of one workspace when `workspaces` of them hold it back alike: README.md ("Limits") states these. */
+  const reach = (workspaces: number) => LIMITS.homeEntries + 1000 * (Math.min(LIMITS.homeListRounds, Math.floor(LIMITS.homeListCalls / workspaces)) - 1);
+
+  it("hide the runs of their own millisecond from as many as the README states", () => {
+    expect([reach(1), reach(100)]).toEqual([9040, 1040]);
+  });
+
+  it.each([
+    [1, "one fewer than", -1],
+    [1, "as many as", 0],
+    [100, "one fewer than", -1],
+    [100, "as many as", 0],
+  ])("in %i workspaces, %s a page lists", async (workspaces, _name, more) => {
+    const bucket = new FakeBucket();
+    const slugs = Array.from({ length: workspaces }, (_, w) => ws(w));
+    for (const slug of slugs) {
+      for (const [run, minutes] of [["102-1", 60], ["101-1", 30], ["100-1", 0]] as const) addRun(bucket, { scope: "pr-1", sha: SHA_A, run, slug, createdAt: at(minutes) });
+      for (let k = 0; k < reach(workspaces) + more; k++) bucket.putText(`index/workspaces/${slug}/${inv(at(30))}-0junk${100_000 + k}`, "x");
+    }
+    const shown = (await walk(bucket)).flatMap((p) => p.cards);
+    expect(shown).toEqual(["102-1", "101-1", "100-1"].filter((run) => more < 0 || run !== "101-1").map((run) => card(run, slugs)));
+  }, 120_000);
+
+  it("do not hide the workspaces whose names sort after theirs", async () => {
+    const bucket = new FakeBucket();
+    honest(bucket, 3);
+    for (let k = 0; k < 2500; k++) bucket.putText(`index/workspaces/-junk${k}/x`, "x");
+    const { cards, text, calls } = await open(bucket);
+    expect(cards).toHaveLength(3);
+    expect(text).not.toContain("This bucket has");
+    expect(calls).toBeLessThanOrEqual(BOUND);
+  });
 
   it("gives a link that works when a listing comes back empty and cut", async () => {
     const bucket = new FakeBucket();
@@ -289,18 +481,28 @@ describe("the cursor", () => {
   const OLDER = inv(at(-50));
 
   it("carries only the runs that go on after it, and reads back as written", () => {
-    const run = (n: number, until: string, times: string[] = []): CarriedRun => ({ slug: `s-${n}`, inv: NEWER, run: `${n}-1`, until, times: new Set(times) });
-    const text = formatHomeCursor({ inv: T, run: "7-1" }, [run(1, NEWER), run(2, OLDER), run(3, NEWER, [OLDER]), run(4, T), run(8, T)]);
-    expect(text).toBe(`${T}~7-1~s-8.${NEWER}.8-1.${T}~s-2.${NEWER}.2-1.${OLDER}~s-3.${NEWER}.3-1.${NEWER}.${OLDER}`);
-    expect(parseHomeCursor(text)).toEqual({ inv: T, run: "7-1", carried: [run(8, T), run(2, OLDER), run(3, NEWER, [OLDER])] });
+    const run = (n: number, until: string, end = until): CarriedRun => ({ slug: `s-${n}`, inv: NEWER, run: `${n}-1`, until, end });
+    const text = formatHomeCursor({ inv: T, run: "7-1" }, [run(1, NEWER), run(2, OLDER), run(3, NEWER, OLDER), run(4, T), run(8, T)]);
+    expect(text).toBe(`${T}~7-1~s-8.${NEWER}.8-1.${T}~s-3.${NEWER}.3-1.${NEWER}.${OLDER}~s-2.${NEWER}.2-1.${OLDER}`);
+    expect(parseHomeCursor(text)).toEqual({ inv: T, run: "7-1", carried: [run(8, T), run(3, NEWER, OLDER), run(2, OLDER)] });
     expect(parseHomeCursor(`${T}~`)).toEqual({ inv: T, run: "", carried: [] });
   });
 
   it("stays within its length, whatever it is given", () => {
-    const many = Array.from({ length: 200 }, (_, n): CarriedRun => ({ slug: "s".repeat(80), inv: NEWER, run: `${n + 1}-1`, until: NEWER, times: new Set(Array.from({ length: 100 }, (_, t) => inv(at(-1 - t)))) }));
+    const many = Array.from({ length: 200 }, (_, n): CarriedRun => ({ slug: "s".repeat(80), inv: NEWER, run: `${n + 1}-1`, until: NEWER, end: OLDER }));
     const text = formatHomeCursor({ inv: T, run: "7-1" }, many);
     expect(text.length).toBeLessThanOrEqual(LIMITS.homeCursorChars);
     expect(parseHomeCursor(text)!.carried.length).toBeGreaterThan(0);
+  });
+
+  it("reads links that list every later time, as older versions wrote them", async () => {
+    const times = [inv(at(-10)), OLDER, inv(at(-20))];
+    expect(parseHomeCursor(`${T}~7-1~a.${NEWER}.1-1.${T}.${times.join(".")}`)?.carried).toEqual([{ slug: "a", inv: NEWER, run: "1-1", until: T, end: OLDER }]);
+    const bucket = new FakeBucket();
+    for (const [slug, minutes] of [["a", 50], ["b", -10], ["c", -50]] as const) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "1-1", slug, createdAt: at(minutes) });
+    addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "2-1", slug: "a", createdAt: at(-30) });
+    expect((await open(bucket, `${T}~7-1~a.${NEWER}.1-1.${NEWER}.${times[0]}.${OLDER}`)).cards).toEqual(["pr-1/2-1: a"]);
+    expect((await open(bucket, `${T}~7-1`)).cards).toEqual(["pr-1/1-1: a b c", "pr-1/2-1: a"]);
   });
 
   it.each([
