@@ -88,8 +88,10 @@ a directory, so they can be release assets as they are.
   only for the images committed to the repository.
 
 A screenshot shows the first screen as the report opens. The one exception is
-`narrow` on a tab other than Changes: it is scrolled to the row of tabs, because
-the counts and the banner would fill the screen.
+`narrow` on a tab other than Changes: the row of tabs is at the top, because the
+counts and the banner would fill the screen. Most Providers tabs are too short
+to scroll that far, so the script adds empty space below the end of the page;
+those pictures end with a blank part that a phone would not show.
 
 With today's plans that is 180 screenshots and one for the README, 48 MB.
 

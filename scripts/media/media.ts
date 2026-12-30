@@ -105,6 +105,21 @@ async function assertState(page: Page, want: { skin: string; mode: string; tab: 
 }
 
 /**
+ * Puts the row of tabs at the top of the window. Under a short tab the page
+ * ends before it can scroll that far, so it first gets an empty window's
+ * height below its end; the report file stays as the CLI wrote it.
+ */
+async function scrollToTabs(page: Page): Promise<void> {
+  const top = await page.run(() => {
+    document.documentElement.style.paddingBottom = "100vh";
+    const tabs = document.querySelector('[role="tablist"]')!;
+    tabs.scrollIntoView();
+    return tabs.getBoundingClientRect().top;
+  }, null);
+  if (Math.abs(top) >= 1) throw new Error(`the row of tabs is ${top} px from the top of the picture`);
+}
+
+/**
  * Fails when the system has no font for a symbol the report draws, or only a
  * colour emoji for it: boxes and orange arrows are not what the report looks
  * like, and nobody looks at every picture of a release.
@@ -149,8 +164,9 @@ async function takeScreenshots(page: Page, base: string, manifest: Manifest): Pr
       await page.open(`${reports.get(shot.skin)}#${plan}/${shot.tab}`, shot.mode);
       await assertState(page, shot);
       // On a phone the counts and the banner fill the first screen, whatever
-      // the tab. Changes shows them; the others start at the row of tabs.
-      if (mobile && shot.tab !== tabs[0]) await page.run(() => document.querySelector('[role="tablist"]')!.scrollIntoView(), null);
+      // the tab. Changes shows them; the others start at the row of tabs, or
+      // some of them would hardly show the tab they are named after.
+      if (mobile && shot.tab !== tabs[0]) await scrollToTabs(page);
       await page.settle();
       const png = await page.png();
       const file = screenshotName(shot);
