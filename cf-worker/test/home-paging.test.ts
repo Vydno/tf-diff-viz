@@ -9,7 +9,7 @@ import { comparePlaces, formatHomeCursor, parseHomeCursor, placeOfJunk, type Car
 import { createHandler } from "../src/index";
 import { parseIndexKey } from "../src/layout";
 import { LIMITS } from "../src/limits";
-import { MetaCache } from "../src/store";
+import { MetaCache, Store } from "../src/store";
 import { addRun, at, FakeBucket, inv, random, runJson, SHA_A, SHA_B, SHA_C, type RunSpec } from "./fake-bucket";
 
 const BOUND = 1 + LIMITS.homeListCalls + LIMITS.homeCalls;
@@ -601,6 +601,48 @@ it("reads the merged workspaces of a large run before the others, within the bou
   expect(more).toEqual([]);
   expect(page!.cards[0]!.split(" ")).toHaveLength(451);
   expect(page!.text.match(/details not loaded/g)).toHaveLength(450 - (LIMITS.homeCalls - 1));
+});
+
+describe("a run whose workspaces the merge does not reach", () => {
+  /** Run 5-1 in "b", and long before it in "z", with more of the runs of "z" between than a page lists. */
+  function reaching(z: Partial<RunSpec>): FakeBucket {
+    const bucket = new FakeBucket();
+    const spec = { scope: "pr-1", sha: SHA_A, run: "5-1" };
+    addRun(bucket, { ...spec, slug: "b", createdAt: at(1000) });
+    addRun(bucket, { ...spec, slug: "z", createdAt: at(0), ...z });
+    for (let r = 0; r < 100; r++) addRun(bucket, { scope: "pr-2", sha: SHA_B, run: `${100 + r}-1`, slug: "z", createdAt: at(100 + r) });
+    return bucket;
+  }
+
+  it("reads the merged ones first when there are too many", async () => {
+    const bucket = reaching({});
+    // These are in no index, and sort first.
+    for (let w = 0; w < LIMITS.homeCalls; w++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "5-1", slug: `a-${w}`, createdAt: at(0), noIndex: true, html: "x" });
+    const home = await new Store(bucket, new MetaCache(), 0, "https://github.com").home(undefined);
+    const { legs } = home.runs[0]!;
+    expect(legs.filter((l) => l.result.status === "unread").length).toBeGreaterThan(0);
+    expect(legs.find((l) => l.slug === "z")!.result.status).toBe("ok");
+  });
+
+  it.each([
+    ["is missing", { noMeta: true }],
+    ["has no readable time", { patch: { createdAt: "yesterday" } }],
+  ])("is shown once when the record of one of them %s", async (_name, z) => {
+    const cards = runsOf((await walk(reaching(z))).flatMap((p) => p.cards));
+    expect(cards).toHaveLength(101);
+    expect(new Set(cards).size).toBe(101);
+  });
+
+  it("starts the next page when they do not fit on this one", async () => {
+    const bucket = new FakeBucket();
+    const each = Math.ceil(LIMITS.homeCalls * 0.6);
+    for (const [run, minutes] of [["6-1", 10], ["5-1", 0]] as const) {
+      for (let w = 0; w < each; w++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run, slug: ws(w), createdAt: at(minutes), noIndex: w > 0, html: "x" });
+    }
+    const pages = await walk(bucket);
+    expect(pages.map((p) => runsOf(p.cards))).toEqual([["pr-1/6-1"], ["pr-1/5-1"]]);
+    expect(pages.map((p) => p.text).join("")).not.toContain("details not loaded");
+  });
 });
 
 describe("a run with more keys than one list gives", () => {
