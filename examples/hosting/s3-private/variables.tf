@@ -30,9 +30,15 @@ variable "github_repository" {
 }
 
 variable "github_oidc_provider_arn" {
-  description = "ARN of the account's existing GitHub OIDC provider. AWS allows one per account; leave null to create it."
+  description = "ARN of the account's existing GitHub OIDC provider. Required, unless create_github_oidc_provider is true."
   type        = string
   default     = null
+}
+
+variable "create_github_oidc_provider" {
+  description = "Create the account's GitHub OIDC provider. Only for an account that has none: AWS allows one, and terraform destroy then deletes it for every role that uses it. See README.md."
+  type        = bool
+  default     = false
 }
 
 variable "presigned_link_hours" {

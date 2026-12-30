@@ -1,15 +1,19 @@
 # The role the workflow uploads with. GitHub proves which repository a job runs
 # in through OIDC, so there is no long-lived AWS key to store or rotate.
 
+# An AWS account has one GitHub provider, and every role in it that trusts GitHub
+# depends on it. If Terraform creates it here, `terraform destroy`, and setting
+# create_github_oidc_provider back to false, delete it for all of them. See
+# "Removing it" in README.md first.
 resource "aws_iam_openid_connect_provider" "github" {
-  count = var.github_oidc_provider_arn == null ? 1 : 0
+  count = var.create_github_oidc_provider ? 1 : 0
 
   url            = "https://token.actions.githubusercontent.com"
   client_id_list = ["sts.amazonaws.com"]
 }
 
 locals {
-  oidc_provider_arn = coalesce(var.github_oidc_provider_arn, one(aws_iam_openid_connect_provider.github[*].arn))
+  oidc_provider_arn = var.create_github_oidc_provider ? one(aws_iam_openid_connect_provider.github[*].arn) : var.github_oidc_provider_arn
 }
 
 data "aws_iam_policy_document" "trust" {
@@ -35,6 +39,13 @@ data "aws_iam_policy_document" "trust" {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
       values   = ["repo:${var.github_repository}:pull_request"]
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.create_github_oidc_provider == (var.github_oidc_provider_arn == null)
+      error_message = "Set github_oidc_provider_arn to the account's GitHub OIDC provider. Only if the account has none, set create_github_oidc_provider = true instead. Not both."
     }
   }
 }

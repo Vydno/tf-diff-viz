@@ -9,7 +9,9 @@ role that lets one GitHub repository upload to it without a stored AWS key.
 - lifecycle rules that delete `runs/` and `index/` after the same number of days
 - an IAM role that pull request runs of one repository can assume through GitHub
   OIDC; it can write under `runs/` and `index/`, and nothing else
-- the account's GitHub OIDC provider, unless you pass an existing one
+
+The role trusts the GitHub OIDC provider that your account already has. The
+template creates one only if you set `create_github_oidc_provider`.
 
 ## Apply
 
@@ -19,8 +21,18 @@ terraform init
 terraform apply
 ```
 
-- **`github_oidc_provider_arn`.** AWS allows one GitHub provider per account. If
-  yours has it, pass its ARN.
+- **`github_oidc_provider_arn`.** AWS allows one GitHub provider per account, and
+  every role that trusts GitHub shares it. This prints its ARN, or nothing if the
+  account has none:
+
+  ```sh
+  aws iam list-open-id-connect-providers --output text \
+    --query "OpenIDConnectProviderList[?ends_with(Arn, '/token.actions.githubusercontent.com')].Arn"
+  ```
+
+  Only if it prints nothing, leave the ARN out and set
+  `create_github_oidc_provider = true`. Terraform then owns the provider, and
+  [deletes it](#removing-it) with the rest.
 - **`github_repository`** must match what GitHub puts into the token, letter for
   letter. A repository created, renamed or transferred after 15 July 2026, or
   one that opted in, uses
@@ -99,3 +111,47 @@ cookies in front of this bucket.
 Neither link is a place for
 [`show-sensitive`](../../../docs/security.md#showing-sensitive-values-show-sensitive):
 the workflow leaves it out.
+
+## Removing it
+
+`terraform destroy` deletes:
+
+- the bucket, if it is empty, and its settings
+- the upload role and its policy
+- the account's GitHub OIDC provider, **only if this template created it**, that
+  is with `create_github_oidc_provider = true`
+
+It leaves a provider you passed as `github_oidc_provider_arn`, the three
+`PLANS_*` variables in GitHub, and the workflow.
+
+1. Remove the workflow from the repository, so that no run uploads any more.
+2. **If the template created the provider,** keep it unless you are sure that
+   nothing else uses it. Without it, every role in the account that trusts GitHub
+   stops working, including roles added later by someone else. To keep it, make
+   Terraform forget it:
+
+   ```sh
+   terraform state rm 'aws_iam_openid_connect_provider.github[0]'
+   ```
+
+   Then set `github_oidc_provider_arn` to its ARN and remove
+   `create_github_oidc_provider`. Do the same, in this order, to keep the template
+   and only hand the provider over: changing the variables first makes the next
+   `terraform apply` delete it.
+3. Empty the bucket. This deletes every report:
+
+   ```sh
+   aws s3 rm "s3://$(terraform output -raw bucket)" --recursive
+   ```
+
+   Do not skip it: with reports left, `destroy` takes away the bucket's settings,
+   the public access block among them, and then fails on the bucket itself.
+4. Run `terraform destroy`, and read the plan before you confirm. It must not list
+   `aws_iam_openid_connect_provider.github` unless you mean to delete it.
+5. Delete the GitHub variables:
+
+   ```sh
+   for name in PLANS_BUCKET PLANS_REGION PLANS_UPLOAD_ROLE; do
+     gh variable delete "$name" -R example-org/infrastructure
+   done
+   ```
