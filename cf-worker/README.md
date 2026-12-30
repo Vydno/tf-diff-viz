@@ -78,10 +78,10 @@ cd cf-worker
 npm ci
 npx wrangler login
 npx wrangler r2 bucket create tf-diff-viz-reports
-# Reports and their index entries go after 90 days. Use the same number for both
+# Reports and their index entries go after 30 days. Use the same number for both
 # prefixes: docs/site-layout.md ("Expiry") says what happens otherwise.
-npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-runs runs/ --expire-days 90
-npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-index index/ --expire-days 90
+npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-runs runs/ --expire-days 30
+npx wrangler r2 bucket lifecycle add tf-diff-viz-reports expire-index index/ --expire-days 30
 ```
 
 Keep the bucket private: don't turn on its `r2.dev` URL or attach a public
