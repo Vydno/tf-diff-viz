@@ -75,8 +75,12 @@ function run(cwd: string, extra: Record<string, string>, signal?: NodeJS.Signals
   });
 }
 
-function expectNothingLeft(): void {
-  expect(alive()).toBe(false);
+/**
+ * The script kills Chrome and ends without waiting for it, as it should, so
+ * the system may not have taken the process away yet when the script is gone.
+ */
+async function expectNothingLeft(): Promise<void> {
+  await vi.waitFor(() => expect(alive()).toBe(false), { timeout: 2000, interval: 20 });
   expect(readdirSync(env.TMPDIR!).filter((name) => name.startsWith("tf-diff-viz-"))).toEqual([]);
 }
 
@@ -94,13 +98,13 @@ describe("a run that Chrome fails", () => {
     expect(output).toMatch(message);
     expect(output.match(/^media: (?!Stub)/gm)).toHaveLength(1);
     expect(code).toBe(1);
-    expectNothingLeft();
+    await expectNothingLeft();
   }, SOON + 5_000);
 
   it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("leaves nothing behind after %s", async (signal) => {
     const { code } = await run(checkout(), { STUB: "mute" }, signal);
     expect(code).toBe(1);
-    expectNothingLeft();
+    await expectNothingLeft();
   }, SOON + 5_000);
 });
 
@@ -112,7 +116,7 @@ describe("a call after Chrome is gone", () => {
     await new Promise((resolve) => setTimeout(resolve, 500));
     await expect(page.run(() => 1, null)).rejects.toThrow("Chrome went away");
     await page.close();
-    expectNothingLeft();
+    await expectNothingLeft();
   }, SOON);
 });
 
