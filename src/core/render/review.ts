@@ -63,6 +63,35 @@ export function valuesDigest(values: readonly unknown[]): string {
 }
 
 /**
+ * The marks and the key of one workspace's section, handed out while it is
+ * drawn. A page that shows sensitive values takes no digest of its own: it is
+ * given the ids of the masked page of the same plan (`from`), so nothing the
+ * reader's browser stores can be used to check a guess at a secret. A card the
+ * masked page does not have is an error, never a digest of what is drawn here.
+ */
+export class ReviewIds {
+  private readonly marks = new Map<string, string>();
+  private storageKey: string | undefined;
+
+  constructor(private readonly from?: ReviewIds) {}
+
+  /** The mark of the card at `anchor`, an id no other card of the page has. */
+  mark(anchor: string, take: () => string): string {
+    const mark = this.from ? this.from.marks.get(anchor) : take();
+    if (mark === undefined) throw new Error("A card of the unmasked report is not in the masked one.");
+    this.marks.set(anchor, mark);
+    return mark;
+  }
+
+  key(take: () => string): string {
+    const key = this.from ? this.from.storageKey : take();
+    if (key === undefined) throw new Error("A workspace of the unmasked report has no review key in the masked one.");
+    this.storageKey = key;
+    return key;
+  }
+}
+
+/**
  * The storage key for one workspace. `content` is only called, once, when
  * the metadata cannot identify the plan.
  */

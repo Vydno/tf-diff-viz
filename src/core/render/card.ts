@@ -11,9 +11,9 @@
 import type { AttrChange, ResourceChange } from "../types";
 import { escapeHtml, pathToString } from "../util";
 import { attrGlyph, knownActionReason } from "./format";
-import { type Budget, budgetNote, cardBudget, longValueOf, openValues, renderLongValue } from "./longvalue";
+import { type Budget, budgetNote, cardBudget, longValueOf, openValues, renderLongValue, renderPlainRow } from "./longvalue";
 import { valuesDigest } from "./review";
-import { kindClassOf, renderAttrRow } from "./rows";
+import { kindClassOf } from "./rows";
 
 const e = escapeHtml;
 
@@ -84,9 +84,11 @@ export interface CardBody {
    * folded, each long value standing in by its place only, and a digest of
    * the full values of every row `openValues` admits, so a change past any
    * cut, or in a value the page's budget left undrawn, still counts. Nothing
-   * in it depends on other cards.
+   * in it depends on other cards. Worked out when read, and never from a
+   * card that shows sensitive values: reading it there is an error, as the
+   * mark of such a card is the masked one's (`ReviewIds`).
    */
-  fingerprint: string[];
+  readonly fingerprint: string[];
 }
 
 /** A long value drawn as a line diff, or the note a plain row carries instead. */
@@ -145,7 +147,7 @@ export function renderCardBody(
       return `<div class="dl ${kindClassOf(attr)} dl-lv${fold ? " dl-rep" : ""}">${long.html}</div>`;
     }
     // At depth 0 `path` is the escaped path, as renderAttrRow would draw it.
-    return renderAttrRow(attr, fold, undefined, path, { note: long?.note });
+    return renderPlainRow(attr, fold, path, page ? [budget, page] : [budget], long?.note);
   };
 
   const forces = (rows: readonly number[]) => rows.some((i) => attrs[i]!.forcesReplacement);
@@ -257,8 +259,6 @@ export function renderCardBody(
 
   const shown = sections((i) => folded[i] === true, false);
   const anyLong = [...longRows.values()].some((long) => long !== undefined);
-  const plain = folded.some((f) => f) || anyLong ? sections(() => false, true) : shown;
-  const values = valuesDigest(attrs.flatMap((attr, i) => (openValues(attr) ? [[i, attr.kind, attr.before, attr.after]] : [])));
 
   // Why and how a replacement happens, as the plan states it: the reason
   // code as sent, with this tool's reading of a code it knows, and the order
@@ -308,6 +308,11 @@ export function renderCardBody(
 
   return {
     html: why + shown + foldNote + unchanged + notes.join(""),
-    fingerprint: [why, plain, unchanged, ...notes, values],
+    get fingerprint() {
+      if (attrs.some((attr) => attr.unmasked === true)) throw new Error("A review mark cannot be taken on a card that shows sensitive values.");
+      const plain = folded.some((f) => f) || anyLong ? sections(() => false, true) : shown;
+      const values = valuesDigest(attrs.flatMap((attr, i) => (openValues(attr) ? [[i, attr.kind, attr.before, attr.after]] : [])));
+      return [why, plain, unchanged, ...notes, values];
+    },
   };
 }

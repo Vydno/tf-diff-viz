@@ -14,7 +14,7 @@
  *
  * Everything shown is what the plan or model holds, counted or compared, and
  * nothing is inferred: a type in terraform's notation comes from the plan, a
- * list is compared position by position, and a sensitive output is never
+ * list is compared position by position, and a masked output is never
  * measured, described or compared, nor is a value nested deeper than a model
  * keeps. Work is linear in the values and capped per output and per page, in
  * rows and in characters of markup, and every cap says what it left out.
@@ -33,8 +33,8 @@ import {
 } from "../types";
 import { deepEqual, escapeHtml, isPlainObject, pathToString, truncate } from "../util";
 import { ACTION_GLYPH, ACTION_TITLE, SENSITIVE_TEXT, UNKNOWN_TEXT, attrGlyph, formatValue } from "./format";
-import { LONG_VALUE_MAX_CHARS, byteSize, longValueOf, number, renderLongValue, type Budget, type LongValue, type Side } from "./longvalue";
-import { kindClassOf, renderAttrRow, sr, valueSpan } from "./rows";
+import { LONG_VALUE_MAX_CHARS, byteSize, longValueOf, number, renderLongValue, renderPlainRow, type Budget, type LongValue, type Side } from "./longvalue";
+import { SENSITIVE_MARK, kindClassOf, sensitiveMark, sr, valueSpan } from "./rows";
 
 const e = escapeHtml;
 
@@ -85,6 +85,12 @@ export interface OutputEntry {
   name: string;
   action: ChangeAction;
   sensitive: boolean;
+  /**
+   * Sensitive, with nothing of its value in the report: every sensitive
+   * output but those of a report drawn with sensitive values shown, which
+   * are drawn like any other and marked.
+   */
+  masked: boolean;
   change?: OutputChange;
   unchanged?: UnchangedOutput;
   /** What `#<ws>/outputs/<id>` names: the detail block, or the row of an output without one. */
@@ -116,10 +122,18 @@ export function layoutOutputs(ws: WorkspaceReport, taken: Set<string>): OutputEn
   return [
     ...ws.outputs.map((change): OutputEntry => {
       const id = claim(base(change.name));
-      return { name: change.name, action: change.action, sensitive: change.sensitive, change, id, heading: claim(`${id}-h`) };
+      const masked = change.sensitive && change.unmasked !== true;
+      return { name: change.name, action: change.action, sensitive: change.sensitive, masked, change, id, heading: claim(`${id}-h`) };
     }),
     ...(ws.unchangedOutputs?.outputs ?? []).map(
-      (unchanged): OutputEntry => ({ name: unchanged.name, action: "no-op", sensitive: unchanged.sensitive, unchanged, id: claim(base(unchanged.name)) }),
+      (unchanged): OutputEntry => ({
+        name: unchanged.name,
+        action: "no-op",
+        sensitive: unchanged.sensitive,
+        masked: unchanged.sensitive && unchanged.unmasked !== true,
+        unchanged,
+        id: claim(base(unchanged.name)),
+      }),
     ),
   ];
 }
@@ -139,8 +153,21 @@ interface KeyEntry {
   shadow: unknown;
 }
 
+type SensitiveFlags = Pick<AttrChange, "beforeSensitive" | "afterSensitive" | "unmasked">;
+
+/**
+ * What every row drawn for an output says of its sensitivity: the output's
+ * own marks, so a row of a sensitive one is marked, has no Copy and stays out
+ * of whatever else leaves sensitive rows out, and would hide its values if it
+ * were ever drawn for a masked output.
+ */
+function flagsOf(change: OutputChange): SensitiveFlags {
+  return { beforeSensitive: change.sensitive, afterSensitive: change.sensitive, ...(change.unmasked === true ? { unmasked: true } : {}) };
+}
+
 /** An output's value split into its top-level keys or positions, each compared. */
 interface Split {
+  flags: SensitiveFlags;
   container: "object" | "array";
   keys: KeyEntry[];
   counts: Record<KeyStatus, number>;
@@ -221,7 +248,7 @@ function split(change: OutputChange): Split | undefined {
     counts[status]++;
     return { key, status, before: b, after: a, shadow: u };
   });
-  return { container, keys: entries, counts, common, lengths };
+  return { flags: flagsOf(change), container, keys: entries, counts, common, lengths };
 }
 
 /* ------------------------------------------------------------------ *
@@ -298,8 +325,8 @@ function shape(value: JsonValue, deep: boolean): string {
 /** One line on what changed, from the values: counts, never a guess. */
 function outputSummary(entry: OutputEntry, s: Split | undefined, deep: boolean): string {
   const change = entry.change;
-  if (!change) return entry.sensitive ? SENSITIVE_TEXT : "no change";
-  if (change.sensitive) return SENSITIVE_TEXT;
+  if (!change) return entry.masked ? SENSITIVE_TEXT : "no change";
+  if (entry.masked) return SENSITIVE_TEXT;
   if (change.unknown) return change.action === "create" ? UNKNOWN_TEXT : `→ ${UNKNOWN_TEXT}`;
   const partly = change.afterUnknown !== undefined;
   if (change.action === "create") return partly ? "new output, partly known after apply" : "new output";
@@ -328,7 +355,7 @@ function outputSummary(entry: OutputEntry, s: Split | undefined, deep: boolean):
  */
 function outputTypeHtml(entry: OutputEntry, deep: boolean, short = false): string {
   const code = (type: string) => `<code class="ty">${e(short ? shortType(type) : type)}</code>`;
-  if (entry.sensitive) return `sensitive`;
+  if (entry.masked) return `sensitive`;
   const u = entry.unchanged;
   if (u) return u.type ? code(u.type) : u.kind ? e(shapeText(u.kind, u.count)) : "";
   const change = entry.change!;
@@ -360,7 +387,7 @@ function outputTypeHtml(entry: OutputEntry, deep: boolean, short = false): strin
 
 /** Why an output has no size: the cell and the detail say. */
 function sizeOf(entry: OutputEntry, deep: boolean): { bytes?: number; why?: string } {
-  if (entry.sensitive) return { why: "sensitive" };
+  if (entry.masked) return { why: "sensitive" };
   const u = entry.unchanged;
   if (u) return u.size !== undefined ? { bytes: u.size } : { why: "not recorded" };
   const change = entry.change!;
@@ -369,6 +396,11 @@ function sizeOf(entry: OutputEntry, deep: boolean): { bytes?: number; why?: stri
   if (change.afterUnknown !== undefined) return { why: "partly known after apply" };
   const value = change.action === "delete" ? change.before : change.after;
   return value === undefined ? { why: "not recorded" } : { bytes: jsonBytes(value) };
+}
+
+/** The mark of a sensitive output drawn with its value, as on a resource's row; nothing for any other. */
+function shownSensitive(entry: OutputEntry): string {
+  return entry.sensitive && !entry.masked ? SENSITIVE_MARK : "";
 }
 
 /** The action as a resource card shows it: a glyph and a word, never colour alone. */
@@ -483,16 +515,17 @@ function renderRow(attr: AttrChange, pathHtml: string, spend: Spend, describedBy
           : `${valueSpan(before, "val-before", big[0] !== undefined)}<span class="arrow">→</span>${valueSpan(after, "val-after", afterSpecial)}`;
     return (
       `<div class="dl ${kindClassOf(attr)}"><span class="dl-g">${e(attrGlyph(attr))}</span>` +
-      `<div class="dl-body"><span class="dl-p">${pathHtml}</span><span class="dl-eq">=</span>${values}</div></div>`
+      `<div class="dl-body"><span class="dl-p">${pathHtml}</span>${sensitiveMark(attr)}<span class="dl-eq">=</span>${values}</div></div>`
     );
   }
   const long = longValueOf(attr);
+  const budgets = [spend.long, spend.page.long];
   if (long) {
     const note = longNote(spend);
-    if (note) return renderAttrRow(attr, false, undefined, pathHtml, { note });
-    return `<div class="dl ${kindClassOf(attr)} dl-lv">${renderLongValue(attr, long, [spend.long, spend.page.long], attrGlyph(attr), pathHtml, describedBy)}</div>`;
+    if (note) return renderPlainRow(attr, false, pathHtml, budgets, note);
+    return `<div class="dl ${kindClassOf(attr)} dl-lv">${renderLongValue(attr, long, budgets, attrGlyph(attr), pathHtml, describedBy)}</div>`;
   }
-  return renderAttrRow(attr, false, undefined, pathHtml);
+  return renderPlainRow(attr, false, pathHtml, budgets);
 }
 
 /** Characters kept free for the fold around a key's rows: its name, cut at `PATH_CHARS`, and its note. */
@@ -510,8 +543,7 @@ function singleRow(change: OutputChange, spend: Spend, heading: string): string 
     kind: change.action === "create" ? "add" : change.action === "delete" ? "remove" : "update",
     before,
     after: change.unknown ? undefined : after,
-    beforeSensitive: false,
-    afterSensitive: false,
+    ...flagsOf(change),
     unknown: change.unknown,
     ...(change.afterUnknown !== undefined ? { partlyUnknown: true } : {}),
     forcesReplacement: false,
@@ -538,10 +570,11 @@ function stopReason(spend: Spend): string | undefined {
  * resource's attributes get, as long as the budgets last; a path is shown
  * whole up to `PATH_CHARS`.
  */
-function keyRows(k: KeyEntry, spend: Spend): { html: string; rows: number; cut?: string } {
+function keyRows(k: KeyEntry, flags: SensitiveFlags, spend: Spend): { html: string; rows: number; cut?: string } {
   const name = typeof k.key === "number" ? String(k.key) : k.key;
   const wrap = (v: unknown) => (v === undefined ? {} : { [name]: v as JsonValue });
   const room = Math.min(spend.rows, spend.page.rows);
+  // Walked as open values, so a sensitive output still splits into its rows; each then takes the output's marks.
   const diff = diffAttributes(wrap(k.before), wrap(k.after), k.shadow === undefined ? {} : { [name]: k.shadow }, false, false, {
     maxAttrs: Math.max(1, room),
   });
@@ -558,7 +591,7 @@ function keyRows(k: KeyEntry, spend: Spend): { html: string; rows: number; cut?:
       full.length <= PATH_CHARS && full.length > prefix.length && full.startsWith(prefix)
         ? `<span class="dl-pp">${e(prefix)}</span>${e(full.slice(prefix.length))}`
         : e(shown);
-    const row = renderRow({ ...attr, segments, path: shown }, path, spend);
+    const row = renderRow({ ...attr, ...flags, segments, path: shown }, path, spend);
     // A row goes in whole or not at all, with room left for the fold around it.
     if (html.length + row.length + KEY_SHELL > spend.page.chars) {
       cut = WHY_PAGE_CHARS;
@@ -620,7 +653,7 @@ function structureSplit(s: Split, spend: Spend): { html: string; stopped?: strin
   for (const k of changed) {
     why = drawn >= STRUCTURE_KEYS ? `this view draws at most ${number(STRUCTURE_KEYS)}` : stopReason(spend);
     if (why !== undefined) break;
-    const rows = keyRows(k, spend);
+    const rows = keyRows(k, s.flags, spend);
     if (rows.rows === 0 && rows.cut !== undefined) {
       why = rows.cut;
       break;
@@ -690,8 +723,7 @@ function rawView(change: OutputChange, spend: Spend, heading: string): { html: s
     kind: twoSided ? "update" : present[0]![0] === "after" ? "add" : "remove",
     before,
     after,
-    beforeSensitive: false,
-    afterSensitive: false,
+    ...flagsOf(change),
     unknown: false,
     forcesReplacement: false,
   };
@@ -721,8 +753,8 @@ interface Row {
 
 function analyse(entry: OutputEntry): Row {
   const change = entry.change;
-  const deep = change !== undefined && !change.sensitive && isTooDeep(change);
-  const s = change && !change.sensitive && !change.unknown && !deep ? split(change) : undefined;
+  const deep = change !== undefined && !entry.masked && isTooDeep(change);
+  const s = change && !entry.masked && !change.unknown && !deep ? split(change) : undefined;
   return {
     entry,
     deep,
@@ -744,6 +776,7 @@ function renderDetail(row: Row, spend: Spend): string {
     // Focus lands here when a row is opened from the keyboard.
     `<h3 class="od-name" id="${e(heading)}" tabindex="-1">${sr("Output ")}${e(entry.name)}</h3>`,
     tag(entry.action),
+    shownSensitive(entry),
     row.type ? `<span class="od-ty">${row.type}</span>` : "",
     row.size.bytes !== undefined ? `<span class="od-chip">${e(byteSize(row.size.bytes))}${sr(" as JSON")}</span>` : "",
     `</div>`,
@@ -751,7 +784,7 @@ function renderDetail(row: Row, spend: Spend): string {
 
   const start = spend.page.chars;
   let body: string;
-  if (change.sensitive) {
+  if (entry.masked) {
     body = `<div class="od-v od-vn">${note(`${SENSITIVE_TEXT} Terraform marks this output sensitive, so the report holds nothing of its value: no size, shape or comparison.`)}</div>`;
   } else if (row.deep) {
     body = `<div class="od-v od-vn">${note(`The value is ${DEEP}: not compared, measured or counted. A report keeps no value that deep.`)}</div>`;
@@ -843,7 +876,7 @@ function tableRow(ws: WorkspaceReport, row: Row, orders: OutputOrders, i: number
   const missing = entry.change && !detail ? `<span class="or-nd">No detail: ${e(WHY_PAGE_CHARS)}.</span>` : "";
   return (
     `<tr class="or"${target} data-rs="${orders.size[i]}" data-rn="${orders.name[i]}" data-rc="${orders.change[i]}"${flags}>` +
-    `<th scope="row" class="or-name">${name}${type ? `<span class="or-ty">${type}</span>` : ""}</th>` +
+    `<th scope="row" class="or-name">${name}${shownSensitive(entry)}${type ? `<span class="or-ty">${type}</span>` : ""}</th>` +
     `<td class="or-act">${tag(entry.action)}</td><td class="or-size">${sizeCell}</td><td class="or-sum">${e(summary)}${missing}</td></tr>`
   );
 }
@@ -931,10 +964,11 @@ export function renderOutputsPanel(ws: WorkspaceReport, entries: readonly Output
       : "",
     notListed > 0 ? `<div class="banner">${e(`${plural(notListed, "more output")} not drawn: ${WHY_PAGE_CHARS}.`)}</div>` : "",
     noDetail > 0 ? `<div class="banner">${e(`No detail drawn for ${plural(noDetail, "changed output")}: ${WHY_PAGE_CHARS}. Their rows still say what changed.`)}</div>` : "",
-    `<p class="panel-note ot-note">Size (JSON) is the value's UTF-8 bytes, written as compact JSON; a sensitive value, one not known until apply, ` +
+    // A report drawn with sensitive values shown draws a sensitive output like any other.
+    `<p class="panel-note ot-note">Size (JSON) is the value's UTF-8 bytes, written as compact JSON; ${ws.unmasked ? "a value" : "a sensitive value, one"} not known until apply, ` +
       `or one ${DEEP} has none. A type set as code, like <code class="ty">map(string)</code>, is terraform's own, from the plan; ` +
       `where the plan states none, plain text names the JSON value, like "JSON object · 3 keys". Lists are compared position by position. ` +
-      `An output this plan leaves alone is listed with its type and size, never its value; a sensitive one by name only.</p>`,
+      `An output this plan leaves alone is listed with its type and size, never its value${ws.unmasked ? ". A sensitive output is shown like any other, and marked sensitive." : "; a sensitive one by name only."}</p>`,
   ].join("");
 
   const pane = [

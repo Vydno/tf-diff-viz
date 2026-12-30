@@ -84,11 +84,19 @@ tf-diff-viz --run --bin tofu --open
 | `--repeat-threshold <n>` | `5` | An attribute change made identically to at least this many updated or replaced resources is listed once under Repeated changes and folded out of the cards of updates; `0` turns it off |
 | `--title <text>` | `Terraform plan` | Report heading |
 | `--theme <name>` | `github` | Colour theme the report opens with: `github`, `terraform` or `aws` |
+| `--show-sensitive` | off | Show the values terraform marked sensitive in the HTML report; the `--json` model stays masked. Prints a warning to stderr, even with `--quiet` |
 | `-q, --quiet` | off | Print only the output path, for scripting |
 
 ```bash
 open "$(tf-diff-viz tfplan --quiet)"
 ```
+
+With `--show-sensitive` the HTML file holds your secrets, and the page says
+so in a banner. Keep it on your machine or somewhere only people who may see
+them can read, never in a ticket, a chat or a public bucket. `--quiet` still
+prints the warning, because it is about where the file may go, not about
+progress. It goes to stderr, so stdout carries only the path, as scripts
+expect. See [security.md](security.md#showing-sensitive-values-show-sensitive).
 
 ## The Modules tab
 
@@ -238,8 +246,10 @@ whenever the page holds it whole. Each value draws at most 1,000 lines and
 across its long values, and the whole page at most 100,000 lines and
 10,000,000 characters, taken in page order; the page says what it left out,
 and a value past a card's or the page's budget keeps its plain row and says
-why. Sensitive
-values and values known only after apply are never diffed or measured. The
+why. Values known only after apply are never diffed or measured, nor are
+sensitive ones, unless `--show-sensitive` shows them. Then they are drawn like
+any other, without *Copy*, and one that keeps a plain row is not cut at 400
+characters but only by the same limits, saying how much is missing. The
 card's bar sets *Unified* or *Split* and *Wrap long lines* for the whole page.
 The browser remembers that choice, and narrow screens always get Unified. It
 also copies the address or a link to the card.
@@ -282,14 +292,16 @@ that names what the JSON value is, like "JSON object · 3 keys", "JSON array · 
 items" or "JSON string". That wording describes the value; it is not a
 terraform type. Size (JSON) is the value's length in UTF-8 bytes, written as
 compact JSON: the value after the change, or before it for a removed output. A
-sensitive output, a value not known until apply, wholly or in part, and a value
-nested deeper than 64 levels have no size. The column headers sort the table:
+sensitive output (unless `--show-sensitive` shows it), a value not known until
+apply, wholly or in part, and a value nested deeper than 64 levels have no
+size. The column headers sort the table:
 by size, largest first with the rows without a size last (the order it opens
 in); by name; or by change, removed outputs first, then updated, new and
 unchanged ones. Where the plan leaves some outputs alone, *Changed* (the
 default) and *All* choose between the changed outputs and every output; an
 output left alone is listed with its type and size, without its value and
-without a detail, and a sensitive one by name only. *Sensitive only* narrows
+without a detail, and a sensitive one by name only (with its type and size too
+under `--show-sensitive`). *Sensitive only* narrows
 the list to the sensitive outputs; it counts those the *Changed* or *All*
 choice lists, and cannot be pressed while that is none. A filter that hides the
 selected output selects the first one still shown and says so.
@@ -389,5 +401,5 @@ version constraint, its literal settings, and how many resources it owns.
 Values whose key name looks like a credential are withheld, since terraform
 does not mark provider blocks as sensitive.
 
-Sensitive attribute values are redacted before anything is written to disk. See
-[security.md](security.md).
+Without `--show-sensitive`, sensitive attribute values are redacted before
+anything is written to disk. See [security.md](security.md).

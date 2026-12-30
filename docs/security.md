@@ -34,6 +34,10 @@ Two important limits:
 - **The plan file itself is not redacted.** `tfplan` and its JSON contain
   everything. Do not upload the raw plan as a public artifact.
 
+The one exception is the HTML report of a run with `show-sensitive` turned on;
+see [Showing sensitive values](#showing-sensitive-values-show-sensitive). The
+model file and every other output stay redacted even then.
+
 ## Outputs
 
 An output is treated as sensitive if any of the plan's flags says so: a mark
@@ -58,6 +62,106 @@ marked so that the report neither measures nor compares it. The Outputs tab
 draws from page budgets of its own, apart from the Changes tab's, so a large or
 hostile set of outputs cannot take the room the resources need; see
 [cli.md](cli.md#what-you-are-looking-at) for the numbers.
+
+## Showing sensitive values (`show-sensitive`)
+
+The report action's `show-sensitive` input (`--show-sensitive` on the CLI) is
+off by default. Leave it off unless the HTML report will only ever be stored
+where everyone who can open it may see your secrets, such as a private bucket
+behind an identity-aware proxy:
+[R2 behind Cloudflare Access](hosting.md#cloudflare-r2-behind-access-with-sensitive-values-shown).
+
+**What it unmasks.** With the flag on, the plan is parsed twice. The usual,
+redacted parse feeds everything that exists without the flag. A second parse
+keeps the values terraform marked sensitive and is used for the HTML report
+alone, in `out-dir`, in `site-dir` and in the CLI's output file. In that page,
+sensitive attributes, including ones nested in maps, lists and blocks, drifted
+ones among them, and sensitive outputs show their values: value, type, size and
+shape. A long secret is drawn like any other long value, and where another
+value would be cut at 400 characters a secret is not, so two keys that differ
+only at the end read apart. The limits on what one value, one card and the
+page may draw still hold ([cli.md](cli.md#what-you-are-looking-at)), and a
+value cut by one says how much is missing. Only values
+the plan JSON holds can be shown. A value terraform does not know until apply
+still reads `(known after apply)`, and a secret that did not change is still
+dropped from the diff. Every value terraform marked carries a `sensitive`
+badge, so a reader knows which ones are secrets.
+
+The page also says what it is. A banner at the top, in every skin and theme,
+reads "This report shows sensitive values unmasked". The footer repeats it,
+and the root element carries `data-sensitive="unmasked"` for tools. On a wide
+screen the banner sits in the pinned top bar. Below 620px the top bar scrolls
+away as it always does, and the badges remain. No shown secret gets a Copy
+button, in an attribute or an output. Like every other plan string they are
+escaped, and the page runs under the same Content-Security-Policy.
+
+Shown secrets never go into what the browser stores. The review marks and the
+key they are kept under are those of the masked page: the page is first drawn
+masked, every digest is taken from that drawing, and the drawing with the
+values only takes them over. So the marks are the same with the flag on and
+off, two plans that differ only in a secret have the same ones, and a mark
+does not lapse when only a secret changed. No id, link or search text on the
+page holds a secret or a digest of one either. What the page does show of a
+sensitive output includes its size, and the Outputs table is sorted by it.
+
+**What stays masked, whatever the flag says:**
+
+- `tf-diff-viz.json` (the CLI's `--json`)
+- the pull request comment, the job summary and the check run
+- the action's outputs and its log lines
+- `run.json` and the `index/` entries in `site-dir`, which hold metadata only
+- the aggregate action's page
+
+That last one holds because a model is
+[rebuilt, not trusted](#models-are-rebuilt-not-trusted): the rebuild drops any
+value a model marks sensitive, and the unmasked flag with it. So even a
+hand-edited artifact cannot make the aggregate page or comment show a secret.
+
+When the flag is on, the action logs a warning naming the directories that
+hold unmasked HTML. The CLI prints a warning to stderr, even with `--quiet`:
+stdout still carries only the path, and the warning concerns where the file
+may go.
+
+**What it cannot protect against.** Once the HTML holds secrets, anyone who
+can read it can read them:
+
+- **Everyone with access to the storage:** read access to the bucket, a token
+  or presigned URL for it, the right to change the Access policy, and
+  administrators of the account that holds it. Treat those rights exactly like
+  read access to the secrets themselves.
+- **Anyone a copy reaches.** A downloaded or forwarded HTML file sits outside
+  any access control, and so does a screenshot.
+- **Workflow artifacts.** They can be read by everyone with read access to
+  the repository (on a public repository, by everyone) for as long as they are
+  kept. With the flag on, **never upload `out-dir` or `site-dir` as an
+  artifact**, and never publish them to GitHub Pages or any public host. Upload
+  `tf-diff-viz.json` on its own; it is masked.
+- **Whatever else is in `site-dir`.** The whole directory is published. The
+  action walks all of it and refuses anything that is not this run's own tree,
+  symbolic links above all
+  ([site-layout.md](site-layout.md#what-may-be-in-site-dir)). A pull request
+  cannot commit files that pass, since their path would hold the hash of the
+  commit they are in. Two things remain:
+  - **Code that runs in the same job.** An earlier step, a terraform provider
+    or a process either left running can write a page with a matching record,
+    replace the HTML of a page already written, or swap a file or directory for
+    a link after the action looked and before it or the sync uses it. The
+    action looks again right before it writes, and creates each page only
+    where no file or link is, but that narrows the gap and does not close it.
+    Do not run code you do not trust in the job that publishes, or before the
+    sync.
+  - **What is added after the last call.** The action does not see it. Keep
+    the sync right after the report step, with `--no-follow-symlinks`, and keep
+    the directory out of the checkout.
+- **Pull requests from forks.** Never turn the flag on for a run that plans a
+  fork's code. That code decides what the plan contains, and the artifacts of
+  the untrusted run are exactly what the
+  [fork-safe split](#pull-requests-from-forks) hands to a trusted workflow.
+  Gate the step, for example with
+  `show-sensitive: ${{ github.event.pull_request.head.repo.full_name == github.repository }}`.
+
+The flag cannot show more than terraform hands over: a value that no provider
+or variable marks sensitive was never masked in the first place.
 
 ## Repository permissions
 
@@ -173,7 +277,7 @@ per workspace: `tf-diff-viz:review:<repository>:<commit sha>:<workspace slug>`,
 with digests standing in when the repository or commit is not known or a part
 does not fit the key's alphabet. The value is the time of the last change and,
 for each reviewed card, a 16-hex-digit digest of its address and of the change
-as shown, with the whole values of its rows that are neither sensitive nor
+as shown on a masked page, with the whole values of its rows that are neither sensitive nor
 known only after apply in the digest's input, so that a change past any cut
 still counts; no attribute value is stored, and nothing is ever sent anywhere.
 Values read back are checked and only ever compared with the page's own
@@ -268,7 +372,13 @@ link.
 Report links are never taken from a model. The aggregate action builds every
 "open the report" link from its own `base-url` input, and omits the links when
 `base-url` is not set, so a pull request cannot make the comment or the check
-run point reviewers at a page of its choosing.
+run point reviewers at a page of its choosing. Its `workspace-url` input, a
+template for each workspace's own page, is held to the same rule. It must be
+an `http(s)` URL without credentials, and `{slug}` is its only placeholder,
+never in the host, and present in the path or query once any `..` is resolved. The slug that
+fills it is the rebuilt one, percent-encoded, so even a slug of `../../x` or
+`a/b?c#d` stays one path segment on your host. A template that breaks any of
+this is ignored with a warning, and the links fall back to `base-url`.
 
 ## Supply chain
 
