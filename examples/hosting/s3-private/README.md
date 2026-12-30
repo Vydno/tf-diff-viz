@@ -36,6 +36,19 @@ terraform apply
   sts:AssumeRoleWithWebIdentity`. A job that names an `environment:` has another
   subject again, and needs a change in `upload-role.tf`.
 
+- **Forks.** If the repository is private, keep both **Send write tokens to
+  workflows from pull requests** and **Send secrets to workflows from pull
+  requests** off in its Actions settings: with the first on, a fork's pull request
+  may be able to assume the upload role, whose trust policy cannot tell a fork
+  from a branch ([why](../../../docs/security.md#keep-two-settings-off)).
+- **GitHub Enterprise Server.** The template is for GitHub.com. On a server of your
+  own it fails closed: the role trusts only GitHub.com's tokens, so no job there
+  can assume it. To use it, put your server's
+  [issuer](https://docs.github.com/en/enterprise-server@latest/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws),
+  `https://HOSTNAME/_services/token`, in place of
+  `https://token.actions.githubusercontent.com` in `upload-role.tf`, and the same
+  without `https://` in the names of the two conditions.
+
 Then set the variables. None of them is secret:
 
 ```sh

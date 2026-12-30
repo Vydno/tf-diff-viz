@@ -27,8 +27,10 @@ data "aws_iam_policy_document" "trust" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # Only pull request runs of this one repository. GitHub gives a run from a
-    # fork no OIDC token, so forks cannot reach the role.
+    # Only pull request runs of this one repository. The subject does not say
+    # whether a pull request came from a fork. By default a fork's run gets no OIDC
+    # token, but in a private repository "Send write tokens to workflows from pull
+    # requests" may change that: keep it off. See README.md.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"

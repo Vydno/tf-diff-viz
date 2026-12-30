@@ -94,8 +94,9 @@ this order:
 
 The R2 workflows already keep unmasked HTML out of GitHub: each job sends its
 pages straight from the runner to the bucket, and a matrix leg's only artifact is
-its masked `tf-diff-viz.json`. Never add `out-dir` or `site-dir` to it. Runs from
-forks are skipped, so they never get the keys.
+its masked `tf-diff-viz.json`. Never add `out-dir` or `site-dir` to it. A run from
+a fork gets no keys by default. In a private repository, two settings can change
+that: [keep them off](security.md#keep-two-settings-off).
 
 ## Private S3
 
