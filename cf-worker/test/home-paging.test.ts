@@ -645,6 +645,47 @@ describe("a run whose workspaces the merge does not reach", () => {
   });
 });
 
+describe("the lists of a page", () => {
+  it("go on until it is full when R2 returns short ones", async () => {
+    const bucket = new FakeBucket();
+    for (let r = 0; r < 100; r++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: `${100 + r}-1`, slug: "a", createdAt: at(r) });
+    bucket.shortPages = 7;
+    expect((await walk(bucket)).map((p) => p.cards.length)).toEqual([40, 40, 20]);
+  });
+
+  it("go to the workspaces furthest behind when there are not enough for all", async () => {
+    const bucket = new FakeBucket();
+    // The last workspace by name has the newest run.
+    for (let w = 0; w < LIMITS.homeWorkspaces; w++) {
+      for (const [k, minutes] of [w, w - 1000].entries()) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: `${1 + k}${100 + w}-1`, slug: ws(w), createdAt: at(minutes) });
+    }
+    // The names take all the calls they may, and the first entries all but one of the others.
+    bucket.shortPages = 1;
+    // That one gets past the newest entry of the last workspace, so the run after it is certain too.
+    expect(runsOf((await open(bucket)).cards)).toEqual(["pr-1/1199-1", "pr-1/1198-1"]);
+  });
+
+  it("give the same page in whatever order they arrive", async () => {
+    const bucket = new FakeBucket();
+    // One run id at one time for two pull requests, both with an older entry, so that the link names them.
+    for (const [scope, slug] of [["pr-1", "a"], ["pr-2", "b"]] as const) {
+      for (const minutes of [1000, 0]) addRun(bucket, { scope, sha: SHA_A, run: "5-1", slug, createdAt: at(minutes) });
+      for (let r = 0; r < 60; r++) addRun(bucket, { scope, sha: SHA_A, run: `${slug === "a" ? 1 : 2}${100 + r}-1`, slug, createdAt: at(100 + r) });
+    }
+    const inOrder = await open(bucket);
+    expect(inOrder.cards.slice(0, 2)).toEqual(["pr-1/5-1: a", "pr-2/5-1: b"]);
+    const list = bucket.list.bind(bucket);
+    bucket.list = async (options) => {
+      const listing = await list(options);
+      if (options.prefix === "index/workspaces/a/") await new Promise((resolve) => setTimeout(resolve, 5));
+      return listing;
+    };
+    const late = await open(bucket);
+    expect(late.cards).toEqual(inOrder.cards);
+    expect(late.after).toBe(inOrder.after);
+  });
+});
+
 describe("a run with more keys than one list gives", () => {
   const NOTE = "more workspaces are not listed";
 
