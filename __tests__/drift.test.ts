@@ -297,7 +297,7 @@ describe("driftOutcome", () => {
     };
     // 10,000 entries run about eight times the code 1,250 do (a ratio near 1).
     // Looking each address up by going through the planned changes in turn
-    // gives over 2 here, and more the longer the lists.
+    // gives over 4 here, and more the longer the lists.
     const { ratio } = growth(prepare, 1_250, 8);
     expect(ratio).toBeLessThan(1.5);
     expect(out).toHaveLength(10_000);
