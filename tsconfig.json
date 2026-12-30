@@ -19,6 +19,6 @@
     "declaration": false,
     "sourceMap": false
   },
-  "include": ["src/**/*", "__tests__/**/*"],
+  "include": ["src/**/*", "__tests__/**/*", "scripts/**/*.ts"],
   "exclude": ["node_modules", "dist", "lib"]
 }
