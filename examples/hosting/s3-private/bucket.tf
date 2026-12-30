@@ -21,8 +21,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "reports" {
   }
 }
 
-# Versioning stays off: a report is written once, and an old version would
-# outlive the expiry below.
+# Versioning stays off: every run has keys of its own, and an old version of a
+# page written twice would outlive the expiry below.
 resource "aws_s3_bucket_lifecycle_configuration" "reports" {
   bucket = aws_s3_bucket.reports.id
 

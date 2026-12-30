@@ -45,8 +45,8 @@ For private storage, copy two things instead of following a guide:
 
 The workflows upload the tree that the report action's `site-dir` writes: one
 path per pull request, commit, run attempt and workspace, laid out in
-[site-layout.md](site-layout.md). No run overwrites another, as long as the
-workspaces of one run have [different slugs](site-layout.md#one-slug-per-workspace).
+[site-layout.md](site-layout.md). No run overwrites another. Within a run, two
+workspaces must not share a [slug](site-layout.md#one-slug-per-workspace).
 
 In a workflow of your own, keep three things from them:
 
@@ -56,7 +56,7 @@ In a workflow of your own, keep three things from them:
 - **The upload right after the report step,** from that step's `site-dir` output
   and with `--no-follow-symlinks`. The action cannot see what is added after it
   ([security.md](security.md#showing-sensitive-values-show-sensitive)).
-- **The commit.** On an event that does not carry the pull request
+- **The commit.** For a pull request that the event does not carry
   (`issue_comment`, `workflow_run`, `workflow_dispatch`), give the report action
   `head-sha`, and `pr-number` where the event has no number. With a number and
   no commit it fails.
@@ -88,7 +88,9 @@ this order:
 2. Treat the right to edit the Access policy, and the upload token, as access to
    the secrets: the token can read every page.
 3. Consider fewer `retention_days`, so old secrets do not pile up.
-4. Uncomment `show-sensitive` in the workflow.
+4. With the History Worker, leave `REPORT_SANDBOX` at `strict`
+   ([why](../cf-worker/README.md#review-marks-and-the-report-frame)).
+5. Uncomment `show-sensitive` in the workflow.
 
 The R2 workflows already keep unmasked HTML out of GitHub: each job sends its
 pages straight from the runner to the bucket, and a matrix leg's only artifact is

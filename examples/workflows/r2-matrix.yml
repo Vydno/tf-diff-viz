@@ -73,7 +73,8 @@ jobs:
           working-directory: ${{ matrix.dir }}
           label: ${{ matrix.name }}
           slug: ${{ matrix.slug }}
-          site-dir: tf-diff-viz-bucket
+          # Not in the checkout: everything in this directory is published.
+          site-dir: ${{ runner.temp }}/tf-diff-viz-bucket
           # WARNING: the next line puts secrets in the published page. Turn it
           # on only after the Access policy is in place, you have checked that
           # it refuses a stranger, and everyone it lets in may see the secrets.
@@ -84,8 +85,12 @@ jobs:
       # them. The AWS role's session token is still in the environment and would
       # be sent along with them, so it is blanked here.
       #
-      # `cp`, not `sync`: every key is new, and sync would first list the whole
-      # bucket. `no-store` keeps the pages out of Cloudflare's cache.
+      # Keep this step right after the report: the action has checked what is in
+      # the directory, and cannot see what is added later.
+      #
+      # `cp`, not `sync`: every attempt has keys of its own, so there is nothing
+      # to compare, and sync would first list the whole bucket. `no-store` keeps
+      # the pages out of Cloudflare's cache and the browser's.
       - name: Publish to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -95,9 +100,10 @@ jobs:
           AWS_DEFAULT_REGION: auto
           ENDPOINT: https://${{ vars.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
           BUCKET: ${{ vars.R2_BUCKET }}
+          SITE_DIR: ${{ steps.report.outputs.site-dir }}
         run: |
-          aws s3 cp tf-diff-viz-bucket "s3://$BUCKET/" --recursive \
-            --cache-control "private, no-store" \
+          aws s3 cp "$SITE_DIR" "s3://$BUCKET/" --recursive \
+            --no-follow-symlinks --cache-control "private, no-store" \
             --endpoint-url "$ENDPOINT" --only-show-errors
 
       # The masked model only, for the comment. Never upload out-dir or site-dir

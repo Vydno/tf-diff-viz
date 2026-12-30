@@ -55,8 +55,9 @@ jobs:
           plan: infra/tfplan
           working-directory: infra
           label: production
-          slug: production
-          site-dir: tf-diff-viz-bucket
+          slug: production # also in the presigned link below, if you use it
+          # Not in the checkout: everything in this directory is published.
+          site-dir: ${{ runner.temp }}/tf-diff-viz-bucket
 
       # A second role, assumed after terraform, so its credentials are not in the
       # environment while the plan runs.
@@ -68,18 +69,25 @@ jobs:
           # For a presigned link, the hours in presigned_link_hours:
           # role-duration-seconds: 43200
 
-      # `cp`, not `sync`: every key is new, and sync would need the right to list
-      # the whole bucket.
+      # Put nothing else between the report and this step: the action has checked
+      # what is in the directory, and cannot see what is added later.
+      #
+      # `cp`, not `sync`: every attempt has keys of its own, so there is nothing
+      # to compare, and sync would need the right to list the whole bucket.
       - name: Publish to S3
         id: publish
         env:
           BUCKET: ${{ vars.PLANS_BUCKET }}
+          SITE_DIR: ${{ steps.report.outputs.site-dir }}
           SITE_PATH: ${{ steps.report.outputs.site-path }}
         run: |
-          aws s3 cp tf-diff-viz-bucket "s3://$BUCKET/" --recursive --only-show-errors
-          # For a presigned link:
+          aws s3 cp "$SITE_DIR" "s3://$BUCKET/" --recursive \
+            --no-follow-symlinks --only-show-errors
+          # For a presigned link. `workspace-url` needs {slug} in the path, so sed
+          # puts it where the slug is. The aggregate action fills the slug in
+          # again, which gives back the link that was signed.
           # url=$(aws s3 presign "s3://$BUCKET/${SITE_PATH}index.html" --expires-in 43200)
-          # echo "url=$url" >> "$GITHUB_OUTPUT"
+          # echo "url=$url" | sed 's|/production/index.html?|/{slug}/index.html?|' >> "$GITHUB_OUTPUT"
 
       - uses: Vydno/tf-diff-viz/aggregate@v1
         with:
@@ -90,4 +98,4 @@ jobs:
           workspace-url: https://${{ vars.PLANS_REGION }}.console.aws.amazon.com/s3/object/${{ vars.PLANS_BUCKET }}?region=${{ vars.PLANS_REGION }}&prefix=runs/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}/index.html
           # Or a presigned link: no sign-in, so anyone who can read the comment
           # can read the report, and it is dead within 12 hours.
-          # workspace-url: ${{ steps.publish.outputs.url }}#{slug}
+          # workspace-url: ${{ steps.publish.outputs.url }}

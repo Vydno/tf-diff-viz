@@ -33,5 +33,9 @@ credentials for planning, and nothing in the publish step.
   secrets, so the upload fails until the two R2 keys are stored there too.
 - **Write access is enough to reach the keys.** Someone who can push a branch
   can change the workflow and use the upload credentials.
+- **Other events.** The links and the two actions take the pull request's number
+  and commit from the `pull_request` event. On any other, give both actions
+  `pr-number` and `head-sha` ([why](../../docs/hosting.md#templates)), and put the
+  same two values into `workspace-url` and `report-url`.
 - **Blocking a destroy.** Put `fail-on: destroy` on the aggregate step. On the
   report step it would fail the job before the upload.
