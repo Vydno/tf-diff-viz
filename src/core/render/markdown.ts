@@ -12,6 +12,7 @@ import {
 } from "../types";
 import { moduleAddress } from "../modules";
 import { grouped, plural } from "../outputs";
+import { utf8Length } from "../hash";
 import { safeHttpUrl, truncate } from "../util";
 import { ACTION_GLYPH, ACTION_VERB, attrChangeText, attrGlyph, actionReasonText } from "./format";
 import { BUMP_LABEL, isMajor } from "./modules";
@@ -71,7 +72,7 @@ type Measure = (text: string) => number;
 /** JavaScript string length: UTF-16 code units, never fewer than the characters (code points) GitHub counts. */
 const UNITS: Measure = (text) => text.length;
 /** UTF-8 bytes, never fewer than UTF-16 code units or characters. */
-const BYTES: Measure = (text) => Buffer.byteLength(text, "utf8");
+const BYTES: Measure = (text) => utf8Length(text);
 
 /** Where the markdown goes: it decides the limit's unit and the words that say what is left out. */
 type Target = "comment" | "job" | "check";

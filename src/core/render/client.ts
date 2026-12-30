@@ -628,9 +628,23 @@ export const CLIENT_SOURCE = String.raw`
     return anchor ? hash + "/" + encodeURIComponent(anchor) : hash;
   }
 
+  // Every write of the address goes through these two. It can be refused: a
+  // srcdoc frame has no URL of its own, and replaceState throws there. The
+  // address is only for sharing, so the page goes on without it.
+  function replaceHash(hash) {
+    try { window.history.replaceState(null, "", hash); } catch (e) { /* no address to write */ }
+  }
+
+  // Follow a link of this page. The hashchange it causes opens it; when none
+  // comes, because the address already says so or cannot be written, open it here.
+  function followHash(hash) {
+    var before = window.location.hash;
+    try { window.location.hash = hash; } catch (e) { /* no address to write */ }
+    if (window.location.hash === before) openHash(hash);
+  }
+
   function writeHash(section) {
-    if (!window.history || !window.history.replaceState) return;
-    window.history.replaceState(null, "", hashFor(section.getAttribute("data-ws"), currentTab(section)));
+    replaceHash(hashFor(section.getAttribute("data-ws"), currentTab(section)));
   }
 
   // Split a location hash into workspace, tab and anchor. Pure string work
@@ -1828,8 +1842,8 @@ export const CLIENT_SOURCE = String.raw`
 
   // The selected output in the address bar, so a copied link opens on it.
   function writeOutputHash(ot) {
-    if (!window.history || !window.history.replaceState || !ot.sel) return;
-    window.history.replaceState(null, "", hashFor(ot.section.getAttribute("data-ws"), "outputs", ot.sel.getAttribute("data-od") || ot.sel.id));
+    if (!ot.sel) return;
+    replaceHash(hashFor(ot.section.getAttribute("data-ws"), "outputs", ot.sel.getAttribute("data-od") || ot.sel.id));
   }
 
   // The table and the detail sit side by side only when the panel is wide
@@ -2383,9 +2397,13 @@ export const CLIENT_SOURCE = String.raw`
   /* ---------- deep links ---------- */
 
   function openFromHash() {
+    openHash(window.location.hash);
+  }
+
+  function openHash(hash) {
     var slugs = [];
     for (var i = 0; i < sections.length; i++) slugs.push(sections[i].getAttribute("data-ws"));
-    var link = parseHash(window.location.hash, slugs);
+    var link = parseHash(hash, slugs);
     if (!link.ws && !link.anchor) return;
 
     var section = link.ws ? sectionFor(link.ws) : null;
@@ -2451,9 +2469,7 @@ export const CLIENT_SOURCE = String.raw`
       var owner = group ? group.closest(".ws") : null;
       if (!owner) return;
       reveal(owner, group);
-      if (window.history && window.history.replaceState) {
-        window.history.replaceState(null, "", hashFor(owner.getAttribute("data-ws"), "changes", id));
-      }
+      replaceHash(hashFor(owner.getAttribute("data-ws"), "changes", id));
       return;
     }
 
@@ -2462,9 +2478,7 @@ export const CLIENT_SOURCE = String.raw`
     var jump = origin.closest(".js-jump");
     if (jump) {
       event.preventDefault();
-      var before = window.location.hash;
-      window.location.hash = jump.getAttribute("href");
-      if (window.location.hash === before) openFromHash();
+      followHash(jump.getAttribute("href"));
       return;
     }
 

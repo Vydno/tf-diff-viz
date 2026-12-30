@@ -646,6 +646,17 @@ describe("untrusted counts", () => {
   });
 });
 
+describe("the address bar", () => {
+  it("is written in one place each way, where a refusal is caught", () => {
+    // A srcdoc frame refuses both; anything after an uncaught one would not run.
+    const writes = CLIENT_SOURCE.match(/^.*(?:(?:replace|push)State\(|location(?:\.\w+)? = |location\.(?:assign|replace)\().*$/gm) ?? [];
+    expect(writes.map((line) => line.trim())).toEqual([
+      'try { window.history.replaceState(null, "", hash); } catch (e) { /* no address to write */ }',
+      "try { window.location.hash = hash; } catch (e) { /* no address to write */ }",
+    ]);
+  });
+});
+
 describe("client hash routing", () => {
   // parseHash is pure string work; lift it out of the client script and run it.
   const source = /\n {2}function parseHash\(hash, slugs\) \{[\s\S]*?\n {2}\}\n/.exec(CLIENT_SOURCE)?.[0] ?? "";

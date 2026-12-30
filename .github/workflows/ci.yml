@@ -31,9 +31,9 @@ jobs:
 
       - name: dist/ matches the source
         run: |
-          if ! git diff --quiet -- dist aggregate/dist discover/dist; then
+          if ! git diff --quiet -- dist aggregate/dist discover/dist bin; then
             echo "::error::The committed bundles are stale. Run 'npm run build' and commit the result."
-            git diff --stat -- dist aggregate/dist discover/dist
+            git diff --stat -- dist aggregate/dist discover/dist bin
             exit 1
           fi
           echo "Bundles are up to date."

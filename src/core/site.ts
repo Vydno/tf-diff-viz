@@ -13,7 +13,7 @@
 import { createHash } from "node:crypto";
 
 import { destructiveChanges, emptyCounts, totalChanges, type Counts } from "./types";
-import { VERSION } from "./version";
+import { VERSION } from "../version";
 
 /** `schema` of a `run.json`, raised only when a reader would misread it. */
 export const RUN_RECORD_SCHEMA = 1;

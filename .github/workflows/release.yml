@@ -1,0 +1,282 @@
+# Releases the commit it is run on. How to use it: docs/releasing.md
+#
+# Started by hand, not by pushing a tag. A pushed tag exists before anything is
+# checked: consumers can already resolve it, and when a check then fails it
+# would have to be moved or deleted. Here publishing a draft that a person has
+# looked at makes the tag, so a run that fails before that has made nothing
+# public. From the draft job on it does leave a draft behind, which stops the
+# next run for the version until somebody deletes it. It also lets a ruleset
+# forbid everyone, this workflow included, to move or delete a version tag, and
+# makes a dry run harmless: a pre-release such as v1.0.0-rc.1 stops at the
+# draft, and a draft has no tag.
+#
+# The checks and the reviewers of the `release` environment guard this path
+# against mistakes, not the repository against its writers. Anyone with write
+# access can run a changed copy of this file from a branch of their own, or push
+# the tag v1 without it. docs/releasing.md says what the owner has to set up.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag to release, equal to the version in package.json: v1.0.0, or v1.0.0-rc.1 for a dry run that stops at a draft"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One at a time: two releases would race for the major tag. A run that waits for
+# approval counts too, so cancel one that is not going to be approved.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash # with pipefail, which the default shell lacks
+
+env:
+  # Only ever read as "$TAG". It is untrusted until the first job has parsed it.
+  TAG: ${{ inputs.version }}
+
+jobs:
+  build:
+    name: check the commit, build the assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read # to read the `release` environment; one step has the token
+    outputs:
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # to see whether the commit is on main
+          persist-credentials: false
+
+      # No npm cache: what is released comes from the lockfile and the registry.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: The version, the changelog and the branch agree with the tag
+        id: check
+        run: node scripts/release-version.mjs check --tag "$TAG" >> "$GITHUB_OUTPUT"
+
+      # GitHub makes up a missing environment, without reviewers, and the publish
+      # job would then not wait. A dry run is only warned.
+      - name: The release environment has reviewers and is for main only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-environment.mjs --tag "$TAG"
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+
+      - name: The committed bundles are fresh
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::The build changed files of the commit. Run 'npm run build' and commit the result."
+            git status --short
+            exit 1
+          fi
+
+      # What the image lacks for the next step: see docs/media.md.
+      - name: Install ffmpeg and a font
+        timeout-minutes: 10
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core
+
+      # Absent until #27. The step after it then says what is missing, and fails
+      # a full release for it. No CHROME_FLAGS: docs/media.md asks for them only
+      # for root in a container. The script gives up by itself after 15 minutes,
+      # and says why.
+      - name: Record the screenshots and the clip
+        timeout-minutes: 20
+        run: npm run media --if-present
+
+      - name: Build the assets and the manifest
+        run: |
+          node scripts/release-assets.mjs --tag "$TAG" | tee assets.log
+          { echo '```'; cat assets.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          node scripts/release-version.mjs notes --tag "$TAG" > release-out/notes.md
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release-out
+          if-no-files-found: error
+          retention-days: 30 # the longest a run waits for approval
+
+  # Before the tag exists, so that an action that does not run never gets one.
+  try-commit:
+    name: use the actions at the commit
+    needs: build
+    uses: ./.github/workflows/try-actions.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ github.sha }}
+      sha: ${{ github.sha }}
+
+  draft:
+    name: draft the release
+    needs: [build, try-commit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # an upload is 6 minutes, and up to 15 more of waiting after failures
+    permissions:
+      contents: write # to create the draft; drafts are also invisible without it
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PRERELEASE: ${{ needs.build.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release-out
+
+      - name: The assets are the ones that were built
+        working-directory: release-out/assets
+        run: sha256sum --check --strict SHA256SUMS
+
+      - name: There is no release for this version yet
+        run: |
+          found=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.tag_name == env.TAG) | .html_url')
+          if [ -n "$found" ]; then
+            echo "::error::$TAG has a release or a draft already: $found. Delete it if it is a draft; a published one stays."
+            exit 1
+          fi
+
+      - name: Create the draft, without assets
+        run: |
+          args=(--draft --target "$GITHUB_SHA" --title "$TAG" --notes-file release-out/notes.md)
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${args[@]}"
+
+      # In batches, for GitHub's limit on requests that create something.
+      - name: Upload the assets
+        run: node scripts/release-upload.mjs --tag "$TAG" --assets release-out/assets
+
+      - name: GitHub holds the notes and every asset, byte for byte
+        run: |
+          node scripts/release-verify.mjs --tag "$TAG" --commit "$GITHUB_SHA" --assets release-out/assets --notes release-out/notes.md
+          url=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
+          echo "Draft of $TAG: $url" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: publish the release and its tag
+    needs: [build, draft]
+    if: needs.build.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    # Its reviewers look at the draft and approve; nothing is public before that.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release-out
+
+      # The draft may have waited for days, and anyone with write access could
+      # change it. This compares it with this run's own files, not with a list
+      # that is part of the draft. Other text is a warning, as the next step
+      # sets it.
+      - name: The draft is still what this run built
+        id: verify
+        run: node scripts/release-verify.mjs --text-set-next --tag "$TAG" --commit "$GITHUB_SHA" --assets release-out/assets --notes release-out/notes.md >> "$GITHUB_OUTPUT"
+
+      # Now and not in the first job: another version may have come out by hand
+      # while this run waited.
+      - name: Is it the latest version?
+        id: latest
+        run: node scripts/release-version.mjs latest --tag "$TAG" >> "$GITHUB_OUTPUT"
+
+      # By id, so that it is the draft just checked. Publishing creates the tag
+      # at the target. The title, the notes and the pre-release mark are this
+      # run's, whatever the draft says by now; a pre-release never gets here.
+      # Skipped when a failed job is run again after publishing.
+      - name: Publish it
+        if: steps.verify.outputs.draft == 'true'
+        env:
+          ID: ${{ steps.verify.outputs.id }}
+          LATEST: ${{ steps.latest.outputs.latest }}
+        run: |
+          gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" \
+            -F draft=false -F prerelease=false -f target_commitish="$GITHUB_SHA" -f make_latest="$LATEST" \
+            -f name="$TAG" -F body=@release-out/notes.md
+
+      # For the moment between the two steps above. v1 has not moved yet.
+      - name: What was published is what this run built
+        run: node scripts/release-verify.mjs --published --tag "$TAG" --commit "$GITHUB_SHA" --assets release-out/assets --notes release-out/notes.md
+
+  try-tag:
+    name: use the actions at the tag
+    needs: publish
+    uses: ./.github/workflows/try-actions.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ inputs.version }}
+      sha: ${{ github.sha }}
+
+  major:
+    name: move the major tag
+    needs: try-tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      action: ${{ steps.decide.outputs.action }}
+      name: ${{ steps.decide.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Refuses when the release was withdrawn since: this job can be run again
+      # long after the others.
+      - name: Decide from the tags and the release as they are now
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-version.mjs major --tag "$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Create it
+        if: steps.decide.outputs.action == 'create'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.decide.outputs.name }}
+        run: gh api --silent -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$NAME" -f sha="$GITHUB_SHA"
+
+      - name: Move it
+        if: steps.decide.outputs.action == 'move'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.decide.outputs.name }}
+        run: gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$NAME" -f sha="$GITHUB_SHA" -F force=true
+
+  try-major:
+    name: use the actions at the major tag
+    needs: major
+    if: needs.major.outputs.action != 'keep'
+    uses: ./.github/workflows/try-actions.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ needs.major.outputs.name }}
+      sha: ${{ github.sha }}
