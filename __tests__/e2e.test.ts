@@ -551,9 +551,34 @@ describe("bundled actions", () => {
         expect(files(join(cwd, "site"))).toHaveLength(6);
       });
 
-      it.each(["1.5", "10000000000"])("refuses the pull request number %s before the plan is read", (number) => {
+      it.each(["1.5", "10000000000", "0", "00", "012", "1e3", "0x10", "+12", "12.0"])("refuses the pull request number %s before the plan is read", (number) => {
         refused(site({ "pr-number": number, "head-sha": SHA }), "is not a pull request number");
         refused(site({ "pr-number": number }), "is not a pull request number");
+        refused(site({ "pr-number": number }, undefined, event({})), "is not a pull request number");
+      });
+
+      it("takes an empty pr-number for one not given", () => {
+        for (const number of ["", " "]) {
+          expect(site({ "pr-number": number }).outputs["site-path"]).toBe(`runs/pr-12/${SHA}/9001-3/prod/`);
+          expect(site({ "pr-number": number }, undefined, event({})).outputs["site-path"]).toBe(`runs/manual/${"1".repeat(40)}/9001-1/prod/`);
+        }
+        expect(site({ "pr-number": " 13 ", "head-sha": SHA }, undefined, event({})).outputs["site-path"]).toBe(`runs/pr-13/${SHA}/9001-1/prod/`);
+      });
+
+      it.each([["0", 12], ["1e3", 1000], ["0x10", 16]])("reads the pull request number %s as before without site-dir", (number, expected) => {
+        const run = site({ "site-dir": "", "pr-number": number });
+        expect(run.status).toBe(0);
+        expect(JSON.parse(readFileSync(join(run.workdir, "out", "tf-diff-viz.json"), "utf8")).meta.prNumber).toBe(expected);
+      });
+
+      it("says that another version may have written a record it does not know", () => {
+        const cwd = mkdtempSync(join(tmpdir(), "tfdv-"));
+        expect(site({ label: "one" }, cwd).status).toBe(0);
+        for (const file of files(join(cwd, "site")).filter((path) => path.endsWith(".json"))) {
+          const path = join(cwd, "site", file);
+          writeFileSync(path, readFileSync(path, "utf8").replace(/ *"version": "[^"]*",\n/, ""));
+        }
+        refused(site({ label: "two" }, cwd), "Another version of the action may have written it: use one version in the whole job.");
       });
 
       it("refuses a page it cannot tell the workspace of", () => {

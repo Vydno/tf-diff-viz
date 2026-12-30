@@ -19,7 +19,7 @@ GitHub Actions ──(R2 API token, write)──▶ R2 bucket ◀──(binding:
 
 | Path | Shows | R2 calls at most |
 | --- | --- | --- |
-| `/` | Recent runs across all workspaces, newest first. A run stands where its newest workspace is and is never split between pages. `?after=` pages on. | 1 list + 2 lists per workspace (first 100 workspaces) + a get and a list for each of at most 100 index entries + a get and a head for each of 50 more workspaces = **501**; usually 40 entries at most |
+| `/` | Recent runs across all workspaces, newest first. A run stands where its newest workspace is and is never split between pages. `?after=` pages on. | 1 list + 200 lists of workspace indexes (first 100 workspaces) + 300 gets, heads and lists for the runs themselves = **501**; [usually far fewer](#limits) |
 | `/pr` | Pull requests that have reports, highest number first | **3** lists |
 | `/pr/<n>` | The runs of one pull request, newest first, by commit; `?sha=<40 hex>` narrows to a commit, `?page=` pages on | 5 lists + 50 gets = **55** |
 | `/manual` | Runs started by hand (`workflow_dispatch`), like `/pr/<n>` | **55** |
@@ -270,6 +270,21 @@ fit is paged, or the page says what it left out:
 
 - `/` merges the first 100 workspaces by name. With more, it says so, and the
   workspace and pull request pages cover the rest.
+- `/` shows every run once. To do that, the link to older runs names the runs
+  already shown that have older entries; the worker leaves such a run out only
+  if the index entry that put it on a newer page is in the bucket. A run is
+  shown again, never lost, when more than 60 such runs are open where a page
+  ends (fewer if their names fill the link's 4,000 characters), when the first
+  report of a workspace reported twice is over 40 entries further down that
+  workspace's index, or when the `run.json` files that would give the times of
+  its other entries are unreadable or beyond the page's calls.
+- A page of `/` has no runs and still links to older ones only where 40 or more
+  index entries in a row lead to no report, or where its lists returned nothing
+  but other keys and entries of runs already shown. More than 10,000 keys
+  outside the layout within one millisecond of a workspace's index hide the
+  entries of that same millisecond behind them.
+- `/` looks at the first 1,000 keys of a run, about 500 workspaces, and a card
+  leaves out the ones after that.
 - `/pr/<n>` and `/manual` look at the first 5,000 keys of the scope, about
   2,500 workspace reports. A larger scope says so, and the workspace pages
   still show everything.
@@ -280,15 +295,23 @@ fit is paged, or the page says what it left out:
   says so when there are more.
 - `/pr` and `/workspace` list up to 3,000 names.
 
-Cloudflare counts each R2 call as a subrequest. Workers Free allows 1,000
-subrequests to Cloudflare services per request, and Paid allows 10,000 by
-default, so the heaviest page (501) fits either plan. A Worker has at most six
+[Cloudflare's limits page](https://developers.cloudflare.com/workers/platform/limits/)
+(read on 2026-12-30) calls a subrequest "any request a Worker makes using the
+Fetch API or to Cloudflare services like R2, KV, or D1". Per invocation it
+allows 50 "subrequests" on Workers Free and 10,000 on Paid, and, in a row of its
+own, 1,000 "subrequests to internal services" on Free and by default 10,000 on
+Paid. The heaviest page (501) fits either plan if R2 bindings count as internal
+services, which the page does not spell out. It also gives a request on Free
+10 ms of CPU time. The home page's CPU time has not been measured against
+that. A Worker has at most six
 calls waiting for a response at once and queues the rest. With 100
 workspaces, the home page waits on about 17 rounds of `list`.
 
 R2 bills `list` as a Class A operation and `get`/`head` as Class B. A home
 page view with *W* workspaces costs about 1 + *W* Class A operations, plus one
-for each run it shows, and 40 Class B. The other pages cost at most 5 Class A
+for each run it shows. Its Class B operations are one for each workspace of the
+runs it shows, plus one for each run the link carried: about 40 when runs have
+up to 40 workspaces, 130 for a run of 130, and always fewer than 300. The other pages cost at most 5 Class A
 operations each. Parsed `run.json` files are cached in the worker's memory
 (2,000 per isolate, each for a minute, since a key can be written again), so
 repeat views within that minute mostly cost list calls.

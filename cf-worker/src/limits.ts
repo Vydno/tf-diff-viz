@@ -6,15 +6,29 @@
  */
 export const LIMITS = {
   /**
-   * `/`: index entries (one read each) per page. Runs are never split, so a
-   * single run with more workspaces than this has a page to itself. Each run
-   * also costs one list call, for its workspaces.
+   * `/`: index entries per page. Runs are never split, so a single run with
+   * more workspaces than this has a page to itself.
    */
   homeEntries: 40,
-  /** `/`: run.json reads for workspaces of those runs that the merged index did not give. */
-  homeExtraReads: 50,
-  /** `/`: workspaces whose index is merged; one list call each (two if R2 returns a short page). */
+  /** `/`: workspaces whose index is merged. */
   homeWorkspaces: 100,
+  /**
+   * `/`: list calls over those indexes: one each, and the rest for the ones
+   * that hold the page back (R2 returned a short page, or junk), within so
+   * many rounds of parallel calls.
+   */
+  homeListCalls: 200,
+  homeListRounds: 10,
+  /**
+   * `/`: every other call but the list of workspaces: a head for each run the
+   * cursor carries, a get for each record, a list for each run's directory. A
+   * run needs at most two for each of its merged workspaces, so whatever the
+   * cursor carries, one run always fits: homeCarried + 2 * homeWorkspaces.
+   */
+  homeCalls: 300,
+  /** `/`: runs its cursor may carry, and the length of that cursor. */
+  homeCarried: 60,
+  homeCursorChars: 4000,
   /** `/pr/<n>` and `/manual`: list calls over the scope (1000 keys each, two keys per workspace run). */
   scopeListPages: 5,
   /** `/pr/<n>` and `/manual`: run.json reads and runs per page. */

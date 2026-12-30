@@ -189,7 +189,7 @@ async function earlierReports(siteDir: string, location: SiteLocation): Promise<
     const record = text === undefined ? undefined : readRunRecord(at, text);
     if (!record) {
       throw new Error(
-        `site-dir already holds a page for the slug "${slug}" in this run (${at.prefix} in ${siteDir}), and no record of whose it is: it needs both index.html and the run.json this action writes. ${ELSEWHERE}`,
+        `site-dir already holds a page for the slug "${slug}" in this run (${at.prefix} in ${siteDir}), and no record of whose it is: it needs both index.html and the run.json this action writes. Another version of the action may have written it: use one version in the whole job. ${ELSEWHERE}`,
       );
     }
     const index = runIndexPath(at, invertedTime(record.createdAt));

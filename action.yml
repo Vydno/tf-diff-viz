@@ -141,7 +141,8 @@ inputs:
     description: >-
       Pull request number to act on. Required on `workflow_run`, where the
       triggering pull request is not part of the event payload. With
-      `site-dir`, a number that cannot be a pull request's fails the step.
+      `site-dir`, anything but a pull request number in plain digits fails the
+      step; empty counts as not given.
     required: false
   head-sha:
     description: >-

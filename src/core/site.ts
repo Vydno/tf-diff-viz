@@ -72,6 +72,19 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,79}$/;
 /** A `version` as package.json may give it. */
 const RELEASE = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]{1,64})?$/;
 
+/**
+ * `pr-number` as it was given, for a run with `site-dir`. It names a directory
+ * here, so it has to be spelled like one: 0 would file the run under `manual`
+ * and 1e3 under a pull request nobody wrote.
+ */
+export function checkPrNumber(given: string): void {
+  if (given !== "" && !PR_NUMBER.test(given)) {
+    throw new SiteLayoutError(
+      `site-dir: the \`pr-number\` ${JSON.stringify(given)} is not a pull request number. Give it as plain digits, or leave it empty for a run without one.`,
+    );
+  }
+}
+
 /** The location of another workspace of the same run. */
 export function siblingLocation(location: Omit<SiteLocation, "prefix">, slug: string): SiteLocation {
   const { scope, pr, sha, run } = location;

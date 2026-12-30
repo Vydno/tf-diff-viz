@@ -23,7 +23,7 @@ import {
   type AggregateReport,
   type WorkspaceReport,
 } from "../core/types";
-import { SiteLayoutError, branchName, runRecord, siteLocation } from "../core/site";
+import { SiteLayoutError, branchName, checkPrNumber, runRecord, siteLocation } from "../core/site";
 import { slugify } from "../core/util";
 import { upsertCheckRun } from "../gh/checks";
 import { resolveRunContext } from "../gh/context";
@@ -88,6 +88,8 @@ async function run(): Promise<void> {
   const outDir = resolve(stringInput("out-dir", "tf-diff-viz-report"));
   const failOn = parseFailOn(stringInput("fail-on"));
 
+  const siteInput = stringInput("site-dir");
+  if (siteInput) checkPrNumber(stringInput("pr-number"));
   const runContext = resolveRunContext({
     prNumber: numberInput("pr-number", 0) || undefined,
     headSha: stringInput("head-sha") || undefined,
@@ -102,7 +104,6 @@ async function run(): Promise<void> {
 
   // Where the site tree goes, worked out before the plan is read, so a run
   // that cannot name its own path fails before terraform runs.
-  const siteInput = stringInput("site-dir");
   const siteDir = siteInput ? resolve(siteInput) : undefined;
   const site = siteDir
     ? siteLocation({
