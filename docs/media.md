@@ -19,6 +19,7 @@ Each run empties `media/` first.
 - Node 22 or later, after `npm ci`.
 - Chrome or Chromium, from the usual macOS and Linux paths or `CHROME_BIN`.
   `CHROME_FLAGS` adds flags: `--no-sandbox` in a container that runs as root.
+  It is split on spaces; put double quotes around a flag that has some.
 - ffmpeg with libvpx and libx264, for the clip: the one on the `PATH`, or
   `FFMPEG`. Without it the screenshots are still written and listed, then the
   run fails and says so.
@@ -37,8 +38,33 @@ sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core
 and the symbols the report draws (`◈`, `▶`, `✓`). A bare Linux has boxes and
 colour emoji for those, so the run stops when a symbol has no plain font.
 
+A run takes about 1 min 45 s on Linux, and up to 2 min 20 s was measured on a
+busy machine. Give the job that runs it a limit, since GitHub's own is six hours:
+`timeout-minutes: 20` leaves room for the install and for the script's own limit
+of 15 minutes, which says what happened.
+
 Pull request CI runs the unit tests of the list, the names and the manifest,
-and checks that the images in the docs exist. It does not run `npm run media`.
+checks that the images in the docs exist, and runs the script against a stand-in
+for Chrome that fails in several ways. It does not make any pictures.
+
+## When it fails
+
+Any failure ends the run with exit code 1 and one message that starts with
+`media:`. The files made so far stay in `media/`, so use them only after a run
+that exits 0. Chrome is stopped, and its profile and the rendered reports are
+removed, also after Ctrl-C, SIGTERM and SIGHUP; only SIGKILL leaves them.
+
+Nothing waits for ever. The limits, in seconds, can be changed with a
+variable:
+
+| Variable | Default | What it limits |
+| --- | --- | --- |
+| `MEDIA_START_TIMEOUT` | 30 | Chrome's start |
+| `MEDIA_CALL_TIMEOUT` | 60 | One answer from Chrome, or one page load |
+| `MEDIA_RUN_TIMEOUT` | 900 | The whole run |
+
+The run also fails when `examples/plans/` lacks the plan of the clip or of a
+README image, or a directory in it has no plan.
 
 ## What it writes
 
@@ -99,8 +125,7 @@ npm run media && diff /tmp/before.json media/media.json
 
 - The CLI runs with a fixed clock and a neutral directory
   (`scripts/media/pin.mjs`), so the report says `/infra/<plan>` and never where
-  the repository is. The HTML is what the CLI wrote; nothing edits it. A report
-  that holds a local path stops the run.
+  the repository is. The HTML is what the CLI wrote; nothing edits it.
 - Chrome draws on the CPU, in sRGB, without scroll bars, in UTC and `en-US`.
   Transitions and the caret are switched off through the protocol, which needs
   no change to the report or its CSP.

@@ -41,7 +41,18 @@ const FLAGS = [
  */
 const STILL = `*, *::before, *::after { transition: none !important; animation: none !important; caret-color: transparent !important; }`;
 
-const LOAD_TIMEOUT = 60_000;
+/** A limit in seconds, for a machine that needs another one. */
+export function limit(name: string, seconds: number): number {
+  const asked = process.env[name];
+  if (!asked) return seconds;
+  if (!(Number(asked) > 0)) throw new Error(`${name} is "${asked}", not a number of seconds`);
+  return Number(asked);
+}
+
+/** The flags in `CHROME_FLAGS`: split on spaces, except inside double quotes. */
+export function splitFlags(text: string): string[] {
+  return (text.match(/(?:[^\s"]|"[^"]*")+/g) ?? []).map((flag) => flag.replaceAll('"', ""));
+}
 
 export interface Viewport {
   width: number;
@@ -74,39 +85,119 @@ export function findChrome(): string {
   return found;
 }
 
+/** What is waited for, how to say that it took too long, the limit, and what sets it going. */
+type Wait = <T>(what: string, late: string, seconds: number, start: (resolve: (value: T) => void, reject: (error: Error) => void) => void) => Promise<T>;
+
 export async function launch(chrome: string): Promise<Page> {
+  // Chrome is up in a second or two, and the slowest call takes a few; these
+  // only have to be shorter than anyone's patience.
+  const startLimit = limit("MEDIA_START_TIMEOUT", 30);
+  const callLimit = limit("MEDIA_CALL_TIMEOUT", 60);
+
   const profile = mkdtempSync(join(tmpdir(), "tf-diff-viz-media-"));
-  const extra = (process.env.CHROME_FLAGS ?? "").split(" ").filter(Boolean);
-  const browser = spawn(chrome, [...FLAGS, ...extra, `--user-data-dir=${profile}`, "about:blank"], {
+  const browser = spawn(chrome, [...FLAGS, ...splitFlags(process.env.CHROME_FLAGS ?? ""), `--user-data-dir=${profile}`, "about:blank"], {
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, TZ: "UTC", LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8" },
+    // A process group of its own, so that its helpers can be stopped with it.
+    detached: true,
   });
-  // Whatever happens, Chrome does not outlive the script.
-  const kill = () => browser.kill("SIGKILL");
-  process.on("exit", kill);
-  const exited = new Promise<void>((resolve) => browser.once("exit", () => resolve()));
+  const kill = () => {
+    try {
+      if (browser.pid !== undefined) process.kill(-browser.pid, "SIGKILL");
+    } catch {
+      // Gone already.
+    }
+  };
+  // Whatever happens, neither Chrome nor its profile outlives the script.
+  const discard = () => {
+    kill();
+    // A helper may take a moment to die, and writes to the profile until then.
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    } catch (error) {
+      // Worth a word, but not worth hiding why the run failed.
+      console.error(`could not remove ${profile}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  process.on("exit", discard);
+  const exited = new Promise<void>((resolve) => {
+    browser.once("exit", () => resolve());
+    browser.once("error", () => resolve());
+  });
 
-  const endpoint = await new Promise<string>((resolve, reject) => {
-    let text = "";
-    browser.stderr.on("data", (chunk) => {
-      text += chunk;
-      const found = /DevTools listening on (ws:\/\/\S+)/.exec(text);
-      if (found) resolve(found[1]!);
+  // Everything that waits for Chrome waits through here: it ends with an
+  // answer, at its time limit, or at once when Chrome is gone.
+  let gone: string | undefined;
+  const waits = new Set<(error: Error) => void>();
+  const wait: Wait = (what, late, seconds, start) => {
+    let timer: NodeJS.Timeout | undefined;
+    let fail: ((error: Error) => void) | undefined;
+    return new Promise<any>((resolve, reject) => {
+      if (gone !== undefined) throw new Error(`${what}: ${gone}`);
+      fail = (error) => reject(new Error(`${what}: ${error.message}`));
+      waits.add(fail);
+      timer = setTimeout(() => reject(new Error(`${what} ${late} within ${seconds} s`)), seconds * 1000);
+      start(resolve, reject);
+    }).finally(() => {
+      clearTimeout(timer);
+      if (fail) waits.delete(fail);
     });
-    browser.on("error", reject);
-    browser.on("exit", () => reject(new Error(`Chrome exited before it was ready:\n${text}`)));
-  });
+  };
+  const lost = () => {
+    gone ??= "Chrome went away";
+    for (const fail of waits) fail(new Error(gone));
+  };
 
-  const socket = new WebSocket(endpoint);
-  await new Promise<void>((resolve, reject) => {
-    socket.onopen = () => resolve();
-    socket.onerror = () => reject(new Error("cannot reach Chrome's DevTools socket"));
-  });
+  let socket: WebSocket | undefined;
+  const close = async () => {
+    if (socket) socket.onclose = null;
+    socket?.close();
+    kill();
+    await exited;
+    process.off("exit", discard);
+    discard();
+  };
 
+  try {
+    let text = "";
+    const endpoint = await wait<string>("Chrome", "did not say where it listens", startLimit, (resolve, reject) => {
+      browser.stderr.on("data", (chunk) => {
+        text += chunk;
+        const found = /DevTools listening on (ws:\/\/\S+)/.exec(text);
+        if (found) resolve(found[1]!);
+      });
+      browser.on("error", (error) => reject(new Error(`cannot start Chrome: ${error.message}`)));
+      // "close" comes after the last of its output, but not while a helper
+      // still holds the pipe.
+      const ended = () => reject(new Error(`Chrome exited before it was ready (${browser.signalCode ?? `exit ${browser.exitCode}`}):\n${text.trim()}`));
+      browser.on("close", ended);
+      browser.on("exit", () => setTimeout(ended, 500).unref());
+    }).catch((error: Error) => {
+      // What Chrome did say is the only clue to why it did not start.
+      throw text.trim() === "" || error.message.includes(text.trim()) ? error : new Error(`${error.message}:\n${text.trim()}`);
+    });
+    browser.on("exit", lost);
+
+    const opened = new WebSocket(endpoint);
+    socket = opened;
+    opened.onclose = lost;
+    await wait<void>("Chrome's DevTools socket", "did not open", startLimit, (resolve, reject) => {
+      opened.onopen = () => resolve();
+      opened.onerror = () => reject(new Error("cannot reach Chrome's DevTools socket"));
+    });
+    return await control(opened, wait, callLimit, close);
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+/** The page to capture, over an open socket. */
+async function control(socket: WebSocket, wait: Wait, callLimit: number, close: () => Promise<void>): Promise<Page> {
   let lastId = 0;
   let loads = 0;
   let sessionId: string | undefined;
-  const pending = new Map<number, { method: string; resolve: (value: any) => void; reject: (error: Error) => void }>();
+  const pending = new Map<number, (msg: any) => void>();
   const waiting = new Map<string, () => void>();
   // A console error, an exception or a CSP violation means the picture is not
   // of a working report.
@@ -114,27 +205,21 @@ export async function launch(chrome: string): Promise<Page> {
   socket.onmessage = (event) => {
     const msg = JSON.parse(String(event.data));
     if (msg.id !== undefined) {
-      const call = pending.get(msg.id)!;
-      pending.delete(msg.id);
-      if (msg.error) call.reject(new Error(`${call.method}: ${msg.error.message}`));
-      else call.resolve(msg.result);
+      pending.get(msg.id)?.(msg);
       return;
     }
     if (msg.method === "Runtime.exceptionThrown") problems.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text);
     if (msg.method === "Log.entryAdded" && msg.params.entry.level === "error") problems.push(msg.params.entry.text);
     waiting.get(msg.method)?.();
   };
-  // A browser that dies must fail the run, not leave it waiting for an answer.
-  socket.onclose = () => {
-    for (const call of pending.values()) call.reject(new Error(`${call.method}: Chrome went away`));
-    pending.clear();
-  };
   const send = (method: string, params: object = {}): Promise<any> => {
     const id = ++lastId;
-    return new Promise((resolve, reject) => {
-      pending.set(id, { method, resolve, reject });
+    return wait<any>(method, "got no answer", callLimit, (resolve, reject) => {
+      // Sending on a closed socket does nothing at all, not even an error.
+      if (socket.readyState !== WebSocket.OPEN) throw new Error(`${method}: Chrome went away`);
+      pending.set(id, (msg) => (msg.error ? reject(new Error(`${method}: ${msg.error.message}`)) : resolve(msg.result)));
       socket.send(JSON.stringify({ id, method, params, sessionId }));
-    });
+    }).finally(() => pending.delete(id));
   };
 
   const { product } = await send("Browser.getVersion");
@@ -160,12 +245,8 @@ export async function launch(chrome: string): Promise<Page> {
       const target = new URL(url);
       // Without a new query, a URL with a hash only scrolls the page it is on.
       target.search = `load=${++loads}`;
-      let timer: NodeJS.Timeout | undefined;
-      const loaded = new Promise<void>((resolve, reject) => {
-        waiting.set("Page.loadEventFired", resolve);
-        timer = setTimeout(() => reject(new Error(`${url} did not load in ${LOAD_TIMEOUT / 1000} s`)), LOAD_TIMEOUT);
-      });
-      const [{ errorText }] = await Promise.all([send("Page.navigate", { url: target.href }), loaded]).finally(() => clearTimeout(timer));
+      const loaded = wait<void>(url, "did not load", callLimit, (resolve) => waiting.set("Page.loadEventFired", resolve));
+      const [{ errorText }] = await Promise.all([send("Page.navigate", { url: target.href }), loaded]);
       if (errorText) throw new Error(`cannot open ${url}: ${errorText}`);
       await page.run((css) => {
         const sheet = new CSSStyleSheet();
@@ -202,15 +283,7 @@ export async function launch(chrome: string): Promise<Page> {
       return Buffer.from(data, "base64");
     },
 
-    async close() {
-      socket.onclose = null;
-      socket.close();
-      browser.kill();
-      // Chrome writes to its profile until it is gone.
-      await exited;
-      process.off("exit", kill);
-      rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
-    },
+    close,
   };
   return page;
 }

@@ -17,7 +17,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { gunzipSync } from "node:zlib";
 import { DEFAULT_SKIN, type Skin } from "../../src/core/render/skins";
-import { findChrome, launch, type Page } from "./chrome";
+import { findChrome, launch, limit, type Page } from "./chrome";
 import { CLIP_PLAN, CLIP_VIEW, encodeClip, ffmpegVersion, findFfmpeg, FPS, recordClip } from "./clip";
 import { CLIP, MANIFEST_FILE, manifestText, OUTPUT_DIR, README_SHOTS, SIZES, screenshotName, shotsFor, SKIN_ORDER, type Manifest } from "./matrix";
 
@@ -32,6 +32,8 @@ const reportDir = (plan: string) => `/infra/${plan}`;
 
 const CLIP_SECONDS = { min: 20, max: 30 };
 const CLIP_MAX_BYTES = 5_000_000;
+/** One report takes the CLI about a second. */
+const RENDER_TIMEOUT = 60_000;
 
 const { values: options } = parseArgs({
   options: {
@@ -47,7 +49,7 @@ const wantClip = both || options.clip;
 const work = mkdtempSync(join(tmpdir(), "tf-diff-viz-media-"));
 process.on("exit", () => rmSync(work, { recursive: true, force: true }));
 // Exiting is what runs that, and what stops Chrome; a signal alone does neither.
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(1));
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => process.exit(1));
 const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 
 function planNames(): string[] {
@@ -74,6 +76,9 @@ function renderReport(plan: string, skin: Skin): string {
     cwd: dir,
     env: { ...process.env, MEDIA_NOW: NOW, MEDIA_DIR: reportDir(plan) },
     stdio: ["ignore", "ignore", "inherit"],
+    // Nothing else runs meanwhile, not even the limit on the whole run.
+    timeout: RENDER_TIMEOUT,
+    killSignal: "SIGKILL",
   });
 
   const html = readFileSync(out, "utf8");
@@ -134,7 +139,7 @@ async function takeScreenshots(page: Page, base: string, manifest: Manifest): Pr
     const reports = new Map(SKIN_ORDER.map((skin) => [skin, base + renderReport(plan, skin)]));
     await page.open([...reports.values()][0]!, "light");
     await assertFonts(page);
-    const tabs = await page.run(() => [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.getAttribute("data-tab")!), null);
+    const tabs = await page.run(() => Array.from(document.querySelectorAll('[role="tab"]')).map((tab) => tab.getAttribute("data-tab")!), null);
 
     const shots = [...shotsFor({ plan, tabs }), ...README_SHOTS.filter((shot) => shot.plan === plan)];
     for (const shot of shots) {
@@ -163,6 +168,9 @@ async function takeScreenshots(page: Page, base: string, manifest: Manifest): Pr
     }
     console.log(`  ${plan}: ${tabs.join(", ")} (${shots.length} files)`);
   }
+  const written = new Set(manifest.files.map(({ file }) => file));
+  const missing = README_SHOTS.map(screenshotName).filter((file) => !written.has(file));
+  if (missing.length > 0) throw new Error(`the README's ${missing.join(", ")} was not made`);
 }
 
 async function makeClip(page: Page, base: string, manifest: Manifest): Promise<void> {
@@ -207,6 +215,9 @@ function updateReadmeImages(): void {
 
 async function main(): Promise<void> {
   if (options.readme && !wantScreenshots) throw new Error("--readme copies screenshots, so it cannot go with --clip alone");
+  const plans = planNames();
+  const absent = [...new Set([CLIP_PLAN, ...README_SHOTS.map((shot) => shot.plan)])].filter((plan) => !plans.includes(plan));
+  if (absent.length > 0) throw new Error(`examples/plans/ has no "${absent.join('", "')}", which the clip or the README shows`);
   const chrome = findChrome();
   const server = createServer((req, res) => {
     // Only what this script rendered, and only to this machine.
@@ -214,40 +225,57 @@ async function main(): Promise<void> {
     if (!path.startsWith(work) || !path.endsWith(".html") || !existsSync(path)) res.writeHead(404).end();
     else res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(readFileSync(path));
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  await new Promise<void>((done, reject) => server.once("error", reject).listen(0, "127.0.0.1", done));
+  try {
+    const page = await launch(chrome);
+    try {
+      await capture(page, `http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+    } finally {
+      await page.close();
+    }
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+}
 
+async function capture(page: Page, base: string): Promise<void> {
   // Nothing of an earlier run is left to be taken for this one's.
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT);
 
-  const page = await launch(chrome);
   const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   const manifest: Manifest = { schema: 1, version, platform: `${process.platform}-${process.arch}`, chrome: page.version, files: [] };
   const save = () => writeFileSync(join(OUT, MANIFEST_FILE), manifestText(manifest));
   console.log(`media: ${page.version} on ${manifest.platform}`);
-  try {
-    if (wantScreenshots) {
-      await takeScreenshots(page, base, manifest);
-      // Before the clip, which can fail for want of ffmpeg.
-      save();
-      if (options.readme) updateReadmeImages();
-    }
-    if (wantClip) {
-      await makeClip(page, base, manifest);
-      save();
-    }
-  } finally {
-    await page.close();
-    server.close();
+  if (wantScreenshots) {
+    await takeScreenshots(page, base, manifest);
+    // Before the clip, which can fail for want of ffmpeg.
+    save();
+    if (options.readme) updateReadmeImages();
+  }
+  if (wantClip) {
+    await makeClip(page, base, manifest);
+    save();
   }
   const bytes = manifest.files.reduce((sum, file) => sum + file.bytes, 0);
   console.log(`media: ${manifest.files.length} files, ${(bytes / 1e6).toFixed(1)} MB, listed in ${OUTPUT_DIR}/${MANIFEST_FILE}`);
 }
 
+/**
+ * Exits in every case, rather than when nothing is left to wait for: a run
+ * that hangs would hold a release job until the job's own limit.
+ */
+function finish(error?: unknown): never {
+  if (error !== undefined) console.error(`media: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(error === undefined ? 0 : 1);
+}
+
 try {
-  await main();
+  // Many times what a run takes, for what no limit on a single step catches.
+  const seconds = limit("MEDIA_RUN_TIMEOUT", 15 * 60);
+  setTimeout(() => finish(new Error(`not finished after ${seconds} s, given up`)), seconds * 1000);
+  main().then(() => finish(), finish);
 } catch (error) {
-  console.error(`media: ${error instanceof Error ? error.message : String(error)}`);
-  process.exitCode = 1;
+  finish(error);
 }
