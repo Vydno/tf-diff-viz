@@ -335,6 +335,8 @@ first.
 
 - [Running it locally](docs/cli.md) — the CLI, for looking at a plan before you
   push it
+- [Rendering in a browser](docs/browser.md) — the renderer as an ES module for a
+  page or a Web Worker
 - [Configuration reference](docs/configuration.md) — every input and output of
   all three actions, plus the `.tf-diff-viz.yml` format
 - [Hosting](docs/hosting.md) — R2, S3, Pages, artifact-only
@@ -357,14 +359,15 @@ versions 0.1 through 1.2. Runs on the `node24` action runtime.
 npm ci
 npm run typecheck
 npm test          # unit tests plus end-to-end runs of the built bundles and CLI
-npm run build     # esbuild -> dist/, aggregate/dist/, discover/dist/, bin/
+npm run build     # esbuild -> dist/, aggregate/dist/, discover/dist/, bin/, browser/dist/
 node scripts/preview.mjs   # render the fixtures to .preview/index.html
 ```
 
 `dist/` is generated and committed, which is how JavaScript actions are
 distributed. CI rebuilds it on every pull request and fails if the committed
 bundle differs from a fresh build, so the shipped code always matches the
-reviewed source.
+reviewed source. `browser/dist/` is not committed; see
+[docs/browser.md](docs/browser.md).
 
 ## License
 

@@ -249,6 +249,7 @@ describe("bundled actions", () => {
         check: "false",
       });
       expect(wrong.status).toBe(1);
+      expect(wrong.stdout).toContain("::error::Error: This file looks like terraform state");
       expect(wrong.stdout).toContain("looks like terraform state");
     });
   });

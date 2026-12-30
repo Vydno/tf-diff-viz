@@ -11,7 +11,7 @@ import {
   type ResourceChange,
   type WorkspaceReport,
 } from "../types";
-import { createHash } from "node:crypto";
+import { sha256Base64 } from "../hash";
 import { ReviewIds, cardFingerprint, reviewKey } from "./review";
 import { DEFAULT_SKIN, SKINS, SKIN_LABELS, type Skin } from "./skins";
 import { escapeHtml, safeHttpUrl, truncate } from "../util";
@@ -1175,8 +1175,15 @@ function renderKeys(changes: boolean, outputs: boolean, drift: boolean): string 
   ].join("");
 }
 
-function cspHash(content: string): string {
-  return `'sha256-${createHash("sha256").update(content, "utf8").digest("base64")}'`;
+/** The CSP sources that name one page's stylesheet and script. */
+interface PageSources {
+  script: string;
+  style: string;
+}
+
+function pageSources(script: string, style: string): PageSources {
+  const source = (content: string) => `'sha256-${sha256Base64(content)}'`;
+  return { script: source(script), style: source(style) };
 }
 
 /**
@@ -1185,25 +1192,37 @@ function cspHash(content: string): string {
  * inline code, no forms, no framing of other documents. Even if some plan value
  * slipped past escaping, the browser would refuse to run it.
  */
-function contentSecurityPolicy(script: string, style: string): string {
+function contentSecurityPolicy({ script, style }: PageSources): string {
   return [
     "default-src 'none'",
-    `script-src ${cspHash(script)}`,
-    `style-src ${cspHash(style)}`,
+    `script-src ${script}`,
+    `style-src ${style}`,
     "img-src data:",
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");
 }
 
-const CONTENT_SECURITY_POLICY = contentSecurityPolicy(CLIENT_SCRIPT, STYLESHEET);
+const PLAIN_SOURCES = pageSources(CLIENT_SCRIPT, STYLESHEET);
+const CONTENT_SECURITY_POLICY = contentSecurityPolicy(PLAIN_SOURCES);
 
 /**
  * A report with a Modules tab carries that tab's rules and script as well;
  * one without carries neither. Still one stylesheet and one script.
  */
 const MODULES_STYLE = STYLESHEET + MODULES_STYLESHEET;
-const MODULES_CSP = contentSecurityPolicy(CLIENT_SCRIPT_MODULES, MODULES_STYLE);
+const MODULES_SOURCES = pageSources(CLIENT_SCRIPT_MODULES, MODULES_STYLE);
+const MODULES_CSP = contentSecurityPolicy(MODULES_SOURCES);
+
+/**
+ * What a page that shows a report in a frame has to allow in its own policy,
+ * which such a frame inherits: the stylesheets and scripts of every report
+ * this build draws, without and with a Modules tab.
+ */
+export function cspSources(): { style: string[]; script: string[] } {
+  const pages = [PLAIN_SOURCES, MODULES_SOURCES];
+  return { style: pages.map((page) => page.style), script: pages.map((page) => page.script) };
+}
 
 /**
  * A report drawn with sensitive values shown carries the rules of its banner
@@ -1211,9 +1230,9 @@ const MODULES_CSP = contentSecurityPolicy(CLIENT_SCRIPT_MODULES, MODULES_STYLE);
  * stylesheet, and so its policy, stays as it was.
  */
 const UNMASKED_STYLE = STYLESHEET + UNMASKED_STYLESHEET;
-const UNMASKED_CSP = contentSecurityPolicy(CLIENT_SCRIPT, UNMASKED_STYLE);
+const UNMASKED_CSP = contentSecurityPolicy(pageSources(CLIENT_SCRIPT, UNMASKED_STYLE));
 const MODULES_UNMASKED_STYLE = MODULES_STYLE + UNMASKED_STYLESHEET;
-const MODULES_UNMASKED_CSP = contentSecurityPolicy(CLIENT_SCRIPT_MODULES, MODULES_UNMASKED_STYLE);
+const MODULES_UNMASKED_CSP = contentSecurityPolicy(pageSources(CLIENT_SCRIPT_MODULES, MODULES_UNMASKED_STYLE));
 
 /** The workspaces of a page as drawn, and what the page around them needs to know. */
 interface DrawnWorkspaces {
