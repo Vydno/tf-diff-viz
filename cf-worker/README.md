@@ -306,13 +306,23 @@ fit is paged, or the page says what it left out:
   workspace and pull request pages cover the rest.
 - `/` shows every run once, and a run id that reported for two pull requests or
   commits once under each. To do that, the link to older runs names the runs
-  already shown that have older entries. The worker leaves an index entry out
-  only after reading it, on this page or a newer one, and only if the pull
-  request, commit and run it names were shown. A run is shown again, never
-  lost, when more than 60 such runs are open where a page ends (fewer if their
-  names fill the link's 4,000 characters), or when the first report of a
-  workspace reported twice is over 40 entries further down that workspace's
-  index.
+  already shown that have older entries. Following the worker's own links, an
+  index entry is left out only after it was read, on this page or a newer one,
+  and only if the pull request, commit and run it names were shown. A run is
+  shown again, never lost, in three cases:
+  - More than 60 such runs are open where a page ends (fewer if their names fill
+    the link's 4,000 characters).
+  - The first report of a workspace reported twice is over 40 entries further
+    down that workspace's index.
+  - The run is expiring: one workspace's page is gone, its index entry is not,
+    and that entry is over 40 entries down that workspace's index. This can
+    happen while the pages of a long matrix run expire.
+- The link to older runs (`?after=`) is plain text, neither signed nor encrypted.
+  It holds only times, run ids and workspace slugs, and each has to match the
+  layout's grammar. The time up to which a run's entries count as read is
+  believed as written, so a hand-edited link can leave a run out of the page it
+  opens. It does so only for whoever opens that link, reveals nothing, and
+  can't make a page cost more than its maximum.
 - A page of `/` has no runs and still links to older ones only where its calls
   went to index entries that lead to no report or to runs already shown, or
   where its lists returned nothing but other keys.
