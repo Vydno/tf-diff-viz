@@ -197,6 +197,18 @@ Use the two-workflow split in
 that only produces artifacts, and a trusted `workflow_run` workflow that
 publishes them without ever checking out fork code.
 
+A fork controls every byte of its artifact, so the trusted workflow reads the
+plan from it and nothing else. Do not pass a pull request number or a commit
+through the artifact: the fork could name another pull request. The example takes
+the commit from `github.event.workflow_run.head_sha`. The event's own
+`pull_requests` list is empty for a fork, so the example asks the API for the open
+pull request whose head repository, branch and commit are the ones in the event,
+and stops unless exactly one matches.
+
+What the plan says is still the fork's word. Its code can produce any plan, a
+harmless one included, and the check turns green on it, so do not let that check
+alone decide a merge.
+
 ### Keep two settings off
 
 A private repository has two settings that lift that default, under

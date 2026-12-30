@@ -75,7 +75,7 @@ Three actions, used together or separately:
 | `check` / `check-name` | `true` / `terraform plan` | Summary check run. |
 | `fail-on` / `fail-step` | `error` / `true` | Same semantics as the report action. |
 | `job-summary` | `true` | Write the combined diff to the job summary. |
-| `pr-number` / `head-sha` | from the event | Required on `workflow_run`. |
+| `pr-number` / `head-sha` | from the event | Required on `workflow_run`. Never read them from an artifact of the triggering run, see [security.md](security.md#pull-requests-from-forks). |
 | `github-token` | `github.token` | Needs `pull-requests: write` and `checks: write`. |
 
 Outputs: `workspaces`, `summary`, `create`, `update`, `delete`, `replace`,
