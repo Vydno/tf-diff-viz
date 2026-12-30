@@ -58,6 +58,9 @@ jobs:
 #
 # The comment and the check still show what the fork says its plan is. Do not let
 # this check alone decide a merge.
+#
+# This half can write to your repository, so the action in it that is not ours is
+# pinned to a commit: a tag can be moved to other code.
 # ---------------------------------------------------------------------------
 # FILE terraform-plan-comment.yml: uncomment everything below
 #
@@ -110,9 +113,11 @@ jobs:
 #           fi
 #           echo "number=$number" >> "$GITHUB_OUTPUT"
 #
-#       # By name, which fails when there is no report. A pattern would match
-#       # nothing and go on to publish an empty plan.
-#       - uses: actions/download-artifact@v8
+#       # By name, which fails only when the artifact is missing; a pattern would
+#       # not fail even then. An artifact without a model still ends green, with
+#       # "No terraform plans were found" in the comment. To turn that red, give
+#       # the aggregate step below `expected-workspaces` with your plan's label.
+#       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
 #         with:
 #           name: tf-diff-viz-report
 #           path: tf-diff-viz-reports
