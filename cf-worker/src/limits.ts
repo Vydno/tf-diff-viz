@@ -20,10 +20,15 @@ export const LIMITS = {
   homeListCalls: 200,
   homeListRounds: 10,
   /**
-   * `/`: every other call but the list of workspaces: a head for each run the
-   * cursor carries, a get for each record, a list for each run's directory. A
-   * run needs at most two for each of its merged workspaces, so whatever the
-   * cursor carries, one run always fits: homeCarried + 2 * homeWorkspaces.
+   * `/`: how many of those list calls may go to the names of the workspaces
+   * instead, after the one that has its own. It leaves one for each index.
+   */
+  homeNameCalls: 100,
+  /**
+   * `/`: every other call but the list of workspaces: a get for each run the
+   * cursor carries and for each record, a list for each run's directory. The
+   * first run needs at most two for each merged workspace, so whatever the
+   * cursor carries, a page gets past it: homeCarried + 2 * homeWorkspaces.
    */
   homeCalls: 300,
   /** `/`: runs its cursor may carry, and the length of that cursor. */

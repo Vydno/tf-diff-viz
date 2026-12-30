@@ -29,6 +29,8 @@ interface Group {
   metas: RunMeta[];
   /** Workspaces of the run whose metadata is missing or unreadable. */
   unreadable: { slug: string; status: "missing" | "invalid" | "unread" }[];
+  /** Set when only part of the run's directory was listed, to a workspace whose page lists the others. */
+  cutAt?: string;
 }
 
 function newest(metas: readonly RunMeta[]): RunMeta | undefined {
@@ -71,6 +73,11 @@ ${group.unreadable.map(
 </tr>`,
 )}
 </table>
+${
+  group.cutAt === undefined
+    ? ""
+    : html`<p class="note">This page looked at only part of this run, so more workspaces are not listed. <a href="${viewPath({ scope: group.scope, sha: group.sha, run: group.run, slug: group.cutAt })}">Its run page</a> lists up to 1000.</p>`
+}
 </section>`;
 }
 
@@ -95,8 +102,8 @@ function skippedNote(count: number): Html {
 }
 
 export function homePage(data: HomePage, now: number, paged: boolean): string {
-  const groups = data.runs.map(({ scope, sha, run, legs }) => {
-    const group: Group = { scope, sha, run, metas: [], unreadable: [] };
+  const groups = data.runs.map(({ scope, sha, run, legs, complete }) => {
+    const group: Group = { scope, sha, run, metas: [], unreadable: [], cutAt: complete ? undefined : legs[0]?.slug };
     for (const { slug, result } of legs) {
       if (result.status === "ok") group.metas.push(result.meta);
       else group.unreadable.push({ slug, status: result.status });
@@ -104,9 +111,9 @@ export function homePage(data: HomePage, now: number, paged: boolean): string {
     return group;
   });
   const notes: Html[] = [];
-  if (data.workspaces > data.merged) {
+  if (data.workspaces > data.merged || !data.complete) {
     notes.push(
-      html`<p class="note">This bucket has ${data.workspaces}${data.workspaces >= 1000 ? "+" : ""} workspaces; recent runs are merged from the first ${data.merged} (by name). Use pull request or workspace pages for the rest.</p>`,
+      html`<p class="note">This bucket has ${data.workspaces}${data.complete ? "" : "+"} workspaces; recent runs are merged from the first ${data.merged} (by name). Use pull request or workspace pages for the rest.</p>`,
     );
   }
   const body = main(html`<h1>Recent runs</h1>

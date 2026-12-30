@@ -1,17 +1,19 @@
 /**
  * Where the home page continues. Written
  *
- *   <inv>~<run>[~<slug>.<inv>.<run>.<until>[.<inv>...]]...
+ *   <inv>~<run>[~<slug>.<inv>.<run>.<until>[.<end>]]...
  *
- * The first two parts are the place of the last run considered; `<run>` is
- * empty when no run was, and the page then starts before every entry of that
- * time. The rest are the runs already shown that have older entries still to
- * come: one of the entries that put the run on a newer page, the time up to
- * which all its entries are accounted for, and single later ones.
+ * The first two parts are the place of the last entry considered; `<run>` is
+ * empty when there was none, and the page then starts before every entry of
+ * that time. The rest are the runs already shown that have older entries still
+ * to come: the index entry that put the run on a newer page, the time up to
+ * which all entries of its run id are accounted for, and the time of the last
+ * one known when that is later.
  *
  * It comes from a URL, so it can say anything. Every part has to match the
- * layout's grammar, its length is bounded, and the store looks up the entry
- * each carried run names before it leaves that run out.
+ * layout's grammar, its length is bounded, and the store reads the entry each
+ * carried run names. That entry, not the link, says which pull request and
+ * commit was shown.
  */
 import { isInv, isRun, isSlug, INV_BASE } from "./layout";
 import { LIMITS } from "./limits";
@@ -22,14 +24,14 @@ export interface Place {
   run: string;
 }
 
-/** A run that was shown and has older entries. */
+/** A run that was shown, under one pull request and commit, and has older entries. */
 export interface CarriedRun extends Place {
-  /** With `inv` and `run`, an index entry at or before the cursor. */
+  /** With `inv` and `run`, an index entry at or before the cursor that names what was shown. */
   slug: string;
-  /** No entry of the run up to this time is news. */
+  /** Every entry of the run id up to this time was read, and what it names was shown. */
   until: string;
-  /** Nor are those at these later times. */
-  times: ReadonlySet<string>;
+  /** The last time an entry of it is known for. Later ones than `until` have to be read. */
+  end: string;
 }
 
 export interface HomeCursor extends Place {
@@ -42,54 +44,19 @@ export function comparePlaces(a: Place, b: Place): number {
   return a.run < b.run ? -1 : a.run > b.run ? 1 : 0;
 }
 
-/** Whether an entry of this run at `inv` belongs to what was shown. */
-export function isCarried(run: CarriedRun | undefined, inv: string): boolean {
-  return run !== undefined && (inv <= run.until || run.times.has(inv));
-}
-
-/**
- * A run that has just been shown: `times` are those of its entries that were
- * read, and of the records in its directory. Up to `complete` every entry of
- * the run was seen, so there one time says it all. Beyond that an entry may
- * turn up that nobody knew of, such as one for another pull request, so only
- * the known times count. `unread` is an entry that was seen and not read.
- */
-export function accountFor(
-  before: CarriedRun | undefined,
-  at: Place & { slug: string },
-  times: ReadonlySet<string>,
-  complete: Place | undefined,
-  unread: Place | undefined,
-): CarriedRun {
-  let until = before && before.until > at.inv ? before.until : at.inv;
-  const later = new Set(before?.times);
-  for (const inv of times) {
-    const place = { inv, run: at.run };
-    const seen = (!complete || comparePlaces(place, complete) <= 0) && (!unread || inv < unread.inv);
-    if (!seen) later.add(inv);
-    else if (inv > until) until = inv;
-  }
-  const { slug, inv, run } = before ?? at;
-  return { slug, inv, run, until, times: later };
-}
-
 /**
  * Runs with nothing after `at` are left out. When the others do not fit, the
- * ones that end soonest are kept, and the rest are shown a second time.
+ * ones that end soonest are kept, of those the ones shown last, and the rest
+ * may be shown a second time.
  */
 export function formatHomeCursor(at: Place, carried: Iterable<CarriedRun>): string {
   const open = [...carried]
-    .map((c) => {
-      const times = [...c.times].filter((inv) => inv > c.until && inv >= at.inv).sort();
-      return { c, times, end: times[times.length - 1] ?? c.until };
-    })
-    .filter(({ c, end }) => comparePlaces({ inv: end, run: c.run }, at) > 0)
-    .sort((a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0));
+    .filter((c) => comparePlaces({ inv: c.end, run: c.run }, at) > 0)
+    .sort((a, b) => (a.end !== b.end ? (a.end < b.end ? -1 : 1) : -comparePlaces(a, b)));
   let text = `${at.inv}~${at.run}`;
-  for (const { c, times } of open.slice(0, LIMITS.homeCarried)) {
-    let item = `~${c.slug}.${c.inv}.${c.run}.${c.until}`;
+  for (const c of open.slice(0, LIMITS.homeCarried)) {
+    const item = `~${c.slug}.${c.inv}.${c.run}.${c.until < c.end ? `${c.until}.${c.end}` : c.end}`;
     if (text.length + item.length > LIMITS.homeCursorChars) break;
-    for (const inv of times) if (text.length + item.length + inv.length < LIMITS.homeCursorChars) item += `.${inv}`;
     text += item;
   }
   return text;
@@ -107,7 +74,8 @@ export function parseHomeCursor(value: string): HomeCursor | undefined {
     if (!isSlug(slug) || !isRun(of) || ![from, until, ...times].every(isInv)) return undefined;
     // A run that stands after the cursor was not shown before it.
     if (comparePlaces({ inv: from, run: of }, at) > 0) return undefined;
-    carried.push({ slug, inv: from, run: of, until, times: new Set(times) });
+    // Links used to list every later time; the last of them says as much.
+    carried.push({ slug, inv: from, run: of, until, end: times.reduce((max, inv) => (inv > max ? inv : max), until) });
   }
   return { ...at, carried };
 }
