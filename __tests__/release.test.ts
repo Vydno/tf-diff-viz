@@ -204,17 +204,32 @@ describe("the assets", () => {
     "examples/plans/modules/modules.json": { copy: "modules-multi-provider.json" },
     "examples/plans/modules/base-modules.json": { copy: "modules-multi-provider-base.json" },
   };
-  const media = {
-    "media/dist/screenshots/changes-github-light.png": "png",
-    "media/dist/screenshots/.DS_Store": "x",
-    "media/dist/clip/demo.webm": "webm",
-    "media/dist/clip/demo.mp4": "mp4",
-    "media/dist/clip/demo.png": "poster",
-  };
+  /** A media/ as `npm run media` writes it for one plan with two tabs. `change` edits its list. */
+  function mediaOf(change: (list: { version?: string; files: Record<string, unknown>[] }) => void = () => {}): Record<string, string> {
+    const files: Record<string, unknown>[] = [];
+    const written: Record<string, string> = {};
+    const add = (file: string, about: object) => {
+      written[`media/${file}`] = `bytes of ${file}`;
+      files.push({ file, ...about, width: 2880, height: 1800, bytes: written[`media/${file}`]!.length, sha256: createHash("sha256").update(written[`media/${file}`]!).digest("hex") });
+    };
+    const shot = (tab: string, skin: string, mode: string, size: string) =>
+      add(`screenshot-mixed-${tab}-${skin}-${mode}-${size}.png`, { kind: "screenshot", plan: "mixed", tab, skin, mode, size, viewport: { width: 1440, height: 900, scale: 2 } });
+    for (const tab of ["changes", "data-reads"]) for (const skin of SKINS) for (const mode of ["light", "dark"]) for (const size of ["desktop", "narrow"]) shot(tab, skin, mode, size);
+    shot("changes", "github", "light", "readme");
+    add("demo.webm", { kind: "clip", plan: "mixed", codec: "vp9", seconds: 24, fps: 30 });
+    add("demo.mp4", { kind: "clip", plan: "mixed", codec: "h264", seconds: 24, fps: 30 });
+    add("demo-poster.png", { kind: "poster", plan: "mixed", atSeconds: 1.5 });
+    const list = { schema: 1, version: "1.0.0", platform: "linux-x64", chrome: "Chrome/143", ffmpeg: "8.0", framesSha256: "f".repeat(64), files };
+    change(list);
+    return { ...written, "media/media.json": JSON.stringify(list), "media/.DS_Store": "x" };
+  }
+  const media = mediaOf();
+  const README_SHOT = "screenshot-mixed-changes-github-light-readme.png";
   const everything = { "browser/dist/tf-diff-viz-browser.mjs": "export {}", ...plans, ...media };
 
   interface Manifest {
     missing: { set: string; reason: string }[];
+    media?: Record<string, string>;
     assets: { name: string; kind: string; size: number; sha256: string; plan?: string; theme?: string }[];
   }
   async function build(root: string, full = false): Promise<{ out: string; manifest: Manifest }> {
@@ -232,15 +247,15 @@ describe("the assets", () => {
     expect(readdirSync(out).sort()).toEqual([...names, assets.MANIFEST, assets.SUMS].sort());
     expect(names).toEqual([
       "base-modules-modules.json",
-      "clip-demo.mp4",
-      "clip-demo.png",
-      "clip-demo.webm",
+      "demo-poster.png",
+      "demo.mp4",
+      "demo.webm",
       "modules-modules.json",
       "plan-mixed.json",
       "plan-modules.json",
       "plan-packed.json.gz",
       ...["mixed", "modules", "packed"].flatMap((plan) => [...SKINS].sort().map((theme) => `report-${plan}-${theme}.html`)),
-      "screenshot-changes-github-light.png",
+      ...Object.keys(media).filter((path) => path.startsWith("media/screenshot-") && !path.endsWith("-readme.png")).map((path) => path.slice(6)).sort(),
       "tf-diff-viz-browser.mjs",
     ]);
 
@@ -251,6 +266,59 @@ describe("the assets", () => {
     }
     const sums = readFileSync(join(out, assets.SUMS), "utf8").trimEnd().split("\n");
     expect(sums).toEqual([...names, assets.MANIFEST].sort().map((name) => `${hash(name)}  ${name}`));
+  });
+
+  it("take over what media.json says, and leave out the list and the README's image", async () => {
+    const { out, manifest } = await build(tree(everything), true);
+    expect(manifest.media).toEqual({ platform: "linux-x64", chrome: "Chrome/143", ffmpeg: "8.0", framesSha256: "f".repeat(64) });
+    const find = (name: string) => manifest.assets.find((asset) => asset.name === name);
+    expect(find("screenshot-mixed-data-reads-aws-dark-narrow.png")).toEqual({
+      name: "screenshot-mixed-data-reads-aws-dark-narrow.png",
+      kind: "screenshot",
+      plan: "mixed",
+      theme: "aws",
+      tab: "data-reads",
+      mode: "dark",
+      layout: "narrow",
+      width: 2880,
+      height: 1800,
+      viewport: { width: 1440, height: 900, scale: 2 },
+      size: expect.any(Number),
+      sha256: expect.any(String),
+    });
+    expect(find("demo.webm")).toMatchObject({ kind: "clip", plan: "mixed", codec: "vp9", seconds: 24, fps: 30, width: 2880, height: 1800 });
+    expect(find("demo-poster.png")).toMatchObject({ kind: "clip-poster", atSeconds: 1.5 });
+    expect(readdirSync(out)).not.toContain("media.json");
+    expect(readdirSync(out)).not.toContain(README_SHOT);
+  });
+
+  const first = "screenshot-mixed-changes-aws-light-desktop.png";
+  const edit = (file: string, change: object) => mediaOf(({ files }) => void Object.assign(files.find((entry) => entry.file === file)!, change));
+  it.each<[string, Record<string, string>, RegExp]>([
+    ["an unlisted file", { ...media, "media/notes.png": "x" }, /media has notes\.png, which media\.json does not list/],
+    ["a directory", { ...media, "media/dist/a.png": "x" }, /media has dist, which/],
+    ["a listed file that is missing", Object.fromEntries(Object.entries(media).filter(([path]) => path !== `media/${first}`)), /-aws-light-desktop\.png is in media\.json and not in the directory/],
+    ["other bytes of the same length", { ...media, "media/demo.mp4": "X".repeat(media["media/demo.mp4"]!.length) }, /demo\.mp4 has the SHA-256/],
+    ["a file cut short", { ...media, "media/demo.mp4": "b" }, /demo\.mp4 has 1 bytes, media\.json says 17/],
+    ["a changed README image", { ...media, [`media/${README_SHOT}`]: "x" }, /-readme\.png has 1 bytes/],
+    ["files without the list", { "media/demo.mp4": "x" }, /files and no media\.json/],
+    ["a file listed twice", mediaOf(({ files }) => void files.push(files[0]!)), /is in media\.json twice/],
+    ["a kind that is not known", edit("demo.mp4", { kind: "toString" }), /is a "toString", which/],
+    ["a name that says something else", edit(first, { skin: "github" }), /is not what a screenshot of that description is called/],
+    ["a path for a name", edit(first, { file: "../package.json" }), /is not what a screenshot/],
+    ["a field that is gone", edit("demo.mp4", { fps: undefined }), /demo\.mp4 has no value for its fps/],
+    ["media of another version", mediaOf((list) => void (list.version = "0.9.0")), /made for version 0\.9\.0, not 1\.0\.0/],
+    ["a list of another schema", mediaOf((list) => void Object.assign(list, { schema: 2 })), /has schema 2/],
+  ])("stop at %s", async (_, files, message) => {
+    await expect(build(tree(files))).rejects.toThrow(message);
+  });
+
+  it("go without the clip in a dry run alone, as after `npm run media -- --screenshots`", async () => {
+    const files = mediaOf((list) => void (list.files = list.files.filter(({ kind }) => kind === "screenshot")));
+    const root = tree({ ...everything, ...files });
+    for (const name of ["demo.webm", "demo.mp4", "demo-poster.png"]) rmSync(join(root, "media", name));
+    await expect(build(root, true)).rejects.toThrow(/clip: no demo\.webm or demo\.mp4 or demo-poster\.png in media/);
+    expect((await build(root)).manifest.missing.map((entry) => entry.set)).toEqual(["clip"]);
   });
 
   it("name the plan and the theme of a report", async () => {
@@ -268,19 +336,20 @@ describe("the assets", () => {
   });
 
   it("list a missing set in a dry run and refuse a full release for it", async () => {
-    const root = tree({ "browser/dist/tf-diff-viz-browser.mjs": "export {}", "media/dist/clip/demo.webm": "webm" });
-    await expect(build(root, true)).rejects.toThrow(/showcase: no plan in examples\/plans.*#26[^]*screenshots: .*#27[^]*clip: no \.mp4 or \.png file.*#27/);
+    const root = tree({ "browser/dist/tf-diff-viz-browser.mjs": "export {}" });
+    await expect(build(root, true)).rejects.toThrow(/showcase: no plan in examples\/plans.*#26[^]*screenshots: .*#27[^]*clip: .*#27/);
     expect(readdirSync(root)).not.toContain("out");
     const { manifest } = await build(root);
     expect(manifest.missing.map((entry) => entry.set)).toEqual(["showcase", "screenshots", "clip"]);
-    expect(manifest.assets.map((asset) => asset.name)).toEqual(["clip-demo.webm", "tf-diff-viz-browser.mjs"]);
+    expect(manifest.assets.map((asset) => asset.name)).toEqual(["tf-diff-viz-browser.mjs"]);
+    expect(manifest.media).toBeUndefined();
   });
 
   it.each<[string, Record<string, string | { copy: string }>, RegExp]>([
-    ["a file of another type", { "media/dist/clip/notes.txt": "x" }, /notes\.txt is not a/],
-    ["a directory among the files", { "media/dist/screenshots/dark/a.png": "x" }, /screenshots\/dark is not a/],
-    ["a name that is no URL", { "media/dist/screenshots/a b.png": "x" }, /cannot be an asset's name/],
-    ["an empty file", { "media/dist/screenshots/a.png": "" }, /is empty/],
+    ["a file of another type", { "browser/dist/notes.txt": "x" }, /notes\.txt is not a/],
+    ["a directory among the files", { "browser/dist/old/a.mjs": "x" }, /dist\/old is not a/],
+    ["a name that is no URL", { "browser/dist/a b.mjs": "x" }, /cannot be an asset's name/],
+    ["an empty file", { "browser/dist/a.mjs": "" }, /is empty/],
     ["a plan outside a directory", { "examples/plans/mixed.json": "{}" }, /not a directory with a plan/],
     ["a directory without a plan", { "examples/plans/mixed/modules.json": "{}" }, /has neither/],
     ["a plan given twice", { "examples/plans/mixed/plan.json": "{}", "examples/plans/mixed/plan.json.gz": "x" }, /has both/],
@@ -292,7 +361,7 @@ describe("the assets", () => {
 
   it("cannot share a name", async () => {
     const root = tree({ "one/a.png": "1", "two/a.png": "2" });
-    const sets = ["one", "two"].map((dir) => ({ id: dir, dir, prefix: "", kinds: { ".png": "screenshot" }, source: "a test" }));
+    const sets = ["one", "two"].map((dir) => ({ id: dir, dir, kinds: { ".png": "screenshot" }, source: "a test" }));
     const options = { root, out: join(root, "out"), version: "1.0.0", commit: A, date, full: false };
     await expect(assets.buildAssets({ ...options, sets })).rejects.toThrow("Two assets are called a.png");
     rmSync(join(root, "two/a.png"));
