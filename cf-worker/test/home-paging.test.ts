@@ -9,7 +9,7 @@ import { comparePlaces, formatHomeCursor, parseHomeCursor, placeOfJunk, type Car
 import { createHandler } from "../src/index";
 import { parseIndexKey } from "../src/layout";
 import { LIMITS } from "../src/limits";
-import { MetaCache } from "../src/store";
+import { MetaCache, Store } from "../src/store";
 import { addRun, at, FakeBucket, inv, random, runJson, SHA_A, SHA_B, SHA_C, type RunSpec } from "./fake-bucket";
 
 const BOUND = 1 + LIMITS.homeListCalls + LIMITS.homeCalls;
@@ -383,6 +383,32 @@ describe("entries that lead nowhere", () => {
     expect(pages[0]!.text).toMatch(/2\d\d entries were skipped/);
   });
 
+  const skipped = (pages: Page[]) => pages.map((p) => Number(/(\d+) entr(?:y was|ies were) skipped/.exec(p.text)?.[1] ?? 0));
+
+  it("are counted on the last page when they were read ahead of the runs on it", async () => {
+    const bucket = new FakeBucket();
+    honest(bucket, 1);
+    // As many as a page takes under one run id, so they are read first and together, also the one older than the honest run.
+    for (let k = 1; k < LIMITS.homeEntries; k++) bucket.putText(`index/workspaces/prod/${inv(at(k))}-9000-1.json`, "{}");
+    bucket.putText(`index/workspaces/evil/${inv(at(-1))}-9000-1.json`, "{}");
+    expect(skipped(await walk(bucket))).toEqual([LIMITS.homeEntries]);
+  });
+
+  it("are counted once when their run id has two pull requests in the link", async () => {
+    const bucket = new FakeBucket();
+    // The page ends among the runs of "x" and "y", with both of these going on after it: pr-1 longer than pr-2.
+    const both = { sha: SHA_A, run: "5-1" };
+    addRun(bucket, { ...both, scope: "pr-1", slug: "a", createdAt: at(1000) });
+    addRun(bucket, { ...both, scope: "pr-2", slug: "b", createdAt: at(990) });
+    for (let r = 0; r < 60; r++) addRun(bucket, { scope: "pr-3", sha: SHA_A, run: `${100 + r}-1`, slug: r % 2 ? "x" : "y", createdAt: at(900 + r) });
+    addRun(bucket, { ...both, scope: "pr-2", slug: "c", createdAt: at(500) });
+    bucket.putText(`index/workspaces/d/${inv(at(450))}-5-1.json`, "{}");
+    addRun(bucket, { ...both, scope: "pr-1", slug: "e", createdAt: at(400) });
+    const pages = await walk(bucket);
+    expect(parseHomeCursor(pages[0]!.after!)!.carried).toHaveLength(2);
+    expect(skipped(pages)).toEqual([1, 0]);
+  });
+
   it.each([1, 2, 3, 7])("do not take live runs of their millisecond with them when they have expired, %i keys at a time", async (shortPages) => {
     const bucket = new FakeBucket();
     bucket.shortPages = shortPages;
@@ -437,6 +463,18 @@ describe("entries that lead nowhere", () => {
     expect(cards).toHaveLength(3);
     expect(text).not.toContain("This bucket has");
     expect(calls).toBeLessThanOrEqual(BOUND);
+  });
+
+  it("cannot raise the cost of a page with workspace names, one name at a time", async () => {
+    const bucket = new FakeBucket();
+    honest(bucket, 3);
+    // More names than the whole page has calls.
+    for (let k = 0; k < BOUND + 100; k++) bucket.putText(`index/workspaces/-junk${k}/x`, "x");
+    bucket.shortPages = 1;
+    const { text, calls } = await open(bucket);
+    expect(calls).toBeLessThanOrEqual(BOUND);
+    expect(bucket.listed.filter((o) => o.delimiter)).toHaveLength(1 + LIMITS.homeNameCalls);
+    expect(text).toContain("This bucket has 0+ workspaces");
   });
 
   it("gives a link that works when a listing comes back empty and cut", async () => {
@@ -521,6 +559,53 @@ describe("the cursor", () => {
     expect((await open(bucket, forged)).cards).toEqual(all);
   });
 
+  it("cannot name an entry of a workspace the page does not merge", async () => {
+    const bucket = new FakeBucket();
+    for (let w = 0; w < LIMITS.homeWorkspaces; w++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "5-1", slug: ws(w), createdAt: at(0) });
+    // The entry is there and names the run, but no page of the worker's would have shown the run for it.
+    addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "5-1", slug: "zz", createdAt: at(60) });
+    const { cards } = await open(bucket, `${NEWER}~1-1~zz.${inv(at(60))}.5-1.${inv(at(60))}`);
+    expect(runsOf(cards)).toEqual(["pr-1/5-1"]);
+  });
+
+  it("does not make a page read the entries of a shown run past its end", async () => {
+    const bucket = new FakeBucket();
+    const shown = { scope: "pr-1", sha: SHA_A, run: "5-1" };
+    addRun(bucket, { ...shown, slug: "a", createdAt: at(1000) });
+    // The run goes on with one entry before a full page of others, and with many after it.
+    addRun(bucket, { ...shown, slug: "b", createdAt: at(900) });
+    for (let r = 0; r < LIMITS.homeEntries; r++) addRun(bucket, { scope: "pr-2", sha: SHA_B, run: `${100 + r}-1`, slug: "c", createdAt: at(500 + r) });
+    for (let k = 0; k < 30; k++) addRun(bucket, { ...shown, slug: "b", createdAt: at(k) });
+    const newest = inv(at(1000));
+    const { cards } = await open(bucket, `${newest}~5-1~a.${newest}.5-1.${newest}.${inv(at(0))}`);
+    expect(cards).toHaveLength(LIMITS.homeEntries);
+    // The entry the link names, the one before the others, and theirs.
+    expect(bucket.calls.get).toBe(2 + LIMITS.homeEntries);
+  });
+
+  it("makes a page list as many more entries as it carries runs", async () => {
+    const bucket = new FakeBucket();
+    // Every run has its later entry in "a" and its earlier one in "b", where single runs follow.
+    const carried = LIMITS.homeCarried / 2;
+    for (let r = 0; r < carried; r++) for (const [slug, minutes] of [["a", 1000], ["b", 500]] as const) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: `${100 + r}-1`, slug, createdAt: at(minutes + r) });
+    for (let r = 0; r < 200; r++) addRun(bucket, { scope: "pr-2", sha: SHA_B, run: `${1000 + r}-1`, slug: "b", createdAt: at(r) });
+    const link = Array.from({ length: carried }, (_, r) => `~a.${inv(at(1000 + r))}.${100 + r}-1.${inv(at(500 + r))}`).join("");
+    const { cards } = await open(bucket, `${inv(at(1000))}~100-1${link}`);
+    expect(cards).toHaveLength(LIMITS.homeEntries);
+    // One list for each workspace is enough to fill the page.
+    expect(bucket.listed.filter((o) => !o.delimiter && o.prefix.startsWith("index/"))).toHaveLength(2);
+  });
+
+  it("keeps the runs that end soonest when it has no room for all, and of those the ones shown last", () => {
+    const run = (n: number, from: string, end: string): CarriedRun => ({ slug: "a", inv: from, run: `${n}-1`, until: end, end });
+    const kept = (runs: CarriedRun[]) => parseHomeCursor(formatHomeCursor({ inv: T, run: "7-1" }, runs))!.carried.map((c) => c.run);
+    const soon = Array.from({ length: LIMITS.homeCarried }, (_, n) => run(100 + n, inv(at(60)), inv(at(-1))));
+    // Shown last, but it goes on for longest.
+    expect(kept([run(1, T, OLDER), ...soon]).sort()).toEqual(soon.map((c) => c.run).sort());
+    expect(kept([run(1, inv(at(61)), inv(at(-1))), ...soon])).not.toContain("1-1");
+    expect(kept([run(1, T, inv(at(-1))), ...soon])).toContain("1-1");
+  });
+
   it("cannot raise the cost of a page", async () => {
     const { bucket } = overlapping(LIMITS.homeCarried, 130, LIMITS.homeCarried);
     const [first] = [await open(bucket)];
@@ -554,6 +639,89 @@ it("reads the merged workspaces of a large run before the others, within the bou
   expect(more).toEqual([]);
   expect(page!.cards[0]!.split(" ")).toHaveLength(451);
   expect(page!.text.match(/details not loaded/g)).toHaveLength(450 - (LIMITS.homeCalls - 1));
+});
+
+describe("a run whose workspaces the merge does not reach", () => {
+  /** Run 5-1 in "b", and long before it in "z", with more of the runs of "z" between than a page lists. */
+  function reaching(z: Partial<RunSpec>): FakeBucket {
+    const bucket = new FakeBucket();
+    const spec = { scope: "pr-1", sha: SHA_A, run: "5-1" };
+    addRun(bucket, { ...spec, slug: "b", createdAt: at(1000) });
+    addRun(bucket, { ...spec, slug: "z", createdAt: at(0), ...z });
+    for (let r = 0; r < 100; r++) addRun(bucket, { scope: "pr-2", sha: SHA_B, run: `${100 + r}-1`, slug: "z", createdAt: at(100 + r) });
+    return bucket;
+  }
+
+  it("reads the merged ones first when there are too many", async () => {
+    const bucket = reaching({});
+    // These are in no index, and sort first.
+    for (let w = 0; w < LIMITS.homeCalls; w++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "5-1", slug: `a-${w}`, createdAt: at(0), noIndex: true, html: "x" });
+    const home = await new Store(bucket, new MetaCache(), 0, "https://github.com").home(undefined);
+    const { legs } = home.runs[0]!;
+    expect(legs.filter((l) => l.result.status === "unread").length).toBeGreaterThan(0);
+    expect(legs.find((l) => l.slug === "z")!.result.status).toBe("ok");
+  });
+
+  it.each([
+    ["is missing", { noMeta: true }],
+    ["has no readable time", { patch: { createdAt: "yesterday" } }],
+  ])("is shown once when the record of one of them %s", async (_name, z) => {
+    const cards = runsOf((await walk(reaching(z))).flatMap((p) => p.cards));
+    expect(cards).toHaveLength(101);
+    expect(new Set(cards).size).toBe(101);
+  });
+
+  it("starts the next page when they do not fit on this one", async () => {
+    const bucket = new FakeBucket();
+    const each = Math.ceil(LIMITS.homeCalls * 0.6);
+    for (const [run, minutes] of [["6-1", 10], ["5-1", 0]] as const) {
+      for (let w = 0; w < each; w++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run, slug: ws(w), createdAt: at(minutes), noIndex: w > 0, html: "x" });
+    }
+    const pages = await walk(bucket);
+    expect(pages.map((p) => runsOf(p.cards))).toEqual([["pr-1/6-1"], ["pr-1/5-1"]]);
+    expect(pages.map((p) => p.text).join("")).not.toContain("details not loaded");
+  });
+});
+
+describe("the lists of a page", () => {
+  it("go on until it is full when R2 returns short ones", async () => {
+    const bucket = new FakeBucket();
+    for (let r = 0; r < 100; r++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: `${100 + r}-1`, slug: "a", createdAt: at(r) });
+    bucket.shortPages = 7;
+    expect((await walk(bucket)).map((p) => p.cards.length)).toEqual([40, 40, 20]);
+  });
+
+  it("go to the workspaces furthest behind when there are not enough for all", async () => {
+    const bucket = new FakeBucket();
+    // The last workspace by name has the newest run.
+    for (let w = 0; w < LIMITS.homeWorkspaces; w++) {
+      for (const [k, minutes] of [w, w - 1000].entries()) addRun(bucket, { scope: "pr-1", sha: SHA_A, run: `${1 + k}${100 + w}-1`, slug: ws(w), createdAt: at(minutes) });
+    }
+    // The names take all the calls they may, and the first entries all but one of the others.
+    bucket.shortPages = 1;
+    // That one gets past the newest entry of the last workspace, so the run after it is certain too.
+    expect(runsOf((await open(bucket)).cards)).toEqual(["pr-1/1199-1", "pr-1/1198-1"]);
+  });
+
+  it("give the same page in whatever order they arrive", async () => {
+    const bucket = new FakeBucket();
+    // One run id at one time for two pull requests, both with an older entry, so that the link names them.
+    for (const [scope, slug] of [["pr-1", "a"], ["pr-2", "b"]] as const) {
+      for (const minutes of [1000, 0]) addRun(bucket, { scope, sha: SHA_A, run: "5-1", slug, createdAt: at(minutes) });
+      for (let r = 0; r < 60; r++) addRun(bucket, { scope, sha: SHA_A, run: `${slug === "a" ? 1 : 2}${100 + r}-1`, slug, createdAt: at(100 + r) });
+    }
+    const inOrder = await open(bucket);
+    expect(inOrder.cards.slice(0, 2)).toEqual(["pr-1/5-1: a", "pr-2/5-1: b"]);
+    const list = bucket.list.bind(bucket);
+    bucket.list = async (options) => {
+      const listing = await list(options);
+      if (options.prefix === "index/workspaces/a/") await new Promise((resolve) => setTimeout(resolve, 5));
+      return listing;
+    };
+    const late = await open(bucket);
+    expect(late.cards).toEqual(inOrder.cards);
+    expect(late.after).toBe(inOrder.after);
+  });
 });
 
 describe("a run with more keys than one list gives", () => {

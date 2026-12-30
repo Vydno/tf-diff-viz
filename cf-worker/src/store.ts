@@ -357,13 +357,15 @@ export class Store {
 
     const older = at ? seen.carried(index, at) : [];
     const more = index.complete !== undefined || index.sorted().some((e) => comparePlaces(e, at!) > 0 && !seen.covers(e));
+    const next = at && more ? formatHomeCursor(at, older) : undefined;
     return {
       runs,
-      skipped: seen.invalid(at, older),
+      // Without an older page, nothing else counts the entries read ahead.
+      skipped: seen.invalid(next === undefined ? undefined : at, older),
       workspaces: slugs.names.length,
       complete: slugs.complete,
       merged: merged.length,
-      next: at && more ? formatHomeCursor(at, older) : undefined,
+      next,
     };
   }
 
@@ -613,12 +615,14 @@ class SeenRuns {
     });
   }
 
-  /** Entries that failed validation and that no older page reads again. */
+  /** Entries that failed validation and that no older page reads again: all of them without `at`, where the older page starts. */
   invalid(at: Place | undefined, older: readonly CarriedRun[]): number {
-    const until = new Map(older.map((c) => [c.run, c.until]));
+    // The next page goes by the latest of the times its link gives for a run id.
+    const until = new Map<string, string>();
+    for (const c of older) if (c.until > (until.get(c.run) ?? "")) until.set(c.run, c.until);
     let count = 0;
     for (const [entry, result] of this.results) {
-      if (result.status === "invalid" && ((at && comparePlaces(entry, at) <= 0) || entry.inv <= (until.get(entry.run) ?? ""))) count++;
+      if (result.status === "invalid" && (!at || comparePlaces(entry, at) <= 0 || entry.inv <= (until.get(entry.run) ?? ""))) count++;
     }
     return count;
   }
@@ -647,7 +651,7 @@ function newPlaces(known: readonly IndexEntryRef[], stop: Place | undefined, pen
 
 /** The indexes of the merged workspaces, as far as they have been listed. */
 class MergedIndex {
-  private readonly parts: { prefix: string; slug: string; cursor?: string; at: Place; more: boolean }[];
+  private readonly parts: { prefix: string; cursor?: string; at: Place; more: boolean }[];
   private rounds: number = LIMITS.homeListRounds;
   /** With the time as a number: sorting thousands of these is most of the page's work. */
   private readonly entries: (IndexEntryRef & { time: number })[] = [];
@@ -659,7 +663,7 @@ class MergedIndex {
     private readonly after: Place | undefined,
     private calls: number,
   ) {
-    this.parts = slugs.map((slug) => ({ prefix: `${WORKSPACE_INDEX_PREFIX}${slug}/`, slug, at: after ?? { inv: "0".repeat(13), run: "" }, more: true }));
+    this.parts = slugs.map((slug) => ({ prefix: `${WORKSPACE_INDEX_PREFIX}${slug}/`, at: after ?? { inv: "0".repeat(13), run: "" }, more: true }));
   }
 
   /** Every entry up to here has been listed; undefined when that is all of them. */
@@ -692,7 +696,7 @@ class MergedIndex {
         const listing = await this.bucket.list(cursor ? { prefix, cursor, limit } : start ? { prefix, startAfter: start, limit } : { prefix, limit });
         for (const o of listing.objects) {
           const ref = parseIndexKey(o.key);
-          if (ref && ref.slug === part.slug) this.entries.push({ ...ref, time: Number(ref.inv) });
+          if (ref) this.entries.push({ ...ref, time: Number(ref.inv) });
         }
         const last = listing.objects[listing.objects.length - 1];
         const at = last ? (parseIndexKey(last.key) ?? placeOfJunk(last.key.slice(prefix.length))) : part.at;
