@@ -71,7 +71,8 @@ The run also fails when:
   name of the account, also when it is escaped for HTML, JSON or a URL. A path
   of one directory, such as `/w` or `/root`, is not looked for, nor is a name
   under five letters or one that systems share, such as `runner`: those turn up
-  in a report by chance.
+  in a report by chance;
+- a click in the clip does not do what its step is for.
 
 ## What it writes
 
@@ -156,6 +157,10 @@ anywhere else; the files of a release are made on the Linux runner.
 opens, *3 to destroy* filters it, *Resources* folds the three cards, the bucket
 is opened and marked reviewed, then dark mode and the Terraform and AWS themes.
 The run fails when the clip is not 20 to 30 seconds long or a file reaches 5 MB.
+
+The files hold no date, title or path. They do name what made them: both have
+the muxer or encoder of ffmpeg (`Lavf`, `Lavc libvpx-vp9`, `Lavc libx264`, without
+a version), and the MP4 has x264's own note with its build and settings.
 
 The theme's list of choices is a system menu, which headless Chrome does not
 draw, so the clip shows the theme change without the open menu.
