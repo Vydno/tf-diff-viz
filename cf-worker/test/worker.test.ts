@@ -834,6 +834,18 @@ describe("cost per request", () => {
     expect(text((await get("/")).body)).toContain("unmasked");
   });
 
+  it("shows a run.json that was missing as soon as it is there", async () => {
+    // Without an index entry of its own, "late" is read from the run's directory.
+    addRun(bucket, { scope: "pr-1", sha: SHA_A, run: "1-1", slug: "prod", createdAt: at(0) });
+    const late: RunSpec = { scope: "pr-1", sha: SHA_A, run: "1-1", slug: "late", createdAt: at(0), noIndex: true };
+    addRun(bucket, { ...late, noMeta: true });
+    expect(text((await get("/")).body)).toContain("no run.json");
+    addRun(bucket, late);
+    const { body } = await get("/");
+    expect(text(body)).toContain("infra/late");
+    expect(text(body)).not.toContain("no run.json");
+  });
+
   it("keeps an entry it just read again when the cache is full", () => {
     const cache = new MetaCache(2);
     cache.set("a", null, 0);
