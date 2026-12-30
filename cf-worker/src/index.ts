@@ -115,8 +115,8 @@ async function route(request: Request, env: Env, deps: HandlerDeps, mode: Sandbo
       store.otherAttempts(ref),
     ]);
     if (!hasReport && meta.status === "missing") {
-      const same = attempts.filter((leg) => leg.slug === ref.slug);
-      return same.length > 0 ? htmlResponse(otherAttemptPage(ref, same), 404) : notFound();
+      const same = attempts.legs.filter((leg) => leg.slug === ref.slug);
+      return same.length > 0 ? htmlResponse(otherAttemptPage(ref, { legs: same, complete: attempts.complete }), 404) : notFound();
     }
     return htmlResponse(viewPage({ ref, meta, hasReport, siblings, neighbours, attempts }, now, mode));
   }

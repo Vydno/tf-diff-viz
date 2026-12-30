@@ -107,6 +107,12 @@ export interface Neighbours {
   complete: boolean;
 }
 
+export interface Attempts {
+  legs: AttemptLeg[];
+  /** False when the run id has more keys than were looked at. */
+  complete: boolean;
+}
+
 /** A page of the same run id under another attempt. */
 export interface AttemptLeg {
   slug: string;
@@ -277,7 +283,7 @@ export class Store {
     const mergedSlugs = new Set(merged);
     let budget = LIMITS.homeExtraReads;
     const runs = await Promise.all(
-      found.map(async (places) => {
+      found.map(async (places, i) => {
         const resolved = await Promise.all(
           places.map(async ({ scope, sha, run, metas, present }): Promise<HomeRun> => {
             const names = new Set(present.names.filter(isSlug));
@@ -299,7 +305,9 @@ export class Store {
             return { scope, sha, run, legs };
           }),
         );
-        if (after && (await this.shownBefore(resolved, after, mergedSlugs))) return [];
+        // The entries the merge gave for the run all lie after the cursor.
+        const others = new Set(merged.filter((slug) => !page[i]!.entries.has(slug)));
+        if (after && (await this.shownBefore(resolved, after, others))) return [];
         return resolved.filter((r) => r.legs.length > 0);
       }),
     );
@@ -421,16 +429,17 @@ export class Store {
    * "Re-run failed jobs" raises the attempt of the whole run but runs only
    * the failed jobs, so the pages of the others stay under an earlier one.
    */
-  async otherAttempts(ref: RunRef): Promise<AttemptLeg[]> {
+  async otherAttempts(ref: RunRef): Promise<Attempts> {
     const { id } = splitRun(ref.run);
-    const listed = await this.listKeys({ prefix: `${RUNS_PREFIX}${ref.scope}/${ref.sha}/${id}-` }, 1000, 1);
+    const listed = await this.listKeys({ prefix: `${RUNS_PREFIX}${ref.scope}/${ref.sha}/${id}-` }, LIMITS.attemptKeys, LIMITS.attemptListPages);
     const legs: AttemptLeg[] = [];
     for (const key of listed.keys) {
       const other = parseRunKey(key);
       if (!other || other.file !== "index.html" || other.run === ref.run) continue;
       legs.push({ slug: other.slug, run: other.run, attempt: splitRun(other.run).attempt });
     }
-    return legs.sort((a, b) => b.attempt - a.attempt || (a.slug < b.slug ? -1 : 1));
+    legs.sort((a, b) => b.attempt - a.attempt || (a.slug < b.slug ? -1 : 1));
+    return { legs, complete: !listed.more };
   }
 
   /**
@@ -450,13 +459,13 @@ export class Store {
       const listing = await this.bucket.list(cursor ? { prefix, cursor } : { prefix });
       for (const o of listing.objects) {
         if (!parseIndexKey(o.key)) continue;
-        if (found) {
+        if (o.key.endsWith(suffix)) {
+          // A workspace reported twice in one run may have left two entries.
+          if (!found) newerKey = previous;
+          found = true;
+        } else if (found) {
           olderKey = o.key;
           break;
-        }
-        if (o.key.endsWith(suffix)) {
-          found = true;
-          newerKey = previous;
         } else {
           previous = o.key;
         }

@@ -26,6 +26,9 @@ export const LIMITS = {
   catalogueListPages: 3,
   /** `/view/...`: list calls spent looking for the previous and next run of the workspace. */
   neighbourListPages: 2,
+  /** `/view/...`: keys of the run id looked at for other attempts, and list calls for them (the second only past junk or a short page). */
+  attemptKeys: 1000,
+  attemptListPages: 2,
   /** Parsed run.json files kept in memory per isolate, and for how long: a key can be written again. */
   metaCacheEntries: 2000,
   metaCacheMs: 60_000,

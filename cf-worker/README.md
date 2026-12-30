@@ -25,7 +25,7 @@ GitHub Actions ──(R2 API token, write)──▶ R2 bucket ◀──(binding:
 | `/manual` | Runs started by hand (`workflow_dispatch`), like `/pr/<n>` | **55** |
 | `/workspace` | All workspaces | **3** lists |
 | `/workspace/<slug>` | One workspace's history, newest first; `?cursor=` pages on | 1 list + 25 gets + 25 heads = **51** |
-| `/view/<scope>/<sha>/<run>/<slug>` | The report in a frame, with the run's other workspaces, previous and next run, other attempts, links to the PR, commit and Actions run | 4 lists + 3 gets + 3 heads = **10** |
+| `/view/<scope>/<sha>/<run>/<slug>` | The report in a frame, with the run's other workspaces, previous and next run, other attempts, links to the PR, commit and Actions run | 5 lists + 3 gets + 3 heads = **11** |
 | `/runs/<scope>/<sha>/<run>/<slug>/index.html` | The stored report, byte for byte, under its own policy. This is what the frame loads ("Open report alone"). | **1** get |
 | `/runs/<scope>/<sha>/<run>/<slug>/run.json` | The stored metadata, as inert JSON | **1** get |
 | `/assets/style-<hash>.css` | The one stylesheet | none |
@@ -272,7 +272,8 @@ fit is paged, or the page says what it left out:
 - `/view/...` looks for the previous and next run in the first 2,000 entries
   of the workspace's index, and shows tabs for up to 1,000 workspaces. It says
   so when it stopped before the end. It looks for other attempts in the first
-  1,000 keys of the run id, about 500 workspace reports over all attempts.
+  1,000 keys of the run id, about 500 workspace reports over all attempts, and
+  says so when there are more.
 - `/pr` and `/workspace` list up to 3,000 names.
 
 Cloudflare counts each R2 call as a subrequest. Workers Free allows 1,000

@@ -591,6 +591,37 @@ describe("re-run attempts", () => {
     expect(await others(`/view/pr-12/${SHA_A}/2000-1/prod`)).toEqual([]);
   });
 
+  it("finds the attempts behind junk keys that sort before them", async () => {
+    for (let i = 0; i < 1100; i++) bucket.putText(`runs/pr-12/${SHA_A}/200-0junk${i}`, "x");
+    expect(await others(`/view/pr-12/${SHA_A}/200-2/staging`)).toHaveLength(3);
+    expect(hrefs((await get(`/view/pr-12/${SHA_A}/200-2/prod`)).body)).toContain(`/view/pr-12/${SHA_A}/200-1/prod`);
+  });
+
+  it("says when links to other attempts may be missing", async () => {
+    const note = "links to other attempts may be missing";
+    const path = `/view/pr-12/${SHA_A}/200-1/staging`;
+    expect(text((await get(path)).body)).not.toContain(note);
+    for (let i = 0; i < 500; i++) addRun(bucket, { scope: "pr-12", sha: SHA_A, run: "200-1", slug: `a-${i}`, createdAt: at(0) });
+    expect(text((await get(path)).body)).toContain(note);
+    expect(text((await get(`/view/pr-12/${SHA_A}/200-2/a-1`)).body)).toContain(note);
+  });
+
+  it("links nowhere but this site from the attempts, whatever the forge", async () => {
+    env.GITHUB_ORIGIN = "https://ghe.example.com";
+    for (const h of await others(`/view/pr-12/${SHA_A}/200-2/staging`)) expect(h).toMatch(/^\/view\//);
+    const missing = await get(`/view/pr-12/${SHA_A}/200-2/prod`);
+    expect(missing.res.status).toBe(404);
+    expect(hrefs(missing.body).filter((h) => h.startsWith("http"))).toEqual([]);
+  });
+
+  it("does not take a second index entry of the same run for the previous run", async () => {
+    addRun(bucket, { scope: "pr-12", sha: SHA_A, run: "200-1", slug: "prod", createdAt: at(1) });
+    addRun(bucket, { scope: "pr-12", sha: SHA_A, run: "100-1", slug: "prod", createdAt: at(-9) });
+    const { body } = await get(`/view/pr-12/${SHA_A}/200-1/prod`);
+    const links = [...body.matchAll(/<a href="([^"]*)" rel="(?:prev|next)"/g)].map((m) => m[1]);
+    expect(links).toEqual([`/view/pr-12/${SHA_A}/100-1/prod`, `/view/pr-12/${SHA_A}/2000-1/prod`]);
+  });
+
   it("points from an attempt without a page to the one that has it", async () => {
     const { res, body } = await get(`/view/pr-12/${SHA_A}/200-2/prod`);
     expect(res.status).toBe(404);
@@ -747,7 +778,7 @@ describe("cost per request", () => {
     ["/pr/1", LIMITS.scopeListPages + LIMITS.scopePageReads],
     ["/workspace/ws-000", 1 + 2 * LIMITS.workspacePage],
     // run.json, head of the report, siblings, other attempts, neighbours (lists + 2 gets and heads).
-    [`/view/pr-1/${SHA_A}/10000-1/ws-000`, 4 + LIMITS.neighbourListPages + 4],
+    [`/view/pr-1/${SHA_A}/10000-1/ws-000`, 3 + LIMITS.attemptListPages + LIMITS.neighbourListPages + 4],
     [`/runs/pr-1/${SHA_A}/10000-1/ws-000/index.html`, 1],
   ];
 
@@ -762,6 +793,22 @@ describe("cost per request", () => {
       expect(bucket.total, `${path} short=${shortPages}`).toBeLessThanOrEqual(bound);
       for (const options of bucket.listed) expect(options.limit ?? 1000).toBeLessThanOrEqual(1000);
     }
+  });
+
+  it("keeps an older home page within its bound when every record lies about its time", async () => {
+    for (let w = 0; w < 160; w++) {
+      const spec: RunSpec = { scope: "pr-1", sha: SHA_A, run: "5-1", slug: `ws-${String(w).padStart(3, "0")}`, createdAt: at(0) };
+      addRun(bucket, spec);
+      // A time before the cursor, where no index entry is.
+      const record = JSON.stringify(runJson({ ...spec, createdAt: at(900) }));
+      bucket.putText(`index/workspaces/${spec.slug}/${inv(at(0))}-5-1.json`, record);
+      bucket.putText(`runs/pr-1/${SHA_A}/5-1/${spec.slug}/run.json`, record);
+    }
+    bucket.resetCalls();
+    const { body } = await get(`/?after=${inv(at(500))}~1-1`);
+    expect(body).toContain('<section class="run"');
+    expect(bucket.calls.head).toBeLessThanOrEqual(LIMITS.homeExtraReads);
+    expect(bucket.total).toBeLessThanOrEqual(1 + 4 * LIMITS.homeWorkspaces + 2 * LIMITS.homeExtraReads);
   });
 
   it("reads a run.json again after a minute, so a replaced one shows", async () => {

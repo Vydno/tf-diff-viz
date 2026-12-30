@@ -20,7 +20,7 @@ import { sandboxTokens, type SandboxMode } from "./http";
 import { rawPath, runKey, scopePath, splitRun, viewPath, type RunRef } from "./layout";
 import { LIMITS } from "./limits";
 import { forgeLinks, type RunMeta } from "./meta";
-import type { AttemptLeg, HomePage, ListedNames, MetaResult, Neighbours, ScopePage, WorkspacePage } from "./store";
+import type { Attempts, HomePage, ListedNames, MetaResult, Neighbours, ScopePage, WorkspacePage } from "./store";
 
 interface Group {
   scope: string;
@@ -198,7 +198,7 @@ export interface ViewData {
   hasReport: boolean;
   siblings: ListedNames;
   neighbours: Neighbours;
-  attempts: AttemptLeg[];
+  attempts: Attempts;
 }
 
 function neighbourLink(n: Neighbours["newer"], label: string, rel: string): Html {
@@ -211,25 +211,31 @@ function neighbourLink(n: Neighbours["newer"], label: string, rel: string): Html
  * page of each workspace this attempt has none for. Only what is in the
  * bucket: why an attempt has no page for a workspace is not recorded there.
  */
-function attemptLinks(ref: RunRef, siblings: readonly string[], attempts: readonly AttemptLeg[]): Html {
-  const seen = new Set(siblings);
+function attemptLinks(ref: RunRef, siblings: ListedNames, attempts: Attempts): Html {
+  const seen = new Set(siblings.names);
   const links: Html[] = [];
-  for (const leg of attempts) {
+  for (const leg of attempts.legs) {
     const same = leg.slug === ref.slug;
-    if (!same && seen.has(leg.slug)) continue;
+    // With the run's own list cut short, a workspace not on it may still be in this attempt.
+    if (!same && (!siblings.complete || seen.has(leg.slug))) continue;
     seen.add(leg.slug);
     links.push(html` <a href="${viewPath({ ...ref, run: leg.run, slug: leg.slug })}">${same ? "" : `${leg.slug}, `}attempt ${leg.attempt}</a>`);
   }
-  if (links.length === 0) return html``;
-  return html`<nav class="meta" aria-label="Other attempts of this run"><span>This is attempt ${splitRun(ref.run).attempt}. Also in this run:</span>${links}</nav>`;
+  if (links.length === 0) return attemptsNote(attempts);
+  return html`<nav class="meta" aria-label="Other attempts of this run"><span>This is attempt ${splitRun(ref.run).attempt}. Also in this run:</span>${links}</nav>${attemptsNote(attempts)}`;
+}
+
+function attemptsNote({ complete }: Attempts): Html {
+  return complete ? html`` : html`<p class="note">This run has too many reports to search in full, so links to other attempts may be missing.</p>`;
 }
 
 /** A page asked for under an attempt that has none for the workspace, when another attempt does. */
-export function otherAttemptPage(ref: RunRef, attempts: readonly AttemptLeg[]): string {
+export function otherAttemptPage(ref: RunRef, attempts: Attempts): string {
   const { id, attempt } = splitRun(ref.run);
   const body = main(html`<h1>No report from attempt ${attempt}</h1>
 <p>Attempt ${attempt} of run ${id} has no report for <code>${ref.slug}</code>. Its job may not have been part of the re-run, or may have ended before the report. These attempts have one:</p>
-<ul>${attempts.map((leg) => html`<li><a href="${viewPath({ ...ref, run: leg.run })}">Attempt ${leg.attempt}</a></li>`)}</ul>
+<ul>${attempts.legs.map((leg) => html`<li><a href="${viewPath({ ...ref, run: leg.run })}">Attempt ${leg.attempt}</a></li>`)}</ul>
+${attemptsNote(attempts)}
 <p><a href="/workspace/${ref.slug}">History of ${ref.slug}</a></p>`);
   return page({ title: `No report from attempt ${attempt}`, body });
 }
@@ -272,7 +278,7 @@ ${
       )}</nav>`
     : ""
 }
-${attemptLinks(ref, tabs, data.attempts)}
+${attemptLinks(ref, data.siblings, data.attempts)}
 </div>
 ${
   data.hasReport
