@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import { growth } from "./scaling"; // before src/: see there
 import { parsePlan } from "../src/core/parse";
 import { parseManifest } from "../src/core/modules";
 import { renderHtml } from "../src/core/render/html";
@@ -24,7 +25,6 @@ import { MAX_PATTERNS } from "../src/core/repeated";
 import { sanitizeWorkspaceReport } from "../src/core/validate";
 import { addCounts, destructiveChanges, emptyCounts, type AggregateReport, type WorkspaceReport } from "../src/core/types";
 import { generateLargePlan, largePlanModules } from "../scripts/gen-large-plan";
-import { growth } from "./scaling";
 
 /* The summary format of the PR comment, for a plan whose full diff does not fit. */
 
@@ -592,10 +592,10 @@ describe("summary format: many workspaces", () => {
       );
       return () => renderComment(report, { maxLength: 20_000 });
     };
-    // 3,000 workspaces once take about as long as 375 eight times; counting
-    // the hidden rows again for each row the table could keep gives over 3.
+    // Eight times the workspaces run about eight times the code (a ratio near
+    // 1); counting the hidden rows again for each row gives over 5.
     const { ratio } = growth(prepare, 375, 8);
-    expect(ratio).toBeLessThan(2);
+    expect(ratio).toBeLessThan(1.5);
   }, 60_000);
 });
 
