@@ -6,6 +6,7 @@
  *   /pr, /workspace                     lists of pull requests and workspaces
  *   /pr/<n>, /manual                    the runs of one scope (?sha= one commit)
  *   /workspace/<slug>                   one workspace's history
+ *   /workspace/<slug>/latest            redirects to the newest report it still has
  *   /view/<scope>/<sha>/<run>/<slug>    a run's report, framed, with navigation
  *   /runs/<scope>/<sha>/<run>/<slug>/   the stored report (and run.json), as is
  *
@@ -109,6 +110,13 @@ async function route(request: Request, env: Env, deps: HandlerDeps, mode: Sandbo
       throw err;
     }
     return htmlResponse(workspacePage(site, slug, data, now, cursor !== undefined));
+  }
+
+  const latestMatch = /^\/workspace\/([^/]+)\/latest\/?$/.exec(path);
+  if (latestMatch) {
+    const slug = latestMatch[1]!;
+    const newest = isSlug(slug) ? await store.latest(slug) : undefined;
+    return newest ? textResponse("Found", 302, { Location: site.view(newest) }) : notFound(site);
   }
 
   const ref = parseViewPath(path);

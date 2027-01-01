@@ -11,7 +11,8 @@ these entries to its version.
 
 - **History Worker** (#17): an optional, read-only Cloudflare Worker that browses
   the reports in an R2 bucket by run, pull request and workspace. With `BASE_PATH`
-  (#66) it can be under a path of another site, such as `/live`.
+  (#66) it can be under a path of another site, such as `/live`, and
+  `/workspace/<slug>/latest` (#67) always opens a workspace's newest report.
 - **Binary plans with `working-directory`** (#51): `plan` is relative to the
   step's directory, as documented. Terraform looked for it below
   `working-directory`, so the documented workflows failed.

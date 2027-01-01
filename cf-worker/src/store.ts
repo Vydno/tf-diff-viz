@@ -462,6 +462,22 @@ export class Store {
     };
   }
 
+  /**
+   * The run at the top of a workspace's history: the same keys in the same
+   * order, with the same entries left out. Tried one at a time, because the
+   * first nearly always has its report. Undefined when none of the first
+   * `latestEntries` has.
+   */
+  async latest(slug: string): Promise<RunMeta | undefined> {
+    const listed = await this.listKeys({ prefix: `${WORKSPACE_INDEX_PREFIX}${slug}/` }, LIMITS.latestEntries, LIMITS.latestListPages);
+    for (const key of listed.keys.slice(0, LIMITS.latestEntries)) {
+      const ref = parseIndexKey(key);
+      const live = ref ? await this.liveIndexEntry(ref) : undefined;
+      if (live && live !== "invalid") return live;
+    }
+    return undefined;
+  }
+
   /** The workspaces of the same run. */
   async siblings(ref: RunRef): Promise<ListedNames> {
     const listed = await this.listNames(`${RUNS_PREFIX}${ref.scope}/${ref.sha}/${ref.run}/`, 1);

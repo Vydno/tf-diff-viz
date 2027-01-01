@@ -25,6 +25,7 @@ GitHub Actions ──(R2 API token, write)──▶ R2 bucket ◀──(binding:
 | `/manual` | Runs started by hand (`workflow_dispatch`), like `/pr/<n>` | **55** |
 | `/workspace` | All workspaces | **3** lists |
 | `/workspace/<slug>` | One workspace's history, newest first; `?cursor=` pages on | 1 list + 25 gets + 25 heads = **51** |
+| `/workspace/<slug>/latest` | Redirects to the run page of the workspace's [newest report](#a-link-to-the-newest-report) | 2 lists + 10 gets + 10 heads = **22** |
 | `/view/<scope>/<sha>/<run>/<slug>` | The report in a frame, with the run's other workspaces, previous and next run, other attempts, links to the PR, commit and Actions run | 5 lists + 3 gets + 3 heads = **11** |
 | `/runs/<scope>/<sha>/<run>/<slug>/index.html` | The stored report, byte for byte, under its own policy. This is what the frame loads ("Open report alone"). | **1** get |
 | `/runs/<scope>/<sha>/<run>/<slug>/run.json` | The stored metadata, as inert JSON | **1** get |
@@ -32,6 +33,18 @@ GitHub Actions ──(R2 API token, write)──▶ R2 bucket ◀──(binding:
 
 Every other path is a 404, and only `GET` and `HEAD` are answered. With
 [`BASE_PATH`](#under-a-path) set, all of these are under that path.
+
+### A link to the newest report
+
+A link to a run page stops working when its report expires.
+`/workspace/<slug>/latest` works for as long as the workspace has a report: it
+answers with a 302 to the run page (`/view/...`) of the first run in the
+workspace's history. The redirect is `no-store`, so each visit looks again.
+
+It skips index entries that can't be read or whose report is gone, as the
+history does, but tries only the newest 10. It is a 404 when none of those has a
+report, and for a workspace that is unknown or whose slug doesn't match the
+layout.
 
 ## Bucket layout
 

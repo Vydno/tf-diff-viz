@@ -41,6 +41,15 @@ export const LIMITS = {
   scopePageRuns: 15,
   /** `/workspace/<slug>`: index entries per page, each one read and one head of its report. */
   workspacePage: 25,
+  /**
+   * `/workspace/<slug>/latest`: index entries tried, each one read and one
+   * head of its report, and list calls for them (the second only past junk or
+   * a short page). Reports expire oldest first, so when the newest few are
+   * gone, the rest almost surely are. All of it stays under the 50
+   * subrequests of Workers Free.
+   */
+  latestEntries: 10,
+  latestListPages: 2,
   /** `/pr` and `/workspace`: list calls (up to 1000 names each). */
   catalogueListPages: 3,
   /** `/view/...`: list calls spent looking for the previous and next run of the workspace. */
