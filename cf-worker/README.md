@@ -105,7 +105,7 @@ the bucket. `site-dir` is what writes the `runs/` and `index/` keys above:
 - uses: Vydno/tf-diff-viz@v1
   id: report
   with:
-    # ...your plan and label...
+    plan: infra/tfplan # and your other inputs
     site-dir: ${{ runner.temp }}/tf-diff-viz-bucket
 
 - name: Publish to R2

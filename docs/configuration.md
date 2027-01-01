@@ -17,7 +17,7 @@ Three actions, used together or separately:
 | `plan` | *required* | Path to a plan, relative to the step's directory (the workspace root), not to `working-directory`. Accepts `terraform show -json` output, or a binary plan file, which is converted by calling terraform. |
 | `label` | `workspace`, then `working-directory` | Display name in reports, checks and comments. |
 | `slug` | derived from `label` | Filename and anchor safe id. |
-| `working-directory` | | Terraform root, recorded in the report and used when calling terraform. |
+| `working-directory` | | Terraform root, recorded in the report and used when calling terraform. Give it relative to the workspace root: it is recorded as written, so an absolute path puts the runner's path in the report. |
 | `workspace` | | `terraform workspace` name. |
 | `terraform-bin` | `terraform` | Set to `tofu` for OpenTofu. |
 | `out-dir` | `tf-diff-viz-report` | Where `index.html` and `tf-diff-viz.json` are written. |
@@ -44,10 +44,32 @@ Three actions, used together or separately:
 
 ### Outputs
 
-`slug`, `label`, `out-dir`, `report-file`, `model-file`, `summary`, `create`,
-`update`, `delete`, `replace`, `read`, `total`, `destructive`, `has-changes`,
-`errored`, `check-url`, and with `site-dir` also `site-dir` (as given, made absolute) and
-`site-path` (this workspace's `runs/<scope>/<sha>/<run>/<slug>/` prefix).
+| Output | Description |
+| --- | --- |
+| `slug` | Filename safe id of this workspace. |
+| `label` | Display name of this workspace. |
+| `out-dir` | Absolute path to the report directory. |
+| `report-file` | Absolute path to its `index.html`. |
+| `model-file` | Absolute path to its `tf-diff-viz.json`, which the aggregate action reads. |
+| `site-dir` | With `site-dir` only: that directory as an absolute path, links outside the workspace not resolved. |
+| `site-path` | With `site-dir` only: this workspace's prefix in the tree, `runs/<scope>/<sha>/<run>/<slug>/`. |
+| `summary` | A sentence such as `2 to add, 1 to destroy`. |
+| `create` | Number of resources to create. |
+| `update` | Number of resources to update in place. |
+| `delete` | Number of resources to destroy. |
+| `replace` | Number of resources to replace. |
+| `read` | Number of data sources to read. |
+| `total` | Number of resources that change, without no-ops and data reads. Output changes are not included. |
+| `destructive` | Number of resources to destroy or replace. |
+| `has-changes` | `true` when any resource changes, that is when `total` is above 0. Output changes are not included. |
+| `errored` | `true` when terraform reported an error while planning. |
+| `check-url` | URL of the check run. |
+
+The counts, `has-changes` and `summary` cover resources and data sources, not
+outputs. A plan that changes only outputs therefore reports no changes:
+`has-changes` is `false`, `total` is `0` and `summary` is `no changes`
+([#61](https://github.com/Vydno/tf-diff-viz/issues/61)). Do not skip an apply on
+`has-changes` alone if your outputs matter.
 
 ```yaml
 - uses: Vydno/tf-diff-viz@v1
@@ -60,6 +82,8 @@ Three actions, used together or separately:
 ```
 
 ## `tf-diff-viz/aggregate`
+
+### Inputs
 
 | Input | Default | Description |
 | --- | --- | --- |
@@ -78,9 +102,24 @@ Three actions, used together or separately:
 | `pr-number` / `head-sha` | from the event | Required on `workflow_run`. Never read them from an artifact of the triggering run, see [security.md](security.md#pull-requests-from-forks). |
 | `github-token` | `github.token` | Needs `pull-requests: write` and `checks: write`. |
 
-Outputs: `workspaces`, `summary`, `create`, `update`, `delete`, `replace`,
-`total`, `destructive`, `has-changes`, `missing`, `comment-url`, `check-url`,
-`out-dir`, `report-file`.
+### Outputs
+
+| Output | Description |
+| --- | --- |
+| `workspaces` | Number of reports merged. |
+| `summary` | A sentence such as `2 to add, 1 to destroy`. |
+| `create` | Resources to create, over all workspaces. |
+| `update` | Resources to update in place, over all workspaces. |
+| `delete` | Resources to destroy, over all workspaces. |
+| `replace` | Resources to replace, over all workspaces. |
+| `total` | Resources that change, over all workspaces. Output changes are not included. |
+| `destructive` | Resources to destroy or replace, over all workspaces. |
+| `has-changes` | `true` when any resource changes in any workspace. Output changes are not included: plans that change only outputs give `false` ([#61](https://github.com/Vydno/tf-diff-viz/issues/61)). |
+| `missing` | Names from `expected-workspaces` that did not report, joined with commas. |
+| `comment-url` | URL of the pull request comment. |
+| `check-url` | URL of the summary check run. |
+| `out-dir` | Absolute path to the combined report directory. |
+| `report-file` | Absolute path to the combined `index.html`. |
 
 ### `expected-workspaces`
 
@@ -107,6 +146,8 @@ cannot be told apart from two names there.
 
 ## `tf-diff-viz/discover`
 
+### Inputs
+
 | Input | Default | Description |
 | --- | --- | --- |
 | `config` | `.tf-diff-viz.yml` | Workspace map. |
@@ -115,8 +156,16 @@ cannot be told apart from two names there.
 | `summary` | `true` | Write the selection table to the job summary. |
 | `github-token` | `github.token` | Lets the action use the API, which works with `fetch-depth: 1`. |
 
-Outputs: `matrix` (feed to `strategy.matrix`), `include`, `workspaces`,
-`all-workspaces`, `count`, `has-changes`.
+### Outputs
+
+| Output | Description |
+| --- | --- |
+| `matrix` | For `strategy.matrix`: `{"include": [...]}`. |
+| `include` | The `include` array alone, to compose a matrix of your own. |
+| `workspaces` | JSON array of the selected names, for `expected-workspaces`. |
+| `all-workspaces` | JSON array of every configured name, for `expected-workspaces`. |
+| `count` | Number of selected workspaces. |
+| `has-changes` | `true` when at least one workspace is selected. |
 
 > [!IMPORTANT]
 > Guard the plan job with `if: needs.discover.outputs.has-changes == 'true'`.
@@ -132,6 +181,7 @@ defaults:
 workspaces:
   - name: dev / eu-west-1     # optional, defaults to `dir`
     dir: envs/dev/eu-west-1   # required
+    slug: dev-eu-west-1       # optional and unique, derived from the name
     workspace: dev            # optional `terraform workspace` name
     watch:                    # optional, merged with defaults.watch
       - shared/dev/**
@@ -143,6 +193,12 @@ workspaces:
 cannot be empty: leave it out to use `dir`. A `dir` that serves as the name
 follows the same rule, so one with a control character is refused. A workspace at
 the repository root (`dir: .`, `./` or `/`) needs a `name`.
+
+With a `name`, the root is accepted but does not yet work with the example
+workflows: `./` and `/` leave `matrix.dir` empty, and with `.` a changed file in
+the root does not select it unless a `watch` glob matches
+([#57](https://github.com/Vydno/tf-diff-viz/issues/57)). A repository whose only
+root is at the top does not need `discover`.
 
 Keep names to 200 characters. The aggregate action cuts longer ones, and then
 lists the workspace as missing although it reported.

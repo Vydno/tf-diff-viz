@@ -61,8 +61,11 @@ containing its plan.
 
 Next to the name the report shows that directory relative to the one you run the
 command in, such as `envs/production`. It shows none for a plan in the current
-directory or outside it: neither the report nor the `--json` model says where on
-your machine the plan was.
+directory or outside it, or for an absolute path that reaches the current
+directory through a symbolic link. So neither the report nor the `--json` model
+says where on your machine the plan was, with one exception: run from the root of
+the file system (`/`), the relative directory is the whole path
+([#58](https://github.com/Vydno/tf-diff-viz/issues/58)).
 
 ## OpenTofu
 

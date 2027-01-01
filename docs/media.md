@@ -10,6 +10,7 @@ npm run media                     # everything, about two minutes
 npm run media -- --screenshots    # no clip, so no ffmpeg needed
 npm run media -- --clip           # the clip alone
 npm run media -- --readme         # everything, then update docs/images/ (macOS)
+npm run media -- --screenshots --readme   # the same without the clip and ffmpeg
 ```
 
 Each run empties `media/` first.
@@ -101,7 +102,7 @@ counts and the banner would fill the screen. Most Providers tabs are too short
 to scroll that far, so the script adds empty space below the end of the page;
 those pictures end with a blank part that a phone would not show.
 
-With today's plans that is 180 screenshots and two for the README, 48 MB.
+With today's plans that is 180 screenshots and four for the README, 49 MB.
 
 ### `media.json`
 

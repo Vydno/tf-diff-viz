@@ -61,6 +61,7 @@ workflow does.
   and commit from the `pull_request` event. On any other, give both actions
   `pr-number` and `head-sha` ([why](../../docs/hosting.md#templates)), and put the
   same two values into `workspace-url` and `report-url`.
-- **Blocking a destroy.** Put `fail-on: destroy` on the aggregate step. On the
+- **Blocking a destroy.** Put `fail-on: destroy` on the aggregate step, and make
+  its check required: a failed check that is not required blocks nothing. On the
   report step it would fail the job before the upload, unless you also set
   `fail-step: false` there.

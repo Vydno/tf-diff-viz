@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { exampleFiles, variants } from "../scripts/example-variants.mjs";
-import { parseYaml } from "../src/discover/yaml";
+import { node, readAction, readYaml, type Action, type Node } from "./action-files";
 
 /**
  * The example workflows against the actions they use. actionlint checks the
@@ -14,55 +14,6 @@ import { parseYaml } from "../src/discover/yaml";
  */
 
 const ROOT = join(__dirname, "..");
-
-type Node = Record<string, unknown>;
-
-/**
- * Read a workflow or action file with the repository's own strict parser, which
- * throws on anything outside its subset. That subset has no block scalars, so
- * each `key: |` or `key: >-` first becomes one quoted line. Line numbers in an
- * error are those of the shortened text.
- */
-function readYaml(source: string): Node {
-  const out: string[] = [];
-  const lines = source.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] as string;
-    const block = /^( *(?:- )*)([\w-]+): *[|>][+-]?$/.exec(line);
-    if (!block) {
-      out.push(line);
-      continue;
-    }
-    const indent = (block[1] as string).length;
-    const text: string[] = [];
-    while (i + 1 < lines.length && (lines[i + 1] === "" || /^ */.exec(lines[i + 1] as string)![0].length > indent)) {
-      text.push((lines[++i] as string).trim());
-    }
-    out.push(`${block[1]}${block[2]}: ${JSON.stringify(text.join("\n"))}`);
-  }
-  return node(parseYaml(out.join("\n")), "the file");
-}
-
-function node(value: unknown, what: string): Node {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${what} is not a mapping`);
-  return value as Node;
-}
-
-interface Action {
-  inputs: Set<string>;
-  required: string[];
-  outputs: Set<string>;
-}
-
-function readAction(path: string): Action {
-  const action = readYaml(readFileSync(join(ROOT, path), "utf8"));
-  const inputs = node(action["inputs"], `${path}: inputs`);
-  return {
-    inputs: new Set(Object.keys(inputs)),
-    required: Object.keys(inputs).filter((name) => node(inputs[name], name)["required"] === true),
-    outputs: new Set(Object.keys(node(action["outputs"], `${path}: outputs`))),
-  };
-}
 
 const ACTIONS = new Map<string, Action>([
   ["Vydno/tf-diff-viz@v1", readAction("action.yml")],

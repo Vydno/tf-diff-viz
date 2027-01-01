@@ -91,10 +91,8 @@ jobs:
         timeout-minutes: 10
         run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core
 
-      # Absent until #27. The step after it then says what is missing, and fails
-      # a full release for it. No CHROME_FLAGS: docs/media.md asks for them only
-      # for root in a container. The script gives up by itself after 15 minutes,
-      # and says why.
+      # See docs/media.md. No CHROME_FLAGS: it asks for them only for root in a
+      # container. The script gives up by itself after 15 minutes, and says why.
       - name: Record the screenshots and the clip
         timeout-minutes: 20
         run: npm run media --if-present

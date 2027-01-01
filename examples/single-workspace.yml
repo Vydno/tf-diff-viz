@@ -53,8 +53,10 @@ jobs:
           plan: infra/tfplan
           working-directory: infra
           label: production
-          # Fail the check when anything would be destroyed or replaced. Make
-          # it a required status check to block the merge until a human agrees.
+          # Fail the check when anything would be destroyed or replaced. That
+          # holds up the merge only if the repository requires this check, and
+          # then until the plan changes or an administrator overrides the rule:
+          # an approval does not turn it green.
           fail-on: destroy
           # Only the check run goes red. A failed step would end the job here,
           # before the report reaches the comment.

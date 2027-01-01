@@ -6,8 +6,8 @@ of its release, so links in it have to be absolute.
 
 ## Unreleased
 
-Pending merge. Each entry moves to the version it ships in once its pull
-request is merged.
+On `main`, and not in a release yet. The pull request that makes a release moves
+these entries to its version.
 
 - **History Worker** (#17): an optional, read-only Cloudflare Worker that browses
   the reports in an R2 bucket by run, pull request and workspace.
@@ -28,7 +28,8 @@ request is merged.
   report shows the whole plan and a note. It showed an empty page before.
 - **No local paths in CLI reports** (#38): the report and the `--json` model name
   the plan's directory relative to the one the CLI runs in, or not at all. They
-  held its absolute path before.
+  held its absolute path before, and still do, without the first slash, when the
+  CLI runs in `/`.
 
 ## 1.0.0
 
@@ -39,7 +40,7 @@ request and as an HTML report, without a service to host or sign up for.
 
 - `Vydno/tf-diff-viz` turns one plan, binary or JSON, into an HTML report, a job
   summary and a check run. `fail-on` decides whether an error, a destroy or any
-  change fails the check, so a branch rule can hold the merge.
+  resource change fails the check, so a branch rule can hold the merge.
 - `Vydno/tf-diff-viz/aggregate` merges the reports of a matrix into one page, one
   pull request comment that is edited in place, and one check run. A workspace
   that should have reported and did not is named and fails the check.

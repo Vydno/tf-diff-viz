@@ -2,12 +2,65 @@
 
 Visual terraform plan diffs for GitHub Actions. Turns `terraform plan` output
 into a readable HTML report, one sticky pull request comment, and check runs
-that can block a merge — the review experience of Terraform Cloud, without
-leaving GitHub.
+that can block a merge.
+
+## Quick start
+
+```yaml
+# .github/workflows/terraform-plan.yml
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write # the comment
+  checks: write # the check runs
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false # required: the wrapper rewrites stdout
+
+      # Your step that signs in to the cloud goes here.
+      - run: terraform init -input=false
+        working-directory: infra
+      - run: terraform plan -input=false -lock=false -out=tfplan
+        working-directory: infra
+
+      # Reads the binary plan and calls `terraform show -json` for you.
+      - uses: Vydno/tf-diff-viz@v1
+        id: diff
+        with:
+          plan: infra/tfplan # from the repository root, not from working-directory
+          working-directory: infra
+          label: production
+      - uses: Vydno/tf-diff-viz/aggregate@v1
+        with:
+          reports-dir: ${{ steps.diff.outputs.out-dir }}
+```
+
+That is the whole setup: no hosting, no storage bucket, no external service. The
+diff is in the comment and the job summary. To keep the HTML report too, upload
+it as an artifact, as
+[`examples/single-workspace.yml`](examples/single-workspace.yml) does. There are
+also examples for [several roots](#multiple-environments) and for
+[pull requests from forks](examples/fork-safe.yml).
+
+## What it looks like
 
 <p align="center">
   <img src="docs/images/screenshot-mixed-changes-github-light-readme.png" alt="The Changes tab of a tf-diff-viz report" width="880">
 </p>
+
+The report has three themes, each light and dark. `theme` sets the one it opens
+with, and the reader can switch in the page. Click a picture to enlarge it.
+
+| GitHub (default) | Terraform | AWS |
+| --- | --- | --- |
+| <a href="docs/images/screenshot-mixed-changes-github-light-readme.png"><img src="docs/images/screenshot-mixed-changes-github-light-readme.png" alt="The same report in the GitHub theme" width="280"></a> | <a href="docs/images/screenshot-mixed-changes-terraform-light-readme.png"><img src="docs/images/screenshot-mixed-changes-terraform-light-readme.png" alt="The same report in the Terraform theme" width="280"></a> | <a href="docs/images/screenshot-mixed-changes-aws-light-readme.png"><img src="docs/images/screenshot-mixed-changes-aws-light-readme.png" alt="The same report in the AWS theme" width="280"></a> |
 
 <details>
 <summary><b>Providers tab</b> — what the root actually talks to, read from the plan</summary>
@@ -20,57 +73,22 @@ leaving GitHub.
 
 A `terraform plan` in a CI log is 900 lines of monospace text where the three
 lines that matter — the ones that destroy a database — look exactly like the
-897 that do not. Existing viewers either want a local browser session or lose
-the attribute-level detail when they squeeze the plan into a comment.
+897 that do not.
 
 tf-diff-viz reads the plan JSON directly, so it understands the things a naive
 renderer misses:
 
 - **`after_unknown`** — `(known after apply)` is not a removed attribute;
-- **`before_sensitive` / `after_sensitive`** — secrets are redacted *while
-  parsing*, so they never reach any file this action writes;
+- **`before_sensitive` / `after_sensitive`** — values terraform marks sensitive
+  are redacted *while parsing*, so they reach no file this action writes, unless
+  you turn on [`show-sensitive`](docs/security.md#showing-sensitive-values-show-sensitive)
+  for the HTML report;
 - **`replace_paths`** — the exact attribute that forces a replacement is
   flagged inline;
 - **`action_reason`** — the code terraform sends ("tainted", "cannot update",
   "no resource config") is read out in a sentence that says no more than the
   code does, never guessed from the diff;
 - nested blocks, lists and maps, diffed recursively down to the leaf.
-
-## Quick start
-
-```yaml
-permissions:
-  contents: read
-  pull-requests: write
-  checks: write
-
-steps:
-  - uses: actions/checkout@v7
-
-  - uses: hashicorp/setup-terraform@v4
-    with:
-      terraform_wrapper: false # required: the wrapper rewrites stdout
-
-  - run: terraform init -input=false
-    working-directory: infra
-
-  - run: terraform plan -input=false -lock=false -out=tfplan
-    working-directory: infra
-
-  # Reads the binary plan and calls `terraform show -json` for you.
-  - uses: Vydno/tf-diff-viz@v1
-    id: diff
-    with:
-      plan: infra/tfplan
-      working-directory: infra
-      label: production
-
-  - uses: Vydno/tf-diff-viz/aggregate@v1
-    with:
-      reports-dir: ${{ steps.diff.outputs.out-dir }}
-```
-
-That is the whole setup. No hosting, no storage bucket, no external service.
 
 ## What you get
 
@@ -105,8 +123,10 @@ without any HTML:
 
 **Check runs that gate the merge.** Each workspace publishes its own check run,
 so they group into a single block in the pull request. Set `fail-on: destroy`
-and add the check to your branch protection rules, and a plan that would
-destroy something cannot be merged until a human agrees.
+on the aggregate step and make its check required in your branch protection
+rules, and a plan that would destroy or replace something cannot be merged until
+the plan changes or an administrator overrides the rule
+([details](docs/security.md#blocking-a-merge-on-a-destructive-plan)).
 
 **A self-contained HTML report** with a tab per section. *Changes* holds the plan itself,
 folded by module, then resource type, then resource. *Group by* regroups it by
@@ -216,7 +236,9 @@ aliases, version constraints, literal settings and resource counts, so
 Settings whose key name looks like a credential are withheld.
 
 One file, zero external requests — it works from a bucket, from an artifact, or
-straight off disk.
+straight off disk. Where scripts are off or refused, it shows the whole plan on
+one page with a note that says so; tabs, search, filters and review marks need the
+script.
 
 **A job summary** carrying the full diff. GitHub allows 1 MB there versus
 64 KB in a comment, so the detail survives even for large plans. If a plan is
@@ -236,8 +258,9 @@ cd infra
 tf-diff-viz --run --open
 ```
 
-That plans, renders and opens a self-contained HTML file. Nothing leaves your
-machine. Or render a plan you already have:
+That plans, renders and opens a self-contained HTML file. tf-diff-viz uploads
+nothing; terraform talks to your providers and state as it always does. Or render
+a plan you already have:
 
 ```bash
 tf-diff-viz tfplan --open
@@ -292,10 +315,13 @@ jobs:
     # ... download artifacts, then run tf-diff-viz/aggregate
 ```
 
-The full workflow is in [`examples/matrix.yml`](examples/matrix.yml). A
+The full workflow is in [`examples/matrix.yml`](examples/matrix.yml). To sign in
+to a cloud through OIDC, as it does, the plan job needs `id-token: write`. A
 workspace that was selected but never reported — because its job failed — is
 called out in the comment and fails the summary check, so a red matrix leg
-cannot disappear.
+cannot disappear. That takes `expected-workspaces` on the aggregate step: pass it
+the `workspaces` output of `discover` as it is, a JSON array
+([both forms](docs/configuration.md#expected-workspaces)).
 
 ## Hosting the report
 
@@ -310,9 +336,20 @@ publish it however you like:
 | Private S3 | cents | AWS sign-in, or a link that expires |
 | GitHub Pages | free | **public, even for private repos** |
 
-[docs/hosting.md](docs/hosting.md) compares them. For R2 and S3 there are
-[Terraform templates](examples/hosting) to copy, and
-[workflows](examples/workflows) that publish to them.
+[docs/hosting.md](docs/hosting.md) compares them. For private storage, copy a
+Terraform template and a [workflow](examples/workflows) that publishes to it:
+
+| Template | What it sets up |
+| --- | --- |
+| [`r2-access`](examples/hosting/r2-access) | an R2 bucket on your hostname, behind Cloudflare Access |
+| [`s3-private`](examples/hosting/s3-private) | a private S3 bucket, with uploads through GitHub OIDC |
+| [`r2-access-history`](examples/hosting/r2-access-history) | `r2-access` with the History Worker in front |
+
+The [History Worker](cf-worker/README.md) is an optional add-on: a read-only
+Cloudflare Worker to browse past runs by pull request and workspace. Every report
+works without it, and you can add it later and keep the bucket.
+
+For hosting of your own, tell the aggregate action where its page will be:
 
 ```yaml
 - uses: Vydno/tf-diff-viz/aggregate@v1
@@ -342,7 +379,8 @@ and the
 - [Hosting](docs/hosting.md) — R2, S3, Pages, artifact-only
 - [Site layout](docs/site-layout.md) — the `site-dir` tree and its `run.json`
 - [Security](docs/security.md) — sensitive value handling, permissions, fork
-  pull requests, blocking merges
+  pull requests, blocking merges. To report a vulnerability, see
+  [SECURITY.md](SECURITY.md)
 - [Versions](docs/versioning.md) — what stays the same within `v1`, and the
   [changelog](CHANGELOG.md)
 - [`examples/`](examples) — runnable workflows, including the fork-safe
@@ -366,6 +404,8 @@ npm run build     # esbuild -> dist/, aggregate/dist/, discover/dist/, bin/, bro
 node scripts/preview.mjs   # render the fixtures to .preview/index.html
 npm run media     # screenshots and the demo clip, into media/ (docs/media.md)
 ```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says what a pull request needs.
 
 `dist/` is generated and committed, which is how JavaScript actions are
 distributed. CI rebuilds it on every pull request and fails if the committed

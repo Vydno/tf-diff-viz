@@ -54,7 +54,7 @@ export const CLIP = { webm: "demo.webm", mp4: "demo.mp4", poster: "demo-poster.p
 
 /** The screenshots the README shows, committed under `docs/images/` with the same names. */
 export const README_SHOTS: readonly Shot[] = [
-  { plan: "mixed", tab: "changes", skin: "github", mode: "light", size: "readme" },
+  ...SKIN_ORDER.map((skin): Shot => ({ plan: "mixed", tab: "changes", skin, mode: "light", size: "readme" })),
   { plan: "modules", tab: "providers", skin: "github", mode: "light", size: "readme" },
 ];
 
