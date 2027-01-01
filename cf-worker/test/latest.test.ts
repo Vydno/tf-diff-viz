@@ -108,6 +108,18 @@ describe("the newest report", () => {
   });
 });
 
+describe("a storage error", () => {
+  it.each(["list", "get", "head"] as const)("in %s answers 502, not that there is no report", async (call) => {
+    run(1);
+    Object.assign(bucket, { [call]: () => Promise.reject(new Error("internal detail")) });
+    const res = await send("/workspace/prod/latest");
+    expect(res.status).toBe(502);
+    expect(res.headers.get("Location")).toBeNull();
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.text()).not.toContain("internal detail");
+  });
+});
+
 describe("the address", () => {
   it("is not found for an unknown workspace, from its own index alone", async () => {
     run(1);

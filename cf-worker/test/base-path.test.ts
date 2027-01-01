@@ -115,7 +115,7 @@ describe("routing", () => {
   it("takes the prefix off by whole segments", () => {
     const site = Site.at("/live")!;
     expect(["/live/", "/live/pr", "/live/live/"].map((p) => site.pathOf(p))).toEqual(["/", "/pr", "/live/"]);
-    for (const path of ["/", "/live", "/livex", "/livex/pr", "/live-2/pr"]) expect(site.pathOf(path), path).toBeUndefined();
+    for (const path of ["/", "/live", "/livex", "/livex/pr", "/live-2/pr", "/x/live/"]) expect(site.pathOf(path), path).toBeUndefined();
   });
 
   it.each(["GET", "HEAD"])("redirects the bare prefix to its home page, query kept (%s)", async (method) => {
@@ -173,7 +173,8 @@ describe("addresses", () => {
 
   it("come from Site in the pages' source, so a new link has the prefix too", () => {
     for (const source of [viewsSource, htmlSource]) {
-      expect(source.match(/\b(?:href|src|action)="(?!\$\{|#)[^"]*"/g)).toBeNull();
+      // Quoted any other way, or not at all, an address would also escape addresses() above.
+      expect(source.match(/\b(?:href|src|action)=(?!"(?:\$\{|#)).*/g)).toBeNull();
       expect(source.match(/["'`]\/[\w$?"'`].*/g)).toBeNull();
       expect(source).not.toMatch(/\b(?:viewPath|rawPath|scopePath|STYLESHEET_PATH)\b/);
     }
