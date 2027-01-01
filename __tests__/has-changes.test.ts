@@ -25,6 +25,9 @@ const CASES = Object.entries(MEASURED).map(([name, { exitCode, plan }]) => ({ na
 
 /** terraform exits 2, and its plan reads as one with nothing to do but for `applyable`: a limit in docs/configuration.md. */
 const unexplained = (name: string, plan: Plan) => name.endsWith("destroy-data-only") && !("applyable" in plan);
+/** The other way round: terraform exits 0, and but for `applyable` its plan is the `-refresh-only` one, which exits 2. Also a limit there. */
+const ambiguous = (name: string, plan: Plan) => /^(opentofu: )?drift-of-the-last-resource$/.test(name) && !("applyable" in plan);
+const verdict = (name: string, plan: Plan, exitCode: number) => (exitCode === 2 && !unexplained(name, plan)) || ambiguous(name, plan);
 
 const plan = (name: string): Plan => structuredClone(MEASURED[name]!.plan);
 const report = (input: unknown, label = "dev") => parsePlan(input, { label });
@@ -52,7 +55,7 @@ const texts = (run: AggregateReport) => {
 describe("has-changes", () => {
   it.each(CASES)("is terraform's exit code for $name", ({ name, plan, exitCode }) => {
     const ws = report(plan);
-    const expected = exitCode === 2 && !unexplained(name, plan);
+    const expected = verdict(name, plan, exitCode);
     expect(ws.hasChanges).toBe(expected);
     expect(reread(ws)).toMatchObject({ hasChanges: expected });
     expect(reread(ws).other).toEqual(ws.other);
@@ -60,7 +63,7 @@ describe("has-changes", () => {
 
   it.each(CASES.filter(({ name }) => !name.startsWith("terraform 1.8")))("is the same without `applyable` for $name", ({ name, plan, exitCode }) => {
     const { applyable: _, ...older } = plan;
-    expect(report(older).hasChanges).toBe(exitCode === 2 && !unexplained(name, older));
+    expect(report(older).hasChanges).toBe(verdict(name, older, exitCode));
   });
 
   it("takes terraform's word over what the plan holds", () => {
@@ -78,6 +81,20 @@ describe("has-changes", () => {
     const idle = { ...older, resource_drift: plan("refresh-only-drift")["resource_drift"] };
     expect(report(idle)).toMatchObject({ hasChanges: false });
     expect(report(idle).drift).toHaveLength(1);
+  });
+
+  it("cannot tell drift of the last resource from `-refresh-only` without `applyable`", () => {
+    const DRIFTED = "1 drifted resource to record in the state";
+    const { terraform_version: _, resource_drift: [drift], ...rest } = plan("opentofu: drift-of-the-last-resource") as Plan & { resource_drift: unknown[] };
+    const { terraform_version: __, resource_drift: [refreshed], ...refreshOnly } = plan("opentofu: refresh-only-drift") as Plan & { resource_drift: unknown[] };
+    expect({ ...rest, drift }).toEqual({ ...refreshOnly, drift: refreshed });
+    expect(workspaceSentence(report(plan("opentofu: drift-of-the-last-resource")))).toBe(DRIFTED);
+    // Only terraform's `false` says that there is nothing to record.
+    for (const applyable of [true, "false", 0, null]) {
+      const ws = report({ ...plan("drift-of-the-last-resource"), applyable });
+      expect(ws).toMatchObject({ hasChanges: true, other: { refreshed: 1 } });
+      expect(workspaceSentence(ws)).toBe(DRIFTED);
+    }
   });
 
   it("counts an import that gives no id", () => {
@@ -119,6 +136,7 @@ describe("what a plan without resource changes says", () => {
     ["action-invoke", "1 action to invoke", "No resource changes: 1 action to invoke."],
     ["refresh-only-drift", "1 drifted resource to record in the state", "No resource changes: 1 drifted resource to record in the state. See Drift (1)."],
     ["no-op", "no changes", "No changes. Infrastructure matches the configuration."],
+    ["drift-of-the-last-resource", "no changes", "No resource changes. See Drift (1)."],
   ];
 
   it.each(SENTENCES)("%s: %s", (name, sentence, empty) => {
@@ -135,6 +153,17 @@ describe("what a plan without resource changes says", () => {
       expect(html).toContain(`<div>${empty}</div>`);
       expect(renderCheckOutput(model).summary).toContain(`### ${sentence === "no changes" ? "✅" : "📝"} dev`);
     }
+  });
+
+  it("reads as an idle plan when terraform says that its drift is not to be recorded", () => {
+    const ws = report(plan("drift-of-the-last-resource"));
+    expect(ws).not.toHaveProperty("other");
+    expect(ws.drift).toHaveLength(1);
+    const idle = JSON.parse(JSON.stringify(plan("drift-of-a-removed-resource")).replaceAll("g.txt", "./f.txt")) as Plan;
+    expect(texts(aggregate(ws))).toEqual(texts(aggregate(report(idle))));
+    expect(renderHtml(aggregate(ws))).toContain('data-panel="drift"');
+    // Nor does it add to what another workspace does.
+    expect(planSentence(aggregate(ws, report(plan("refresh-only-drift"))))).toBe("1 drifted resource to record in the state");
   });
 
   it("names a change it cannot, rather than none", () => {
@@ -193,11 +222,14 @@ describe("what an errored plan says", () => {
   const NOTHING = "The plan errored; terraform listed no changes.";
   const IMPORT = { ...plan("import"), errored: true, applyable: false };
   const DRIFT = { ...plan("drift-of-a-removed-resource"), errored: true, applyable: false };
+  const LAST = "errored-drift-of-the-last-resource";
   const SAYS: [name: string, input: Plan, sentence: string, empty: string | undefined][] = [
     ["nothing listed", plan("errored-nothing-listed"), "plan errored", NOTHING],
     ["nothing listed, no resources", plan("errored-no-resources"), "plan errored", NOTHING],
     ["nothing listed, OpenTofu", plan("opentofu: errored-nothing-listed"), "plan errored", NOTHING],
     ["only drift", DRIFT, "plan errored", `${NOTHING} See Drift (1).`],
+    ["only drift, of the last resource", plan(LAST), "plan errored", `${NOTHING} See Drift (1).`],
+    ["only drift, of the last resource, OpenTofu", plan(`opentofu: ${LAST}`), "plan errored", `${NOTHING} See Drift (1).`],
     ["an import", IMPORT, "plan errored — 1 to import", "No resource changes: 1 to import."],
     ["an update", plan("errored-with-changes"), "plan errored — 1 to change", undefined],
   ];
@@ -292,11 +324,15 @@ const FAILS: [name: string, failOn: string[]][] = [
   ["destroy", ["destroy", "changes"]],
   ["errored-with-changes", ["error", "destroy", "changes"]],
   ["errored-nothing-listed", ["error", "destroy", "changes"]],
+  ["drift-of-the-last-resource", []],
+  ["opentofu: drift-of-the-last-resource", ["changes"]],
+  ["errored-drift-of-the-last-resource", ["error", "destroy", "changes"]],
+  ["opentofu: errored-drift-of-the-last-resource", ["error", "destroy", "changes"]],
 ];
 
 describe("the actions", () => {
   it.each(FAILS)("give %s the same has-changes, and fail it for %j", { timeout: 60_000 }, async (name, failing) => {
-    const expected = { "has-changes": String(MEASURED[name]!.exitCode === 2), summary: workspaceSentence(report(plan(name))) };
+    const expected = { "has-changes": String(verdict(name, plan(name), MEASURED[name]!.exitCode)), summary: workspaceSentence(report(plan(name))) };
     const cwd = mkdtempSync(join(tmpdir(), "tfdv-has-"));
     writeFileSync(join(cwd, "plan.json"), JSON.stringify(plan(name)));
     writeFileSync(join(cwd, "idle.json"), JSON.stringify(plan("no-op")));

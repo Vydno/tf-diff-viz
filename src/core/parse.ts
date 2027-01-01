@@ -298,10 +298,13 @@ function otherChanges(plan: RawPlan): OtherChanges {
   const imports = unchanged.filter((raw) => isPlainObject(raw.change?.importing)).length;
   const moves = unchanged.filter((raw) => raw.previous_address && raw.previous_address !== raw.address).length;
   const invocations = Array.isArray(plan.action_invocations) ? plan.action_invocations.length : 0;
-  // Applying a plan records drift by itself only when it is a `-refresh-only`
-  // one, which has no `resource_changes`. Any other plan with drift lists them.
+  // Drift is something to record only in a `-refresh-only` plan, which has no
+  // `resource_changes`. An ordinary plan has none either once the last resource
+  // is gone from the configuration; terraform 1.8 and later says that applying
+  // it does nothing, and for an older one and OpenTofu the two are the same.
+  const records = plan.resource_changes === undefined && plan.errored !== true && plan.applyable !== false;
   const refreshed =
-    plan.resource_changes === undefined && Array.isArray(plan.resource_drift)
+    records && Array.isArray(plan.resource_drift)
       ? plan.resource_drift.filter((raw) => classifyActions(raw.change?.actions).action !== "no-op").length
       : 0;
   return {

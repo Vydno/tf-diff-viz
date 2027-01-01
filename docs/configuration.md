@@ -90,12 +90,14 @@ it `true`:
 - a data source that is read during apply;
 - an action to invoke, and drift that a `-refresh-only` plan records in the state.
 
-Drift that the plan does nothing about and a failing `check` do not.
+Drift that the plan does nothing about and a failing `check` do not, with one
+exception for drift in the limits below.
 
 `fail-on: changes` fails the check when `has-changes` is `true` or the plan
 errored. Terraform reads a data source inside a `check` block during every apply,
-so a configuration with one always has changes, and `fail-on: changes` always
-fails there.
+so an ordinary plan of a configuration with one always has changes, and
+`fail-on: changes` always fails it. With `-refresh-only` that depends on the
+version of terraform, and `has-changes` follows its exit code there too.
 
 `summary`, the comment, the check run and the job summary name such a change when
 no resource changes, for example `1 to import, 2 outputs to change`. A change that
@@ -119,6 +121,13 @@ worked out from the list above. The limits:
   changes it lists.
 - **`plan -refresh-only` with an output change on terraform 1.8** gives `false`:
   terraform 1.8.5 exits 0 there, where the other versions tested exit 2.
+- **An ordinary plan when no managed resource is left**: the last ones were
+  removed from the configuration, and had already been deleted outside terraform.
+  Terraform prints "No changes" and exits 0. On OpenTofu and terraform before 1.8
+  the plan's JSON is the same as that of a `-refresh-only` plan, which exits 2,
+  apart from the timestamp. So `has-changes` is `true`, `fail-on: changes` fails,
+  and `summary` names the drift, as in `1 drifted resource to record in the state`.
+  From 1.8 on it is `false`, and `summary` is `no changes`.
 
 ## `tf-diff-viz/aggregate`
 
