@@ -258,7 +258,7 @@ hostname:
   leave the path in.
 - The keys in the bucket stay as they are. Links you build yourself need the path,
   as in `https://www.example.com/live/view/...`: `report-url` of the report action
-  and `workspace-url` of the aggregate action. The
+  and `workspace-url` of the aggregate action. The R2
   [example workflows](../examples/workflows) build both from the repository
   variable `PLANS_URL`, so there it is enough to set that to
   `https://www.example.com/live`.
