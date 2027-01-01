@@ -37,9 +37,10 @@ Every other path is a 404, and only `GET` and `HEAD` are answered. With
 ### A link to the newest report
 
 A link to a run page stops working when its report expires.
-`/workspace/<slug>/latest` works for as long as the workspace has a report: it
-answers with a 302 to the run page (`/view/...`) of the first run in the
-workspace's history. The redirect is `no-store`, so each visit looks again.
+`/workspace/<slug>/latest` works for as long as one of the workspace's newest 10
+index entries has a report: it answers with a 302 to the run page (`/view/...`)
+of the first run in the workspace's history. The redirect is `no-store`, so each
+visit looks again.
 
 It skips index entries that can't be read or whose report is gone, as the
 history does, but tries only the newest 10. It is a 404 when none of those has a
@@ -240,17 +241,37 @@ hostname:
 
 - `BASE_PATH` starts with `/` and has no trailing slash. Each segment is made of
   letters, digits, `.`, `_`, `~` and `-`, and is not `.` or `..`. Anything else
-  gives a 500.
+  gives a 500. Upper and lower case differ, here and in the routes: `/Live/` is
+  not in `/live`.
 - Every link, redirect and asset address of the worker is under the path.
   `/live` redirects to `/live/`, and a request outside the path, `/livex`
   included, is a 404.
+- Cloudflare matches a route against the whole URL, the query string included, and
+  a pattern can't have a query
+  ([Routes](https://developers.cloudflare.com/workers/configuration/routing/routes/#matching-behavior)).
+  So `/live?x=1` matches neither route above and goes to whatever else serves the
+  hostname. The worker never links to `/live` without the slash, so this is only
+  about links typed or built elsewhere. One route, `www.example.com/live*`, covers
+  them, but it also takes `/livex` and `/live-2/` away from the rest of the
+  hostname.
 - The worker takes the path off itself, so whatever forwards requests to it must
   leave the path in.
-- The keys in the bucket stay as they are. Links you build yourself, such as
-  `workspace-url`, need the path: `https://www.example.com/live/view/...`.
-- The Access application has to cover the path and everything below it.
+- The keys in the bucket stay as they are. Links you build yourself need the path,
+  as in `https://www.example.com/live/view/...`: `report-url` of the report action
+  and `workspace-url` of the aggregate action. The R2
+  [example workflows](../examples/workflows) build both from the repository
+  variable `PLANS_URL`, so there it is enough to set that to
+  `https://www.example.com/live`.
+- The Access application has to cover the path and everything below it. Give it the
+  path `live`, which covers both. `live/*` leaves out `/live` itself
+  ([Application paths](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/#match-multi-level-paths)).
 - Keep `REPORT_SANDBOX` at `strict`. With `same-origin`, a report's script runs as
   the whole hostname, so a hostile report also reaches whatever else is there.
+- `strict` protects the hostname from a report, not the reports from the hostname.
+  A script on any other page of `www.example.com` can fetch every report that its
+  visitor can open, and Access lets it, because the visitor is signed in. For
+  private plans, give the worker a hostname of its own, unless you trust every
+  script on the shared one with them.
 
 ## Review marks and the report frame
 
