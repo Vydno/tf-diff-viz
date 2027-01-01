@@ -53,7 +53,7 @@ Three actions, used together or separately:
 | `model-file` | Absolute path to its `tf-diff-viz.json`, which the aggregate action reads. |
 | `site-dir` | With `site-dir` only: that directory as an absolute path, links outside the workspace not resolved. |
 | `site-path` | With `site-dir` only: this workspace's prefix in the tree, `runs/<scope>/<sha>/<run>/<slug>/`. |
-| `summary` | A sentence such as `2 to add, 1 to destroy`, or `outputs only: 2` for a plan that changes no resource. |
+| `summary` | A sentence such as `2 to add, 1 to destroy`, or `outputs only: 2` for a plan that changes no resource. Starts with `plan errored` when `errored` is `true`; see [below](#has-changes). |
 | `create` | Number of resources to create. |
 | `update` | Number of resources to update in place. |
 | `delete` | Number of resources to destroy. |
@@ -61,7 +61,7 @@ Three actions, used together or separately:
 | `read` | Number of data sources to read. |
 | `total` | Number of resources to create, update, replace, destroy or forget. Nothing else is included; see [below](#has-changes). |
 | `destructive` | Number of resources to destroy or replace. |
-| `has-changes` | `true` exactly when `terraform plan -detailed-exitcode` would exit 2, also for a plan that changes only outputs; see [below](#has-changes). |
+| `has-changes` | `true` when `terraform plan -detailed-exitcode` would exit 2, also for a plan that changes only outputs; see [below](#has-changes) for the rule and its limits. |
 | `errored` | `true` when terraform reported an error while planning. |
 | `check-url` | URL of the check run. |
 
@@ -77,30 +77,48 @@ Three actions, used together or separately:
 
 ### `has-changes`
 
-`has-changes` is `true` exactly when `terraform plan -detailed-exitcode` would
-exit 2 for the plan, so an apply can be skipped when it is `false`. `fail-on:
-changes` follows the same rule. `total` and the other counts are of resources
-alone, so `has-changes` can be `true` with a `total` of `0`. These make it `true`:
+`has-changes` follows terraform's exit code, with the limits listed below: it is
+`true` when `terraform plan -detailed-exitcode` would exit 2 for the plan, so an
+apply can be skipped when it is `false`. `total` and the other counts are of
+resources alone, so `has-changes` can be `true` with a `total` of `0`. These make
+it `true`:
 
 - a resource to create, update, replace, destroy or forget (`removed` with
   `destroy = false`);
 - an output to add, change or remove, also when only its `sensitive` mark changes;
 - a resource to import or to move to a new address, with nothing else to change;
-- a data source that is read during apply. A `check` block with a data source of
-  its own always has one, so such a plan never comes out as `false`;
+- a data source that is read during apply;
 - an action to invoke, and drift that a `-refresh-only` plan records in the state.
 
-Drift that the plan does nothing about and a failing `check` do not. An errored
-plan gives `false` too, whatever it lists: terraform exits 1 and will not apply
-it. Look at `errored` for that.
+Drift that the plan does nothing about and a failing `check` do not.
+
+`fail-on: changes` fails the check when `has-changes` is `true` or the plan
+errored. Terraform reads a data source inside a `check` block during every apply,
+so a configuration with one always has changes, and `fail-on: changes` always
+fails there.
 
 `summary`, the comment, the check run and the job summary name such a change when
-no resource changes, for example `1 to import, 2 outputs to change`.
+no resource changes, for example `1 to import, 2 outputs to change`. A change that
+the plan does not explain is called `changes outside resources`.
+
+An errored plan gives `false`, whatever it lists: terraform exits 1 and will not
+apply it. `errored` is `true`, and `summary` is `plan errored`, followed by the
+changes that terraform listed, if any, as in `plan errored — 1 to change`. It
+never says `no changes`.
 
 Terraform 1.8 and later states the verdict in the plan (`applyable`), and the
 action takes it from there. For an older one and for OpenTofu, which do not, it is
-worked out from the list above. Before 1.6, terraform does not mark an errored
-plan either, so there `has-changes` and `errored` cannot tell one.
+worked out from the list above. The limits:
+
+- **`plan -destroy` with only data sources in the state** and no outputs:
+  terraform exits 2, although it prints "No changes". On OpenTofu and terraform
+  before 1.8 the plan's JSON is the same as that of a plan with nothing to do, so
+  `has-changes` is `false`. From 1.8 on it is `true`, as `changes outside resources`.
+- **An errored plan of terraform before 1.6** is not marked as errored in its
+  JSON, so `errored` is `false`, and `has-changes` and `summary` are those of the
+  changes it lists.
+- **`plan -refresh-only` with an output change on terraform 1.8** gives `false`:
+  terraform 1.8.5 exits 0 there, where the other versions tested exit 2.
 
 ## `tf-diff-viz/aggregate`
 
@@ -128,7 +146,7 @@ plan either, so there `has-changes` and `errored` cannot tell one.
 | Output | Description |
 | --- | --- |
 | `workspaces` | Number of reports merged. |
-| `summary` | A sentence such as `2 to add, 1 to destroy`, or `outputs only: 2` when no workspace changes a resource. |
+| `summary` | A sentence such as `2 to add, 1 to destroy`, or `outputs only: 2` when no workspace changes a resource. Starts with `plan errored` when a plan errored. |
 | `create` | Resources to create, over all workspaces. |
 | `update` | Resources to update in place, over all workspaces. |
 | `delete` | Resources to destroy, over all workspaces. |

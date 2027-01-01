@@ -30,13 +30,17 @@ these entries to its version.
   the plan's directory relative to the one the CLI runs in, or not at all. They
   held its absolute path before, and still do, without the first slash, when the
   CLI runs in `/`.
-- **`has-changes` follows terraform's exit code** (#61): it is `true` exactly when
+- **`has-changes` follows terraform's exit code** (#61), with the limits that
+  `docs/configuration.md` lists: it is `true` when
   `terraform plan -detailed-exitcode` exits 2, and so is what `fail-on: changes`
   fails on. Plans that only change outputs, import, move, read a data source
   during apply, invoke an action or record drift (`-refresh-only`) gave `false`
   and `no changes`; the summary, comment, check run and report now say what they
   do. An errored plan gives `false`. `total` and the other counts are still of
   resources alone, and `fail-on: destroy` is unchanged.
+- **Errored plans say so** (#61): `summary`, the comment, the job summary, the
+  check run, the log, the report and the CLI say `plan errored`, with the changes
+  that terraform listed, if any. They said `no changes` when it listed none.
 - **Plans without resources** (#61): a plan with only outputs, or a
   `-refresh-only` one, is read. It was refused for having no `resource_changes`.
 

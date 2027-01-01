@@ -314,7 +314,8 @@ function otherChanges(plan: RawPlan): OtherChanges {
 
 /**
  * Whether `terraform plan -detailed-exitcode` exits 2 for this plan, checked
- * against real ones in `fixtures/exit-codes.json`. Terraform 1.8 and later
+ * against real ones in `fixtures/exit-codes.json`; docs/configuration.md has
+ * the limits. Terraform 1.8 and later
  * decides the exit code by what the plan states as `applyable`; for an older
  * one and for OpenTofu, by what the plan holds. An errored plan exits 1.
  */

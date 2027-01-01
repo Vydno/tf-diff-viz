@@ -23,6 +23,9 @@ type Plan = Record<string, unknown> & { resource_changes?: { change: { actions: 
 const MEASURED = JSON.parse(readFileSync(join(ROOT, "fixtures", "exit-codes.json"), "utf8")) as Record<string, { exitCode: number; plan: Plan }>;
 const CASES = Object.entries(MEASURED).map(([name, { exitCode, plan }]) => ({ name, exitCode, plan }));
 
+/** terraform exits 2, and its plan reads as one with nothing to do but for `applyable`: a limit in docs/configuration.md. */
+const unexplained = (name: string, plan: Plan) => name.endsWith("destroy-data-only") && !("applyable" in plan);
+
 const plan = (name: string): Plan => structuredClone(MEASURED[name]!.plan);
 const report = (input: unknown, label = "dev") => parsePlan(input, { label });
 const reread = (ws: WorkspaceReport) => sanitizeWorkspaceReport(JSON.parse(JSON.stringify(ws)));
@@ -47,22 +50,27 @@ const texts = (run: AggregateReport) => {
 };
 
 describe("has-changes", () => {
-  it.each(CASES)("is terraform's exit code for $name", ({ plan, exitCode }) => {
+  it.each(CASES)("is terraform's exit code for $name", ({ name, plan, exitCode }) => {
     const ws = report(plan);
-    expect(ws.hasChanges).toBe(exitCode === 2);
-    expect(reread(ws)).toMatchObject({ hasChanges: exitCode === 2 });
+    const expected = exitCode === 2 && !unexplained(name, plan);
+    expect(ws.hasChanges).toBe(expected);
+    expect(reread(ws)).toMatchObject({ hasChanges: expected });
     expect(reread(ws).other).toEqual(ws.other);
   });
 
-  it.each(CASES.filter(({ name }) => !name.startsWith("terraform 1.8")))("is the same without `applyable` for $name", ({ plan, exitCode }) => {
+  it.each(CASES.filter(({ name }) => !name.startsWith("terraform 1.8")))("is the same without `applyable` for $name", ({ name, plan, exitCode }) => {
     const { applyable: _, ...older } = plan;
-    expect(report(older).hasChanges).toBe(exitCode === 2);
+    expect(report(older).hasChanges).toBe(exitCode === 2 && !unexplained(name, older));
   });
 
   it("takes terraform's word over what the plan holds", () => {
     expect(report({ ...plan("no-op"), applyable: true }).hasChanges).toBe(true);
     expect(report({ ...plan("outputs"), applyable: false }).hasChanges).toBe(false);
-    expect(report({ ...plan("outputs"), applyable: "no" }).hasChanges).toBe(true);
+    // Anything but a boolean is no word of terraform's.
+    for (const applyable of ["true", "false", 1, null]) {
+      expect(report({ ...plan("no-op"), applyable }).hasChanges).toBe(false);
+      expect(report({ ...plan("outputs"), applyable }).hasChanges).toBe(true);
+    }
   });
 
   it("is not set by drift that a plan only reports", () => {
@@ -96,6 +104,7 @@ describe("has-changes", () => {
   it("still refuses what is not a plan", () => {
     expect(() => report({ format_version: "1.2" })).toThrow(/no `resource_changes`/);
     expect(() => report({ planned_values: {}, resource_changes: {} })).toThrow(/no `resource_changes`/);
+    for (const planned_values of ["x", 1, [], null, true]) expect(() => report({ planned_values })).toThrow(/no `resource_changes`/);
     expect(() => report({ values: {} })).toThrow(/terraform state/);
   });
 });
@@ -180,6 +189,58 @@ describe("what a plan without resource changes says", () => {
   });
 });
 
+describe("what an errored plan says", () => {
+  const NOTHING = "The plan errored; terraform listed no changes.";
+  const IMPORT = { ...plan("import"), errored: true, applyable: false };
+  const DRIFT = { ...plan("drift-of-a-removed-resource"), errored: true, applyable: false };
+  const SAYS: [name: string, input: Plan, sentence: string, empty: string | undefined][] = [
+    ["nothing listed", plan("errored-nothing-listed"), "plan errored", NOTHING],
+    ["nothing listed, no resources", plan("errored-no-resources"), "plan errored", NOTHING],
+    ["nothing listed, OpenTofu", plan("opentofu: errored-nothing-listed"), "plan errored", NOTHING],
+    ["only drift", DRIFT, "plan errored", `${NOTHING} See Drift (1).`],
+    ["an import", IMPORT, "plan errored — 1 to import", "No resource changes: 1 to import."],
+    ["an update", plan("errored-with-changes"), "plan errored — 1 to change", undefined],
+  ];
+
+  it.each(SAYS)("%s", (_, input, sentence, empty) => {
+    for (const model of [report(input), reread(report(input))]) {
+      expect(workspaceSentence(model)).toBe(sentence);
+      const run = aggregate(model);
+      const html = renderHtml(run);
+      for (const [where, text] of Object.entries({ ...texts(run), html })) {
+        expect(text, where).not.toMatch(/(?<!listed )\bno changes\b|Infrastructure matches/i);
+      }
+      for (const text of [renderComment(run).body, renderJobSummary(run), renderCheckSummary(run).body, renderCheckOutput(model).summary]) {
+        expect(text).toContain(`**${sentence}.**`);
+      }
+      expect(renderCheckOutput(model).title).toBe(sentence.replace("plan", "Plan"));
+      // Where the diff would be.
+      for (const text of [renderComment(run).body, renderCheckOutput(model).text]) {
+        expect(text.includes(`_${NOTHING}_`)).toBe(sentence === "plan errored");
+        expect(text.includes("_No resource changes._")).toBe(sentence === "plan errored — 1 to import");
+      }
+      if (empty !== undefined) expect(html).toContain(`<div class="empty"><div>${empty}</div></div>`);
+      else expect(html).not.toContain(`<div class="empty"><div>`);
+    }
+  });
+
+  it("shows among other workspaces", () => {
+    const run = aggregate(...["no-op", "errored-nothing-listed", "errored-with-changes", "create"].map((name) => report(plan(name), name)));
+    expect(planSentence(run)).toBe("plan errored — 1 to add, 1 to change");
+    const { body } = renderComment(run);
+    for (const row of ["| ✅ | no-op | 0 | 0 | 0 | 0 |", "| ❌ | errored-nothing-listed — plan errored | 0 | 0 | 0 | 0 |", "| ❌ | errored-with-changes | 0 | 1 | 0 | 0 |"]) {
+      expect(body).toContain(`\n${row}\n`);
+    }
+    expect(body).toContain("❌ <b>errored-nothing-listed</b> — plan errored</summary>");
+    const html = renderHtml(run);
+    for (const option of ["no-op — no changes", "errored-nothing-listed — plan errored", "errored-with-changes — plan errored — 1 to change", "create — 1 to add"]) {
+      expect(html).toContain(`>${option}</option>`);
+    }
+    // The one that is done says so as before.
+    expect(html).toContain(`<div class="empty"><div class="big">✓</div><div>No changes. Infrastructure matches the configuration.</div></div>`);
+  });
+});
+
 interface Posted {
   body?: string;
   conclusion?: string;
@@ -230,6 +291,7 @@ const FAILS: [name: string, failOn: string[]][] = [
   ["no-op", []],
   ["destroy", ["destroy", "changes"]],
   ["errored-with-changes", ["error", "destroy", "changes"]],
+  ["errored-nothing-listed", ["error", "destroy", "changes"]],
 ];
 
 describe("the actions", () => {
@@ -248,7 +310,7 @@ describe("the actions", () => {
       for (const run of [one, all]) {
         expect(run.outputs).toMatchObject(expected);
         expect({ failOn, conclusion: run.check?.conclusion, status: run.status }).toEqual({ failOn, conclusion, status: conclusion === "failure" ? 1 : 0 });
-        expect(run.check!.output!.title).toContain(expected.summary);
+        expect(run.check!.output!.title).toBe(expected.summary.replace("plan errored", "Plan errored"));
         expect(run.check!.output!.summary).toContain(`**${expected.summary}.**`);
         expect(run.summary).toContain(`**${expected.summary}.**`);
         expect(run.stdout).toContain(`: ${expected.summary}.`);
@@ -261,10 +323,21 @@ describe("the actions", () => {
   });
 });
 
+it("the aggregate's check says so when a workspace did not report", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "tfdv-has-"));
+  writeFileSync(join(cwd, "idle.json"), JSON.stringify(plan("no-op")));
+  await runAction("dist/index.mjs", { plan: "idle.json", label: "idle", check: "false", "out-dir": "reports/idle" }, cwd);
+  const run = await runAction("aggregate/dist/index.mjs", { "reports-dir": "reports", "out-dir": "all", "expected-workspaces": "idle,lost" }, cwd);
+  expect(run.check!.output!.title).toMatch(/^Plan errored/);
+  expect(run.outputs["summary"]).toBe("no changes");
+});
+
 it("the CLI says what such a plan changes", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "tfdv-has-"));
-  for (const name of ["outputs", "import"]) writeFileSync(join(cwd, `${name}.json`), JSON.stringify(plan(name)));
-  const stdout = await new Promise<string>((done) => execFile(process.execPath, [join(ROOT, "bin/tf-diff-viz.mjs"), "one=outputs.json", "two=import.json"], { cwd }, (_, out) => done(out)));
+  for (const name of ["outputs", "import", "errored-nothing-listed", "errored-with-changes"]) writeFileSync(join(cwd, `${name}.json`), JSON.stringify(plan(name)));
+  const stdout = await new Promise<string>((done) => execFile(process.execPath, [join(ROOT, "bin/tf-diff-viz.mjs"), "one=outputs.json", "two=import.json", "three=errored-nothing-listed.json", "four=errored-with-changes.json"], { cwd }, (_, out) => done(out)));
   expect(stdout).toMatch(/one +outputs only: 3\n/);
   expect(stdout).toMatch(/two +1 to import\n/);
+  expect(stdout).toMatch(/three +plan errored\n/);
+  expect(stdout).toMatch(/four +plan errored — 1 to change\n/);
 });

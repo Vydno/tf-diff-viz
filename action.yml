@@ -172,7 +172,7 @@ outputs:
   site-path:
     description: "This workspace's prefix in the `site-dir` tree, `runs/<scope>/<sha>/<run>/<slug>/`, when `site-dir` is set."
   summary:
-    description: "Sentence such as `2 to add, 1 to destroy`, or `outputs only: 2` for a plan that changes no resource."
+    description: "Sentence such as `2 to add, 1 to destroy`, or `outputs only: 2` for a plan that changes no resource. Starts with `plan errored` when `errored` is `true`."
   create:
     description: "Number of resources to be created."
   update:
@@ -188,7 +188,7 @@ outputs:
   destructive:
     description: "Number of resources to be destroyed or replaced."
   has-changes:
-    description: "`true` exactly when `terraform plan -detailed-exitcode` would exit 2, also for a plan that changes only outputs."
+    description: "`true` when `terraform plan -detailed-exitcode` would exit 2, also for a plan that changes only outputs. docs/configuration.md lists the limits."
   errored:
     description: "`true` when terraform reported an error while planning."
   check-url:

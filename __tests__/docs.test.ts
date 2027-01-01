@@ -241,14 +241,16 @@ function links(text: string): string[] {
 
 /**
  * The references, `[x][ref]` or `[ref][]`, that no `[ref]: link` line defines.
- * A bracket right after a word or another bracket is an index, as in `a[0][1]`.
+ * Numbers and quoted names right after a word or another bracket are indexes, as
+ * in `a[0][1]`. Any other name there is a reference, so `a[i][j]` belongs in code.
  */
 function undefinedReferences(text: string): string[] {
   const prose = withoutCode(text).replace(/(?<!`)(`+)(?!`)((?:(?!\n\n).)*?[^`])\1(?!`)/gs, "code");
   const label = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
   const defined = new Set([...prose.matchAll(/^ {0,3}\[([^\]]+)\]:/gm)].map((match) => label(match[1]!)));
+  const isIndex = (name: string) => /^(\d+|"[^"]*"|'[^']*')$/.test(name);
   return [...prose.matchAll(/(?:(^|.)\[([^[\]]*))?\]\[([^[\]]*)\]/gms)]
-    .filter(([, before = ""]) => !/[\w\])]/.test(before))
+    .filter(([, before = "", shown = "", name = ""]) => !(/[\w\])]/.test(before) && isIndex(shown) && isIndex(name)))
     .map(([, , shown = "", name = ""]) => label(name || shown))
     .filter((name) => !defined.has(name))
     .map((name) => `[${name}]`);
@@ -281,6 +283,7 @@ describe("links between files", () => {
     const bad = '[1](#same-2) [2](#not-a-heading) [3](docs/none.md) [`x`](docs/cli.md#none) [5](../outside.md) <img src="docs/images/none.png"> [x][none] [`y`][gone] [nowhere][]';
     expect(broken("README.md", `${text}\n${bad}\n`)).toEqual(["#same-2", "#not-a-heading", "docs/none.md", "docs/cli.md#none", "../outside.md", "docs/images/none.png", "[none]", "[gone]", "[nowhere]"]);
     expect(broken("README.md", "[a][none]\n[b][gone] ([c][lost]) [![d](LICENSE)][away]")).toEqual(["[none]", "[gone]", "[lost]", "[away]"]);
+    expect(broken("README.md", "the[page][nowhere] the[page][1] a[x][] [a](LICENSE)[b][after]")).toEqual(["[nowhere]", "[1]", "[x]", "[after]"]);
   });
 
   it("are absolute in the changelog, which is published as release notes", () => {

@@ -25,7 +25,7 @@ import { moduleCount, modulesPageBudget, renderModulesPanels } from "./modules";
 import { type Budget, pageBudget } from "./longvalue";
 import { type OutputEntry, type OutputsBudget, layoutOutputs, outputsPageBudget, renderOutputsPanel } from "./outputs";
 import { INLINE_VALUE_BUDGET, SENSITIVE_MARK, attrLine, renderAddress, renderAttrRow, renderChips, sr } from "./rows";
-import { otherParts, workspaceSentence } from "./markdown";
+import { ERRORED_WITHOUT_CHANGES, otherParts, workspaceChanges, workspaceSentence } from "./markdown";
 import { CLIENT_SCRIPT, CLIENT_SCRIPT_MODULES } from "./client";
 import {
   TALLY_ACTIONS,
@@ -495,13 +495,19 @@ function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout, page: 
     )
       .filter(([, n]) => n > 0)
       .map(([tab, n]) => `${SECTION_LABELS[tab]} (${n})`);
+    const see = elsewhere.length > 0 ? ` See ${listText(elsewhere)}.` : "";
+    const changes = workspaceChanges(ws);
     const message =
-      elsewhere.length > 0 || ws.other
-        ? `No resource changes${ws.other ? `: ${workspaceSentence(ws)}` : ""}.${elsewhere.length > 0 ? ` See ${listText(elsewhere)}.` : ""}`
-        : ws.hasChanges
-          ? "No resource changes, but applying this plan changes something that this report does not list."
-          : "No changes. Infrastructure matches the configuration.";
-    return `<div class="empty"><div class="big">✓</div><div>${e(message)}</div></div>`;
+      ws.errored && changes === undefined
+        ? `${ERRORED_WITHOUT_CHANGES}${see}`
+        : elsewhere.length > 0 || ws.other
+          ? `No resource changes${ws.other ? `: ${changes}` : ""}.${see}`
+          : ws.hasChanges
+            ? "No resource changes, but applying this plan changes something that this report does not list."
+            : "No changes. Infrastructure matches the configuration.";
+    // A plan that errored is not done, whatever it lists.
+    const tick = ws.errored ? "" : `<div class="big">✓</div>`;
+    return `<div class="empty">${tick}<div>${e(message)}</div></div>`;
   }
   return (
     renderToolbar(layout.repeat.patterns.length > 0) +

@@ -8,6 +8,7 @@ import { renderHtml } from "../core/render/html";
 import { parseSkin } from "../core/render/skins";
 import {
   DEFAULT_MARKER,
+  checkTitle,
   planSentence,
   renderCheckSummary,
   renderComment,
@@ -265,9 +266,9 @@ async function run(): Promise<void> {
   }
 
   if (booleanInput("check", true) && token) {
-    const checkTitle = errored
-      ? `Plan errored — ${planSentence(report)}`
-      : planSentence(report);
+    const sentence = planSentence(report);
+    // Without an errored plan, `errored` is a workspace that did not report.
+    const runTitle = errored && !planErrored ? `Plan errored — ${sentence}` : checkTitle(sentence);
 
     const result = await upsertCheckRun({
       octokit: createClient(token),
@@ -276,7 +277,7 @@ async function run(): Promise<void> {
       headSha: runContext.headSha,
       name: stringInput("check-name", "terraform plan"),
       conclusion: decision.conclusion,
-      title: checkTitle,
+      title: runTitle,
       summary: renderCheckSummary(report, markdownOptions).body,
       detailsUrl: baseUrl ? `${baseUrl}/index.html` : runContext.runUrl || "",
     });

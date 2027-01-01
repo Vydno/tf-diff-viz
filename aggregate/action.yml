@@ -110,7 +110,7 @@ outputs:
   workspaces:
     description: "Number of workspace reports that were merged."
   summary:
-    description: "Sentence such as `2 to add, 1 to destroy`, or `outputs only: 2` when no workspace changes a resource."
+    description: "Sentence such as `2 to add, 1 to destroy`, or `outputs only: 2` when no workspace changes a resource. Starts with `plan errored` when a plan errored."
   create:
     description: "Total number of resources to be created."
   update:
@@ -124,7 +124,7 @@ outputs:
   destructive:
     description: "Total number of resources to be destroyed or replaced."
   has-changes:
-    description: "`true` when `terraform plan -detailed-exitcode` would exit 2 for any workspace, also for one that changes only outputs."
+    description: "`true` when `terraform plan -detailed-exitcode` would exit 2 for any workspace, also for one that changes only outputs. docs/configuration.md lists the limits."
   missing:
     description: >-
       Comma separated names from `expected-workspaces` that never reported. A
