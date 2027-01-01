@@ -11,6 +11,9 @@ request is merged.
 
 - **History Worker** (#17): an optional, read-only Cloudflare Worker that browses
   the reports in an R2 bucket by run, pull request and workspace.
+- **Binary plans with `working-directory`** (#51): `plan` is relative to the
+  step's directory, as documented. Terraform looked for it below
+  `working-directory`, so the documented workflows failed.
 - **Screenshots and a demo clip** (#35): every tab of the example plans in each
   theme, light and dark, attached to each release.
 - **Workspace names with a comma** (#53): `expected-workspaces` also takes a JSON

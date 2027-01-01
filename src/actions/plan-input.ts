@@ -1,7 +1,7 @@
 import * as core from "../gh/core";
 import { run } from "../gh/exec";
 import { readFile } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 
 /**
  * Load a terraform plan.
@@ -48,15 +48,21 @@ async function convertWithTerraform(
 ): Promise<unknown> {
   const bin = options.terraformBin || "terraform";
 
-  const { code, stdout, stderr } = await run(bin, ["show", "-json", planPath], {
+  // `planPath` is relative to the step's directory, where the file was read,
+  // while terraform runs in the root, so it needs the absolute path.
+  const absolutePath = resolve(planPath);
+
+  const { code, stdout, stderr } = await run(bin, ["show", "-json", absolutePath], {
     cwd: options.workingDirectory || process.cwd(),
   });
 
   if (code !== 0) {
+    // Terraform's message names the path it was given; say it as the input did.
+    const detail = stderr.replaceAll(absolutePath, () => planPath).trim();
     throw new Error(
       `\`${bin} show -json ${planPath}\` exited with ${code}. ` +
         "The working directory must be initialised with the same backend and providers " +
-        `that produced the plan.\n${stderr.trim()}`,
+        `that produced the plan.\n${detail}`,
     );
   }
 

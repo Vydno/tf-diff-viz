@@ -14,7 +14,7 @@ Three actions, used together or separately:
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `plan` | *required* | Path to a plan. Accepts `terraform show -json` output, or a binary plan file, which is converted by calling terraform. |
+| `plan` | *required* | Path to a plan, relative to the step's directory (the workspace root), not to `working-directory`. Accepts `terraform show -json` output, or a binary plan file, which is converted by calling terraform. |
 | `label` | `workspace`, then `working-directory` | Display name in reports, checks and comments. |
 | `slug` | derived from `label` | Filename and anchor safe id. |
 | `working-directory` | | Terraform root, recorded in the report and used when calling terraform. |
