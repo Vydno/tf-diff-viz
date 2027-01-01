@@ -95,9 +95,10 @@ exception for drift in the limits below.
 
 `fail-on: changes` fails the check when `has-changes` is `true` or the plan
 errored. Terraform reads a data source inside a `check` block during every apply,
-so an ordinary plan of a configuration with one always has changes, and
-`fail-on: changes` always fails it. With `-refresh-only` that depends on the
-version of terraform, and `has-changes` follows its exit code there too.
+so an ordinary plan of a configuration with one has changes, and
+`fail-on: changes` fails it, unless `-target` leaves the check out of the plan.
+With `-refresh-only`, whether there are changes depends on the version of
+terraform, and `has-changes` follows its exit code there too.
 
 `summary`, the comment, the check run and the job summary name such a change when
 no resource changes, for example `1 to import, 2 outputs to change`. A change that
@@ -121,13 +122,17 @@ worked out from the list above. The limits:
   changes it lists.
 - **`plan -refresh-only` with an output change on terraform 1.8** gives `false`:
   terraform 1.8.5 exits 0 there, where the other versions tested exit 2.
-- **An ordinary plan when no managed resource is left**: the last ones were
-  removed from the configuration, and had already been deleted outside terraform.
-  Terraform prints "No changes" and exits 0. On OpenTofu and terraform before 1.8
-  the plan's JSON is the same as that of a `-refresh-only` plan, which exits 2,
-  apart from the timestamp. So `has-changes` is `true`, `fail-on: changes` fails,
-  and `summary` names the drift, as in `1 drifted resource to record in the state`.
-  From 1.8 on it is `false`, and `summary` is `no changes`.
+- **An ordinary plan that holds only drift, and no `resource_changes`**: it
+  covers no managed resource any more. The last ones had already been deleted
+  outside terraform, and the configuration no longer creates them: they were
+  removed from it, for example, or have `count = 0` or an empty `for_each`.
+  Others can be left, when `-target` (or `-exclude` on OpenTofu) keeps them out
+  of the plan. Terraform prints "No changes" and exits 0. On OpenTofu and
+  terraform before 1.8 the plan's JSON is the same as that of a `-refresh-only`
+  plan, which exits 2, apart from the timestamp. So `has-changes` is `true`,
+  `fail-on: changes` fails, and `summary` names the drift, as in
+  `1 drifted resource to record in the state`. From 1.8 on it is `false`, and
+  `summary` is `no changes`.
 
 ## `tf-diff-viz/aggregate`
 
