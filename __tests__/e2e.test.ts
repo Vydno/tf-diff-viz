@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, existsSync, mkdirSync, copyFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, realpathSync, existsSync, mkdirSync, copyFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -201,6 +201,77 @@ describe("bundled actions", () => {
       const missing = runAction(REPORT_BUNDLE, { plan: "nope.json", check: "false" });
       expect(missing.status).toBe(1);
       expect(missing.stdout).toContain("Plan file not found");
+    });
+
+    describe("given a binary plan", () => {
+      /**
+       * A repository with `infra/tfplan`, and a stand-in for terraform that opens
+       * the plan from the directory it runs in, as terraform does, and prints the
+       * fixture. It logs that directory and its arguments.
+       */
+      const repository = () => {
+        const workdir = realpathSync(mkdtempSync(join(tmpdir(), "tfdv-bin-")));
+        mkdirSync(join(workdir, "infra"));
+        writeFileSync(join(workdir, "infra", "tfplan"), "PK\u0003\u0004stub");
+        const terraform = join(workdir, "fake-terraform");
+        writeFileSync(
+          terraform,
+          [
+            "#!/bin/sh",
+            `{ pwd; printf '%s\\n' "$@"; } > '${join(workdir, "calls.txt")}'`,
+            'if [ ! -f "$3" ]; then',
+            '  echo "Error loading statefile: open $3: no such file or directory" >&2',
+            "  exit 1",
+            "fi",
+            'if grep -q broken "$3"; then',
+            '  echo "Error: $3 is not a plan of this root" >&2',
+            "  exit 1",
+            "fi",
+            `cat '${join(ROOT, "fixtures", "plan-mixed.json")}'`,
+          ].join("\n"),
+        );
+        chmodSync(terraform, 0o755);
+        const report = (inputs: Record<string, string>) =>
+          runAction(REPORT_BUNDLE, { "terraform-bin": terraform, check: "false", "out-dir": "out", ...inputs }, workdir);
+        const calls = () => readFileSync(join(workdir, "calls.txt"), "utf8").trimEnd().split("\n");
+        return { workdir, report, calls };
+      };
+
+      it("finds a plan relative to the step's directory and runs terraform in working-directory", () => {
+        const { workdir, report, calls } = repository();
+        const result = report({ plan: "infra/tfplan", "working-directory": "infra" });
+        expect(result.stdout).not.toContain("::error");
+        expect(result.status).toBe(0);
+        expect(result.outputs["create"]).toBe("2");
+        expect(calls()).toEqual([join(workdir, "infra"), "show", "-json", join(workdir, "infra", "tfplan")]);
+        for (const name of ["index.html", "tf-diff-viz.json"]) {
+          expect(readFileSync(join(workdir, "out", name), "utf8")).not.toContain(workdir);
+        }
+        expect(result.summary).not.toContain(workdir);
+      });
+
+      it("takes an absolute plan path as it is", () => {
+        const { workdir, report, calls } = repository();
+        const plan = join(workdir, "infra", "tfplan");
+        expect(report({ plan, "working-directory": "infra" }).status).toBe(0);
+        expect(calls()).toEqual([join(workdir, "infra"), "show", "-json", plan]);
+      });
+
+      it("runs terraform in the step's directory without working-directory", () => {
+        const { workdir, report, calls } = repository();
+        expect(report({ plan: "infra/tfplan" }).status).toBe(0);
+        expect(calls()).toEqual([workdir, "show", "-json", join(workdir, "infra", "tfplan")]);
+      });
+
+      it("names the plan in an error as the input did, not by the runner's path", () => {
+        const { workdir, report } = repository();
+        writeFileSync(join(workdir, "infra", "tfplan"), "PK\u0003\u0004broken");
+        const result = report({ plan: "infra/tfplan", "working-directory": "infra" });
+        expect(result.status).toBe(1);
+        expect(result.stdout).toContain("show -json infra/tfplan` exited with 1");
+        expect(result.stdout).toContain("Error: infra/tfplan is not a plan of this root");
+        expect(result.stdout).not.toContain(join(workdir, "infra"));
+      });
     });
 
     it("adds a Modules tab from modules-json, compared with base-modules-json", () => {
