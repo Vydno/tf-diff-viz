@@ -24,6 +24,8 @@ request is merged.
   repository root (`dir: .`, `./` or `/`) needs a `name`.
 - **Storage templates** (#23): Terraform for a private bucket to keep reports in,
   on Cloudflare R2 behind Access or on S3, with example workflows.
+- **Reports without scripts** (#39): with scripts off, or refused by a policy, a
+  report shows the whole plan and a note. It showed an empty page before.
 - **No local paths in CLI reports** (#38): the report and the `--json` model name
   the plan's directory relative to the one the CLI runs in, or not at all. They
   held its absolute path before.

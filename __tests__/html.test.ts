@@ -362,6 +362,76 @@ function panelOf(html: string, tab: string): string {
   return html.slice(start, next === -1 ? html.length : next);
 }
 
+describe("a page whose script does not run", () => {
+  const html = renderHtml(aggregate([mixed(), parsePlan(fixture("plan-no-changes.json"), { label: "dev" })]));
+  const UNSCRIPTED = ":root:not(.dv-on):has(> body > .past-script)";
+
+  it("holds every workspace and panel unhidden, so not even a refused stylesheet can blank it", () => {
+    const containers = html.match(/<(?:section class="ws"|div class="tabpanel)[^>]*>/g) ?? [];
+    expect(containers.length).toBeGreaterThan(6);
+    for (const tag of containers) expect(tag).not.toMatch(/\shidden/);
+  });
+
+  it("says so once, at the top of the main area", () => {
+    expect(html).toMatch(/<main id="main" tabindex="-1"><p class="banner ns"><strong>This page's script did not run\.<\/strong>/);
+    expect(html.match(/script did not run/g)).toHaveLength(1);
+  });
+
+  it("names each section that has no heading of its own, with its tab's label and count", () => {
+    const section = html.split('<section class="ws"')[1] ?? "";
+    const heads = [...section.matchAll(/<h2 class="ns ns-h">([^<]*)<\/h2><div class="tabpanel[^>]* data-panel="([^"]+)"/g)].map((m) => [m[2], m[1]]);
+    expect(heads).toEqual([
+      ["changes", `Changes (${totalChanges(mixed().counts)})`],
+      ["outputs", `Outputs (${mixed().outputs.length})`],
+      ["providers", `Providers (${mixed().providers.length})`],
+    ]);
+    for (const tab of ["drift", "data-reads"]) expect(panelOf(html, tab)).toContain("<section class=\"block\"><h2>");
+  });
+
+  it("is told apart by the element right after the script", () => {
+    expect(html.endsWith(`</script>\n<div class="past-script"></div>\n</body>\n</html>`)).toBe(true);
+    expect(html.match(/class="past-script"/g)).toHaveLength(1);
+    // The script marks the root in its own turn, not in a later event, and with
+    // or without workspaces. It does so before it opens one: a workspace is not
+    // laid out until then, so a link to a card could not scroll to it.
+    expect(CLIENT_SOURCE.match(/classList\.add\("dv-on"\)/g)).toHaveLength(1);
+    expect(CLIENT_SOURCE).toMatch(
+      /\n {2}foldTabs\(sections\);\n {2}root\.classList\.add\("dv-on"\);\n {2}if \(sections\.length > 0\) \{\n {4}selectWorkspace\(sections\[0\]/,
+    );
+  });
+
+  it("is styled only then: until the script had its turn the workspaces wait", () => {
+    const rules = STYLESHEET.split("\n");
+    expect(rules).toContain(":root:not(.dv-on):not(:has(> body > .past-script)) .ws { display: none; }");
+    expect(rules).toContain(".ns { display: none; }");
+    expect(rules).toContain(`${UNSCRIPTED} .ns { display: block; }`);
+    const dead = STYLESHEET.slice(STYLESHEET.indexOf(`${UNSCRIPTED} .topbar .controls,`)).split("}")[0] ?? "";
+    expect(dead).toMatch(/ \{ display: none !important; $/);
+    const selectors = dead.slice(0, dead.indexOf("{")).split(",").map((s) => s.trim().replace(`${UNSCRIPTED} `, ""));
+    expect(selectors).toEqual([".topbar .controls", ".sidebar", ".ws-picker-wrap", ".tabs", ".toolbar", ".risk-only", ".rep-list"]);
+    // The hidden sidebar leaves its column to the plan.
+    expect(rules).toContain(`${UNSCRIPTED} .app { grid-template-columns: minmax(0, 1fr); }`);
+  });
+
+  it("folds no repeated change out of a card, as it has no toggle to bring it back", () => {
+    const folding = STYLESHEET.split("\n").filter((line) => line.includes(".fold-rep"));
+    expect(folding).toHaveLength(4);
+    for (const line of folding) expect(line).toMatch(/^\.dv-on \.fold-rep/);
+  });
+
+  it("is folded to the first tab of each workspace by the script, before it picks one", () => {
+    const source = /\n {2}function foldTabs\(list\) \{[\s\S]*?\n {2}\}\n/.exec(CLIENT_SOURCE)?.[0] ?? "";
+    const foldTabs = new Function(`var DEFAULT_TAB = "changes";${source}; return foldTabs;`)() as (list: unknown[]) => void;
+    const workspace = (...tabs: string[]) => {
+      const panels = tabs.map((tab) => ({ hidden: false, getAttribute: () => tab }));
+      return { panels, querySelectorAll: () => panels };
+    };
+    const list = [workspace("changes", "outputs", "drift"), workspace("changes", "providers")];
+    foldTabs(list);
+    expect(list.map((ws) => ws.panels.map((panel) => panel.hidden))).toEqual([[false, true, true], [false, true]]);
+  });
+});
+
 describe("section tabs", () => {
   it("shows Changes, Outputs, Drift, Data reads and Providers with their counts", () => {
     const ws = mixed();
@@ -430,14 +500,13 @@ describe("section tabs", () => {
     );
   });
 
-  it("pairs every tab with exactly one panel, and shows only Changes at first", () => {
+  it("pairs every tab with exactly one panel", () => {
     const html = renderHtml(aggregate([mixed()]));
     const tabs = [...html.matchAll(/role="tab" id="([^"]+)" data-tab="([^"]+)" aria-controls="([^"]+)"/g)];
     expect(tabs.length).toBe(5);
     for (const [, tabId, tab, panelId] of tabs) {
-      const panel = new RegExp(`<div class="tabpanel" role="tabpanel" id="${panelId}" aria-labelledby="${tabId}" data-panel="${tab}" tabindex="0"( hidden)?>`).exec(html);
+      const panel = new RegExp(`<div class="tabpanel" role="tabpanel" id="${panelId}" aria-labelledby="${tabId}" data-panel="${tab}" tabindex="0">`).exec(html);
       expect(panel, tab).not.toBeNull();
-      expect(panel?.[1] === undefined, tab).toBe(tab === "changes");
     }
   });
 

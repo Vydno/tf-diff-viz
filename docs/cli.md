@@ -202,6 +202,13 @@ Each workspace has a row of tabs: Changes, Outputs, Drift, Modules (only with
 with a count. A tab whose section is empty is left out; Changes
 is always there. A link of the form `#<workspace>/<tab>` opens that tab.
 
+With scripts off, or refused by the policy of wherever the report is opened, a
+note says so and the whole plan is on one page: every workspace, each section
+under a heading, cards opening and closing as usual. Tabs, filters, review marks
+and links within the page need the script. A browser without the CSS selector
+`:has()` shows the plan too, but not the note or the headings added for the
+sections, and the controls stay although they do nothing.
+
 **Changes** is the plan itself, folded by module, then resource type, then
 resource. *Group by* regroups it by type, by action or not at all; *Expand to*
 opens every fold down to modules, types, resources or attributes, and

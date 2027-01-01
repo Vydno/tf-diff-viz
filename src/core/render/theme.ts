@@ -12,6 +12,15 @@ const SKIN_VARIABLES = skinStylesheet();
 const SKIN_LAYOUTS = skinLayouts();
 const UNMASKED_SKIN_LAYOUTS = skinUnmaskedLayouts();
 
+/**
+ * The page once it is clear that the script does not run: switched off, or
+ * refused by a policy. `.past-script` is the element after the script, so it is
+ * in the page only when the script had its turn, and a script that ran has put
+ * `dv-on` on the root by then. Nothing under this selector can flash by while
+ * an ordinary report loads.
+ */
+const UNSCRIPTED = ":root:not(.dv-on):has(> body > .past-script)";
+
 /** Embedded and hashed without comments or indentation; see `stripComments`. */
 export const STYLESHEET = stripComments(
   String.raw`
@@ -1006,13 +1015,14 @@ button.stat[aria-pressed="true"] span { font-weight: 600; }
 
 /* Fold repeated changes: the panel's class hides the rows the Repeated
    changes card already shows, and each card says what it left out. A search
-   pauses folding so a hit can show, and paper always shows every row. */
+   pauses folding so a hit can show, and paper always shows every row, as does
+   a page without the script, which has no toggle to unfold them. */
 .rep-note, .n-fold { display: none; }
 @media screen {
-  .fold-rep:not(.fold-paused) .rep-note { display: block; }
-  .fold-rep:not(.fold-paused) .dl-rep { display: none; }
-  .fold-rep:not(.fold-paused) .n-fold { display: inline; }
-  .fold-rep:not(.fold-paused) .n-all { display: none; }
+  .dv-on .fold-rep:not(.fold-paused) .rep-note { display: block; }
+  .dv-on .fold-rep:not(.fold-paused) .dl-rep { display: none; }
+  .dv-on .fold-rep:not(.fold-paused) .n-fold { display: inline; }
+  .dv-on .fold-rep:not(.fold-paused) .n-all { display: none; }
 }
 
 /* ---------- review ---------- */
@@ -1293,6 +1303,27 @@ footer {
 }
 
 [hidden] { display: none !important; }
+
+/* ---------- without the script ---------- */
+
+/* Every workspace and panel is in the page unhidden, so it can be read even
+   where the policy refuses this stylesheet too. They wait for the script to
+   pick what to show, and no longer than until it had its turn. */
+:root:not(.dv-on):not(:has(> body > .past-script)) .ws { display: none; }
+.ns { display: none; }
+${UNSCRIPTED} .ns { display: block; }
+/* One section after another, each under a heading instead of a tab. */
+.ns-h { font-size: 14px; margin: 32px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); letter-spacing: -0.01em; }
+${UNSCRIPTED} .ws + .ws { margin-top: 48px; padding-top: 24px; border-top: 3px solid var(--border); }
+/* What only the script can work. The sidebar is buttons throughout. */
+${UNSCRIPTED} .topbar .controls,
+${UNSCRIPTED} .sidebar,
+${UNSCRIPTED} .ws-picker-wrap,
+${UNSCRIPTED} .tabs,
+${UNSCRIPTED} .toolbar,
+${UNSCRIPTED} .risk-only,
+${UNSCRIPTED} .rep-list { display: none !important; }
+${UNSCRIPTED} .app { grid-template-columns: minmax(0, 1fr); }
 
 /* ---------- per-theme shapes ---------- */
 

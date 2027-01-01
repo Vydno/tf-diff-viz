@@ -356,7 +356,7 @@ describe("Repeated changes card", () => {
     );
     expect(html).toContain(
       `<span class="hint rep-hint">Attribute changes made the same way to 5 or more updated or replaced resources, shown once. ` +
-        `The resources stay in the plan below; while Fold repeated changes is on, the cards of updates leave these rows out.</span></summary>`,
+        `The resources stay in the plan below<span class="dv-js">; while Fold repeated changes is on, the cards of updates leave these rows out</span>.</span></summary>`,
     );
     const two = render(workspace(tagged(2), 2));
     expect(two).toContain(`<span class="hint rep-hint">Attribute changes made the same way to 2 or more updated or replaced resources, shown once.`);

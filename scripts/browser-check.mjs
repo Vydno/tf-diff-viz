@@ -87,6 +87,7 @@ const HOST_POLICY = [
   "form-action 'none'",
 ].join("; ");
 let rendered = "";
+let sendRest = () => {};
 const requests = [];
 
 const server = createServer((req, res) => {
@@ -101,7 +102,24 @@ const server = createServer((req, res) => {
   else if (path === "/worker.mjs") res.writeHead(200, { "content-type": "text/javascript", "content-security-policy": WORKER_POLICY }).end(WORKER);
   else if (path === "/renderer.mjs") res.writeHead(200, { "content-type": "text/javascript" }).end(renderer);
   else if (path === "/rendered.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(rendered);
-  else if (path === "/unmasked.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(unmasked);
+  else if (path === "/refused.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'none'" }).end(page);
+  else if (path === "/bare.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'" }).end(page);
+  else if (path === "/slow.html") {
+    // All but the script and what follows it, until a check lets the rest go.
+    const cut = page.lastIndexOf("<script>");
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).write(page.subarray(0, cut));
+    sendRest = () => res.end(page.subarray(cut));
+  } else if (path === "/broken.html") {
+    // The script fails right after it opened what the address names, and the
+    // page notes how far it had scrolled by then. Its own policy would refuse
+    // both additions, so it goes without.
+    const html = page.toString().replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, "");
+    const cut = html.lastIndexOf("<script>");
+    const end = html.lastIndexOf("</body>");
+    const failing = `<script>{ const add = window.addEventListener; window.addEventListener = function (type) { if (type === "hashchange") throw new Error("injected"); return add.apply(this, arguments); }; }</script>`;
+    const noting = `<script>window.scrolledTo = window.scrollY;</script>`;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html.slice(0, cut) + failing + html.slice(cut, end) + noting + html.slice(end));
+  } else if (path === "/unmasked.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(unmasked);
   else res.writeHead(404).end();
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -1844,17 +1862,10 @@ try {
     // The counts under a title are text: the script makes the buttons.
     if (h.$$(".stats button, .stats [tabindex], .stats [aria-pressed]").length > 0) out.push("a count is a control without the script");
     if (h.$$(".stats .stat[data-filter]").length === 0) out.push("no count marked as a filter");
-    // Nothing unhides a workspace without the script; show one by hand.
-    const section = h.section("long-values");
-    section.hidden = false;
-    section.querySelector('[data-panel="changes"]').hidden = false;
     const card = document.getElementById(id);
     card.open = true;
     const lines = card.querySelectorAll(".ldv li");
     if (lines.length === 0 || !h.visible(lines[0])) out.push("the line diff is not shown");
-    const big = h.section("platform-large");
-    big.hidden = false;
-    big.querySelector('[data-panel="changes"]').hidden = false;
     const fold = document.getElementById(folded).querySelector(".lf > details");
     for (let el = fold; el; el = el.parentElement) if (el.tagName === "DETAILS") el.open = true;
     const text = fold.querySelector(".lfp");
@@ -2234,8 +2245,6 @@ try {
   await check("outputs: without the script every row and every detail shows, both views, no dead control", (h, slug) => {
     const out = [];
     const section = h.section(slug);
-    section.hidden = false;
-    for (const panel of h.$$('[role="tabpanel"]', section)) panel.hidden = panel.getAttribute("data-panel") !== "outputs";
     const p = section.querySelector('[data-panel="outputs"]');
     const rows = h.$$("tr.or", p);
     if (rows.length !== 43 || rows.some((r) => !h.visible(r))) out.push(`${rows.filter((r) => h.visible(r)).length} of 43 rows show`);
@@ -2552,8 +2561,6 @@ try {
   await check("drift: without the script every row shows, closed, with no filter bar and no dead control", (h, slug) => {
     const out = [];
     const section = h.section(slug);
-    section.hidden = false;
-    for (const panel of h.$$('[role="tabpanel"]', section)) panel.hidden = panel.getAttribute("data-panel") !== "drift";
     const p = h.driftPanel(slug);
     const rows = h.driftRows(slug);
     const count = Number(section.querySelector('[data-tab="drift"] .n').textContent);
@@ -2782,8 +2789,6 @@ try {
   await check("modules: without the script every row shows, with no filters or views and no dead control", (h, slug) => {
     const out = [];
     const section = h.section(slug);
-    section.hidden = false;
-    for (const panel of h.$$('[role="tabpanel"]', section)) panel.hidden = panel.getAttribute("data-panel") !== "modules";
     const panel = section.querySelector('[data-panel="modules"]');
     const rows = h.$$(".mt-table tbody > tr.mr", panel);
     if (rows.length === 0 || rows.some((r) => !h.visible(r))) out.push(`${rows.filter((r) => h.visible(r)).length} of ${rows.length} rows show`);
@@ -3280,6 +3285,96 @@ try {
   }
 
   await cdp("Emulation.setEmulatedMedia", { media: "", features: [] });
+
+  /* ---------- without the script ---------- */
+
+  // Switched off, or refused by a policy: everything is there to read, and
+  // nothing that only the script can work.
+  const unscripted = (h) => {
+    const out = [];
+    const note = h.$$("main > .ns");
+    if (note.length !== 1 || !h.visible(note[0]) || !note[0].textContent.includes("script did not run")) out.push("no note says so");
+    if (h.$$(".ws").length < 3) out.push("the page has too few workspaces to tell");
+    for (const el of h.$$(".ws, .stats, [role=tabpanel]")) if (!h.visible(el)) out.push(`not shown: ${el.id || el.className}`);
+    for (const ws of h.$$(".ws")) {
+      const tabs = h.$$('[role="tab"]', ws);
+      h.$$('[role="tabpanel"]', ws).forEach((p, i) => {
+        const own = p.previousElementSibling.matches(".ns-h") ? p.previousElementSibling : null;
+        const head = own ?? p.querySelector("h2");
+        if (!head || !h.visible(head)) out.push(`${p.id}: no heading`);
+        else if (own && own.textContent !== tabs[i].textContent.replace(/ (\d+)$/, " ($1)")) out.push(`${p.id}: headed ${own.textContent}`);
+      });
+    }
+    for (const el of h.$$(".grp-mod > summary")) if (!h.visible(el)) out.push("a module's line is not shown");
+    for (const d of h.$$("details")) d.open = true;
+    for (const el of h.$$(".res > summary, .res .dl-rep")) if (!h.visible(el)) out.push(`not shown: ${el.parentElement.id || el.textContent.slice(0, 60)}`);
+    if (h.$$(".rep-note").some((el) => h.visible(el))) out.push("a card says it folded rows");
+    for (const el of h.$$("button, select, input")) if (h.visible(el)) out.push(`dead control: ${el.outerHTML.slice(0, 80)}`);
+    if (document.documentElement.scrollWidth > innerWidth) out.push(`${document.documentElement.scrollWidth - innerWidth}px wider than the window`);
+    // As wide as it may be: the hidden sidebar keeps no column.
+    const main = document.querySelector("main");
+    const room = Math.min(document.querySelector(".app").clientWidth, parseFloat(getComputedStyle(main).maxWidth) || Infinity);
+    if (Math.abs(main.offsetWidth - room) > 1) out.push(`the plan is ${main.offsetWidth}px wide where ${room}px are free`);
+    if (h.$$(".rep-hint").some((el) => el.innerText.includes("Fold repeated changes"))) out.push("the Repeated changes card names a control that is not there");
+    return [...new Set(out)];
+  };
+  await cdp("Emulation.setScriptExecutionDisabled", { value: true });
+  for (const width of [1440, 390]) {
+    await viewport(width, false);
+    await open(`#${SMALL}/outputs`);
+    await check(`no script: with scripts off the whole plan shows and no dead control, at ${width}px`, unscripted);
+  }
+  await cdp("Emulation.setScriptExecutionDisabled", { value: false });
+
+  await viewport(1440);
+  // The policies below are there to refuse something, so Chrome reports it.
+  const quiet = problems.length;
+  await open("", "refused.html");
+  await check("no script: refused by a policy, the same", unscripted);
+  await open("", "bare.html");
+  await check("no script: with the stylesheet refused as well, every section still shows", (h) => {
+    const out = [];
+    if (getComputedStyle(document.querySelector(".topbar")).display === "flex") out.push("the stylesheet was applied");
+    for (const el of h.$$("main > .ns, .ws, [role=tabpanel]")) if (!h.visible(el)) out.push(`not shown: ${el.id || el.className}`);
+    return out;
+  });
+  const refusals = problems.splice(quiet);
+  const other = refusals.filter((text) => !/Content Security Policy|CSP violation/.test(text));
+  await check("no script: the two policies did refuse, and nothing else went wrong", (h, [n, other]) => (n === 0 ? ["nothing was refused"] : other), [refusals.length, other]);
+
+  // While an ordinary report loads, none of that flashes by.
+  const loadedSlowly = nextEvent("Page.loadEventFired");
+  await cdp("Page.navigate", { url: `${base}slow.html?load=${++loads}` });
+  await check("no script: nothing of it shows before the script had its turn", async (h) => {
+    await h.waitFor(() => document.querySelector("footer"), "the page up to its script");
+    return h.$$(".ns, .ws").filter((el) => h.visible(el)).map((el) => `shown: ${el.outerHTML.slice(0, 80)}`);
+  });
+  sendRest();
+  await loadedSlowly;
+  await check("no script: nor once it ran, and one workspace on its first tab is left", (h) => {
+    const out = h.$$(".ns").filter((el) => h.visible(el)).map((el) => `shown: ${el.outerHTML.slice(0, 80)}`);
+    const open = h.$$(".ws, [role=tabpanel]").filter((el) => h.visible(el)).map((el) => el.getAttribute("data-panel") ?? "ws");
+    if (open.join() !== "ws,changes") out.push(`open: ${open.join()}`);
+    for (const ws of h.$$(".ws")) if (h.$$('[role="tabpanel"]:not([hidden])', ws).length !== 1) out.push(`${ws.getAttribute("data-ws")}: not one panel`);
+    return out;
+  });
+
+  // A script that fails once it has folded the page still leaves a page that
+  // works as far as it got, not one that says the whole plan is below.
+  const [far] = await evaluate((h, slug) => [h.$$(`.ws[data-ws="${slug}"] [data-panel="changes"] .res`).at(-1).id], BIG);
+  const beforeFailure = problems.length;
+  await open(`#${BIG}/changes/${encodeURIComponent(far)}`, "broken.html");
+  await check("no script: one that fails after it opened a link leaves that workspace, its tabs and no note", (h, [slug, id]) => {
+    const out = h.$$(".ns").filter((el) => h.visible(el)).map((el) => `shown: ${el.outerHTML.slice(0, 80)}`);
+    const open = h.$$(".ws, [role=tabpanel]").filter((el) => h.visible(el)).map((el) => el.getAttribute("data-panel") ?? el.getAttribute("data-ws"));
+    if (open.join() !== `${slug},changes`) out.push(`open: ${open.join()}`);
+    if (!h.$$(`.ws[data-ws="${slug}"] [role="tab"]`).every((el) => h.visible(el))) out.push("its tabs are not shown");
+    if (!h.visible(document.getElementById(id))) out.push("the linked card is not shown");
+    if (!(window.scrolledTo > 0)) out.push(`scrolled to ${window.scrolledTo} by the end of the script`);
+    return out;
+  }, [BIG, far]);
+  const injected = problems.splice(beforeFailure);
+  await check("no script: it failed where it was made to, and nowhere else", (h, seen) => (seen.length === 1 && seen[0].includes("injected") ? [] : [`problems: ${seen.join(" | ") || "none"}`]), injected);
 
   /* ---------- the browser bundle, in a Web Worker ---------- */
 

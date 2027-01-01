@@ -2422,6 +2422,22 @@ export const CLIENT_SOURCE = String.raw`
     else selectTab(section, link.tab);
   }
 
+  // The page arrives with every workspace and every tab's panel in view, for a
+  // reader without this script; selectWorkspace then leaves one workspace.
+  function foldTabs(list) {
+    for (var i = 0; i < list.length; i++) {
+      var panels = list[i].querySelectorAll('[role="tabpanel"]');
+      for (var j = 0; j < panels.length; j++) {
+        panels[j].hidden = panels[j].getAttribute("data-panel") !== DEFAULT_TAB;
+      }
+    }
+  }
+
+  // Marked as soon as the tabs are folded, as the stylesheet shows no workspace
+  // before: opening a link measures and scrolls, and should anything further
+  // down fail, the page is not taken for one whose script never ran.
+  foldTabs(sections);
+  root.classList.add("dv-on");
   if (sections.length > 0) {
     selectWorkspace(sections[0].getAttribute("data-ws"), false);
     openFromHash();
@@ -2562,7 +2578,6 @@ export const CLIENT_SOURCE = String.raw`
 
   root.classList.toggle("ld-split", savedChoice(LAYOUT_KEY) === "split");
   root.classList.toggle("ld-wrap", savedChoice(WRAP_KEY) === "on");
-  root.classList.add("dv-on");
 
   function cardButton(className, text) {
     var button = document.createElement("button");

@@ -127,9 +127,8 @@ Content-Security-Policy:
 `worker-src` for the worker; the rest is your page's own. The sources change
 with every version of the bundle, so generate the header from the file you
 deploy, never by hand. When they do not match, the frame shows a bare,
-unstyled page whose controls do nothing. The report cannot say so itself, as
-it can then neither style nor script a note; the browser's console names the
-source it wanted.
+unstyled page: the whole plan, under a note that the script did not run, with
+controls that do nothing. The browser's console names the source it wanted.
 
 **What does not work in the frame**, which has no storage and no shareable address:
 
