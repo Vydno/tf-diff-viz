@@ -52,6 +52,8 @@ export interface Env {
   REPORT_SANDBOX?: string;
   /** Where links to runs, pull requests and commits may go: "https://github.com" (default) or a GitHub Enterprise Server origin. */
   GITHUB_ORIGIN?: string;
+  /** The path the site is under, such as "/live". Empty (default) is the root of the host. See README. */
+  BASE_PATH?: string;
   /** `https://<team>.cloudflareaccess.com`. Without this and ACCESS_AUD every request is refused. */
   ACCESS_TEAM_DOMAIN?: string;
   /** The Access application's audience (AUD) tag. */

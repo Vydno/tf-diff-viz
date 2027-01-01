@@ -10,7 +10,8 @@ On `main`, and not in a release yet. The pull request that makes a release moves
 these entries to its version.
 
 - **History Worker** (#17): an optional, read-only Cloudflare Worker that browses
-  the reports in an R2 bucket by run, pull request and workspace.
+  the reports in an R2 bucket by run, pull request and workspace. With `BASE_PATH`
+  (#66) it can be under a path of another site, such as `/live`.
 - **Binary plans with `working-directory`** (#51): `plan` is relative to the
   step's directory, as documented. Terraform looked for it below
   `working-directory`, so the documented workflows failed.

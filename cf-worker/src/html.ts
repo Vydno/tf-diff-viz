@@ -4,7 +4,7 @@
  * a value from the bucket cannot end up in a page unescaped by accident.
  */
 import type { Counts, RunMeta } from "./meta";
-import { STYLESHEET_PATH } from "./style";
+import type { Site } from "./site";
 
 export class Html {
   constructor(readonly value: string) {}
@@ -49,13 +49,14 @@ const FAVICON =
   encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="#8250df"/></svg>');
 
 export interface PageOptions {
+  site: Site;
   title: string;
   section?: Section;
   body: Html;
   bodyClass?: string;
 }
 
-export function page({ title, section, body, bodyClass }: PageOptions): string {
+export function page({ site, title, section, body, bodyClass }: PageOptions): string {
   const nav = (id: Section, href: string, label: string) =>
     html`<a href="${href}"${section === id ? new Html(' aria-current="page"') : ""}>${label}</a>`;
   return html`<!doctype html>
@@ -67,13 +68,13 @@ export function page({ title, section, body, bodyClass }: PageOptions): string {
 <meta name="robots" content="noindex, nofollow">
 <title>${title} · tf-diff-viz</title>
 <link rel="icon" href="${FAVICON}">
-<link rel="stylesheet" href="${STYLESHEET_PATH}">
+<link rel="stylesheet" href="${site.stylesheet()}">
 </head>
 <body${bodyClass ? html` class="${bodyClass}"` : ""}>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-<a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>tf-diff-viz</a>
-<nav aria-label="Sections">${nav("runs", "/", "Runs")}${nav("prs", "/pr", "Pull requests")}${nav("manual", "/manual", "Manual")}${nav("workspaces", "/workspace", "Workspaces")}</nav>
+<a class="brand" href="${site.home()}"><span class="brand-mark" aria-hidden="true"></span>tf-diff-viz</a>
+<nav aria-label="Sections">${nav("runs", site.home(), "Runs")}${nav("prs", site.pulls(), "Pull requests")}${nav("manual", site.scope("manual"), "Manual")}${nav("workspaces", site.workspaces(), "Workspaces")}</nav>
 </header>
 ${body}
 </body>

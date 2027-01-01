@@ -80,7 +80,8 @@ tier covers up to 50 users.
   read-only [History Worker](../cf-worker/README.md) in front instead, to browse
   past runs. Its links also survive a
   [partial re-run](site-layout.md#re-run-attempts). You can move to it later and
-  keep the bucket.
+  keep the bucket. The template gives the Worker a hostname of its own; it can
+  also live [under a path](../cf-worker/README.md#under-a-path) of another site.
 
 ## Showing sensitive values
 
