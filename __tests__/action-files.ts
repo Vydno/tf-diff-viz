@@ -14,7 +14,7 @@ export type Node = Record<string, unknown>;
  * each `key: |` or `key: >-` first becomes one quoted line. Line numbers in an
  * error are those of the shortened text.
  */
-export function readYaml(source: string): Node {
+export function parseSource(source: string): unknown {
   const out: string[] = [];
   const lines = source.split("\n");
   for (let i = 0; i < lines.length; i++) {
@@ -31,8 +31,10 @@ export function readYaml(source: string): Node {
     }
     out.push(`${block[1]}${block[2]}: ${JSON.stringify(text.join("\n"))}`);
   }
-  return node(parseYaml(out.join("\n")), "the file");
+  return parseYaml(out.join("\n"));
 }
+
+export const readYaml = (source: string): Node => node(parseSource(source), "the file");
 
 export function node(value: unknown, what: string): Node {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${what} is not a mapping`);
