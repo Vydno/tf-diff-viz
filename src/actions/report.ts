@@ -11,9 +11,9 @@ import { decide, parseFailOn } from "../core/policy";
 import { renderHtml } from "../core/render/html";
 import { parseSkin } from "../core/render/skins";
 import {
-  changeSentence,
   renderCheckOutput,
   renderJobSummary,
+  workspaceSentence,
 } from "../core/render/markdown";
 import {
   addCounts,
@@ -58,9 +58,9 @@ function exportOutputs(report: WorkspaceReport, outDir: string): void {
   core.setOutput("read", counts.read);
   core.setOutput("total", totalChanges(counts));
   core.setOutput("destructive", destructiveChanges(counts));
-  core.setOutput("has-changes", totalChanges(counts) > 0);
+  core.setOutput("has-changes", report.hasChanges);
   core.setOutput("errored", report.errored);
-  core.setOutput("summary", changeSentence(counts));
+  core.setOutput("summary", workspaceSentence(report));
 }
 
 /**
@@ -184,7 +184,7 @@ async function run(): Promise<void> {
     shown.reportUrl = reportUrl;
   }
 
-  core.info(`${report.label}: ${changeSentence(report.counts)}.`);
+  core.info(`${report.label}: ${workspaceSentence(report)}.`);
 
   const aggregate: AggregateReport = {
     schema: report.schema,
@@ -225,6 +225,7 @@ async function run(): Promise<void> {
       runUrl: runContext.runUrl ?? "",
       createdAt: report.generatedAt,
       counts: report.counts,
+      hasChanges: report.hasChanges,
       sensitive: showSensitive,
     });
     if (await writeSite(siteDir, site, record, html)) {
@@ -244,7 +245,7 @@ async function run(): Promise<void> {
     );
   }
 
-  const decision = decide(report.counts, report.errored, failOn);
+  const decision = decide(report.counts, report.errored, failOn, report.hasChanges ? workspaceSentence(report) : undefined);
 
   if (booleanInput("check", true)) {
     const token = tokenInput();

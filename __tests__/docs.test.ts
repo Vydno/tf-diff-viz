@@ -94,6 +94,12 @@ function differences(page: string, heading: string, action: Action, computed: Ma
   ];
 }
 
+/** How many non-empty defaults and required inputs the text of an `action.yml` has, without parsing it. */
+const stated = (source: string) => ({
+  defaults: source.match(/^ {4}default:(?! *(?:""|'')? *(?: #.*)?$)/gm)?.length ?? 0,
+  required: source.match(/^ {4}required: +true *(?: #.*)?$/gm)?.length ?? 0,
+});
+
 describe("docs/configuration.md", () => {
   const page = read("docs/configuration.md");
 
@@ -101,10 +107,16 @@ describe("docs/configuration.md", () => {
     expect(action.inputs.size).toBeGreaterThan(0);
     expect(action.outputs.size).toBeGreaterThan(0);
     // Counted in the text as well, so that a reader that finds nothing cannot pass.
-    const source = read(file);
-    expect(action.defaults.size).toBe(source.match(/^ {4}default: (?!""$)/gm)?.length ?? 0);
-    expect(action.required.length).toBe(source.match(/^ {4}required: true$/gm)?.length ?? 0);
+    expect({ defaults: action.defaults.size, required: action.required.length }).toEqual(stated(read(file)));
     expect(differences(page, heading, action, computed)).toEqual([]);
+  });
+
+  it("counts defaults and required inputs however they are written", () => {
+    const input = (...lines: string[]) => ["  a:", ...lines.map((line) => `    ${line}`), ""].join("\n");
+    for (const empty of ['""', "''", '"" # note', "'' # note"]) expect(stated(input(`default: ${empty}`)).defaults, empty).toBe(0);
+    for (const given of ['"x"', "'x'", "x # note", ">-", '"#"']) expect(stated(input(`default: ${given}`)).defaults, given).toBe(1);
+    for (const yes of ["true", "true # note"]) expect(stated(input(`required: ${yes}`)).required, yes).toBe(1);
+    expect(stated(input("required: false # not true")).required).toBe(0);
   });
 
   it("would fail for one that is missing, unknown or given another default", () => {
@@ -227,13 +239,17 @@ function links(text: string): string[] {
   return [...prose.matchAll(/\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)|\b(?:href|src)="([^"]+)"|^\[[^\]]+\]: *(\S+)/gm)].map((match) => (match[1] ?? match[2] ?? match[3])!);
 }
 
-/** The references, `[x][ref]` or `[ref][]`, that no `[ref]: link` line defines. */
+/**
+ * The references, `[x][ref]` or `[ref][]`, that no `[ref]: link` line defines.
+ * A bracket right after a word or another bracket is an index, as in `a[0][1]`.
+ */
 function undefinedReferences(text: string): string[] {
   const prose = withoutCode(text).replace(/(?<!`)(`+)(?!`)((?:(?!\n\n).)*?[^`])\1(?!`)/gs, "code");
   const label = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
   const defined = new Set([...prose.matchAll(/^ {0,3}\[([^\]]+)\]:/gm)].map((match) => label(match[1]!)));
-  return [...prose.matchAll(/(?:\[([^[\]]*))?\]\[([^[\]]*)\]/g)]
-    .map(([, shown = "", name = ""]) => label(name || shown))
+  return [...prose.matchAll(/(?:(^|.)\[([^[\]]*))?\]\[([^[\]]*)\]/gms)]
+    .filter(([, before = ""]) => !/[\w\])]/.test(before))
+    .map(([, , shown = "", name = ""]) => label(name || shown))
     .filter((name) => !defined.has(name))
     .map((name) => `[${name}]`);
 }
@@ -260,10 +276,11 @@ describe("links between files", () => {
   });
 
   it("would be reported when broken", () => {
-    const text = "# A `b` c\n\n## Same\n\n## Same\n\n```\n# not a heading\n```\n\n[1](#a-b-c) [2](#same-1) [3](LICENSE) [`x`](docs/cli.md#options) [x][Ref] [ref][] `[x][code]`\n\n[ref]: LICENSE\n";
+    const text = "# A `b` c\n\n## Same\n\n## Same\n\n```\n# not a heading\n```\n\n[1](#a-b-c) [2](#same-1) [3](LICENSE) [`x`](docs/cli.md#options) [x][Ref] [ref][] `[x][code]` a[0][1] and b.c[\"k\"][0]\n\n[ref]: LICENSE\n";
     expect(broken("README.md", text)).toEqual([]);
     const bad = '[1](#same-2) [2](#not-a-heading) [3](docs/none.md) [`x`](docs/cli.md#none) [5](../outside.md) <img src="docs/images/none.png"> [x][none] [`y`][gone] [nowhere][]';
     expect(broken("README.md", `${text}\n${bad}\n`)).toEqual(["#same-2", "#not-a-heading", "docs/none.md", "docs/cli.md#none", "../outside.md", "docs/images/none.png", "[none]", "[gone]", "[nowhere]"]);
+    expect(broken("README.md", "[a][none]\n[b][gone] ([c][lost]) [![d](LICENSE)][away]")).toEqual(["[none]", "[gone]", "[lost]", "[away]"]);
   });
 
   it("are absolute in the changelog, which is published as release notes", () => {

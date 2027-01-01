@@ -24,7 +24,12 @@ export interface Decision {
   reason: string;
 }
 
-export function decide(counts: Counts, errored: boolean, failOn: FailOn): Decision {
+/**
+ * `changes` says what the plan changes when its `has-changes` is true, and is
+ * undefined when it is false. `destroy` looks at `counts` alone: forgetting a
+ * resource destroys nothing, and neither does removing an output.
+ */
+export function decide(counts: Counts, errored: boolean, failOn: FailOn, changes: string | undefined): Decision {
   if (failOn === "none") {
     return { conclusion: "success", reason: "fail-on is set to none, so this check never fails." };
   }
@@ -43,11 +48,9 @@ export function decide(counts: Counts, errored: boolean, failOn: FailOn): Decisi
     };
   }
 
-  if (failOn === "changes" && total > 0) {
-    return {
-      conclusion: "failure",
-      reason: `${total} resource(s) would change and fail-on is set to changes.`,
-    };
+  if (failOn === "changes" && changes !== undefined) {
+    const what = total > 0 ? `${total} resource(s) would change` : `The plan has changes (${changes})`;
+    return { conclusion: "failure", reason: `${what} and fail-on is set to changes.` };
   }
 
   return { conclusion: "success", reason: "No condition matched the configured fail-on policy." };

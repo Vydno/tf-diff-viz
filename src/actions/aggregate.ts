@@ -8,7 +8,7 @@ import { renderHtml } from "../core/render/html";
 import { parseSkin } from "../core/render/skins";
 import {
   DEFAULT_MARKER,
-  changeSentence,
+  planSentence,
   renderCheckSummary,
   renderComment,
   renderJobSummary,
@@ -195,7 +195,7 @@ async function run(): Promise<void> {
     },
   };
 
-  core.info(`Aggregated ${workspaces.length} workspace(s): ${changeSentence(report.counts)}.`);
+  core.info(`Aggregated ${workspaces.length} workspace(s): ${planSentence(report)}.`);
 
   const markdownOptions = {
     title,
@@ -213,10 +213,11 @@ async function run(): Promise<void> {
     await writeJobSummary(renderJobSummary(report, markdownOptions));
   }
 
+  const hasChanges = workspaces.some((ws) => ws.hasChanges);
   const planErrored = workspaces.some((ws) => ws.errored);
   const errored = planErrored || missing.length > 0;
 
-  let decision = decide(report.counts, planErrored, failOn);
+  let decision = decide(report.counts, planErrored, failOn, hasChanges ? planSentence(report) : undefined);
   if (decision.conclusion === "success" && missing.length > 0 && failOn !== "none") {
     // A matrix leg that never reported is a hole in the review, not a clean run.
     decision = {
@@ -265,8 +266,8 @@ async function run(): Promise<void> {
 
   if (booleanInput("check", true) && token) {
     const checkTitle = errored
-      ? `Plan errored — ${changeSentence(report.counts)}`
-      : changeSentence(report.counts);
+      ? `Plan errored — ${planSentence(report)}`
+      : planSentence(report);
 
     const result = await upsertCheckRun({
       octokit: createClient(token),
@@ -289,9 +290,9 @@ async function run(): Promise<void> {
   core.setOutput("replace", report.counts.replace);
   core.setOutput("total", totalChanges(report.counts));
   core.setOutput("destructive", destructiveChanges(report.counts));
-  core.setOutput("has-changes", totalChanges(report.counts) > 0);
+  core.setOutput("has-changes", hasChanges);
   core.setOutput("missing", missing.join(","));
-  core.setOutput("summary", changeSentence(report.counts));
+  core.setOutput("summary", planSentence(report));
   core.setOutput("out-dir", outDir);
   core.setOutput("report-file", join(outDir, "index.html"));
 

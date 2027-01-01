@@ -281,6 +281,7 @@ function workspace(resources: ResourceChange[], threshold = DEFAULT_REPEAT_THRES
     formatVersion: "1.2",
     generatedAt: "2026-09-08T10:00:00.000Z",
     errored: false,
+    hasChanges: resources.length > 0,
     counts,
     resources,
     dataReads: [],

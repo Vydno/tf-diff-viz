@@ -389,6 +389,20 @@ export interface ReportMeta {
   actor?: string;
 }
 
+/**
+ * What a plan does besides the actions in `counts` and the changed `outputs`.
+ * A count that is zero is absent.
+ */
+export interface OtherChanges {
+  /** Resources imported, or moved to a new address, and otherwise left as they are (`no-op`). */
+  imports?: number;
+  moves?: number;
+  /** Actions the plan invokes (`action_invocations`, terraform 1.14 and later). */
+  invocations?: number;
+  /** Drifted resources a `-refresh-only` plan records in the state. */
+  refreshed?: number;
+}
+
 export interface WorkspaceReport {
   schema: number;
   /** Display name, e.g. `dev / eu-west-1`. */
@@ -406,7 +420,16 @@ export interface WorkspaceReport {
   generatedAt: string;
   /** True when terraform reported `errored: true` in the plan. */
   errored: boolean;
+  /**
+   * Whether `terraform plan -detailed-exitcode` exits 2 for this plan, as
+   * `planHasChanges` (parse.ts) works it out. Not the same as `counts` being
+   * above zero: outputs, imports, moves and data reads count too, and an
+   * errored plan exits 1.
+   */
+  hasChanges: boolean;
   counts: Counts;
+  /** Absent when there are none, and in models written before they were counted. */
+  other?: OtherChanges;
   /** Planned changes to managed resources. Never holds data source reads. */
   resources: ResourceChange[];
   /**

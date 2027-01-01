@@ -53,23 +53,17 @@ Three actions, used together or separately:
 | `model-file` | Absolute path to its `tf-diff-viz.json`, which the aggregate action reads. |
 | `site-dir` | With `site-dir` only: that directory as an absolute path, links outside the workspace not resolved. |
 | `site-path` | With `site-dir` only: this workspace's prefix in the tree, `runs/<scope>/<sha>/<run>/<slug>/`. |
-| `summary` | A sentence such as `2 to add, 1 to destroy`. |
+| `summary` | A sentence such as `2 to add, 1 to destroy`, or `outputs only: 2` for a plan that changes no resource. |
 | `create` | Number of resources to create. |
 | `update` | Number of resources to update in place. |
 | `delete` | Number of resources to destroy. |
 | `replace` | Number of resources to replace. |
 | `read` | Number of data sources to read. |
-| `total` | Number of resources that change, without no-ops and data reads. Output changes are not included. |
+| `total` | Number of resources to create, update, replace, destroy or forget. Nothing else is included; see [below](#has-changes). |
 | `destructive` | Number of resources to destroy or replace. |
-| `has-changes` | `true` when any resource changes, that is when `total` is above 0. Output changes are not included. |
+| `has-changes` | `true` exactly when `terraform plan -detailed-exitcode` would exit 2, also for a plan that changes only outputs; see [below](#has-changes). |
 | `errored` | `true` when terraform reported an error while planning. |
 | `check-url` | URL of the check run. |
-
-The counts, `has-changes` and `summary` cover resources and data sources, not
-outputs. A plan that changes only outputs therefore reports no changes:
-`has-changes` is `false`, `total` is `0` and `summary` is `no changes`
-([#61](https://github.com/Vydno/tf-diff-viz/issues/61)). Do not skip an apply on
-`has-changes` alone if your outputs matter.
 
 ```yaml
 - uses: Vydno/tf-diff-viz@v1
@@ -80,6 +74,33 @@ outputs. A plan that changes only outputs therefore reports no changes:
 - if: steps.diff.outputs.destructive != '0'
   run: echo "::notice::${{ steps.diff.outputs.summary }}"
 ```
+
+### `has-changes`
+
+`has-changes` is `true` exactly when `terraform plan -detailed-exitcode` would
+exit 2 for the plan, so an apply can be skipped when it is `false`. `fail-on:
+changes` follows the same rule. `total` and the other counts are of resources
+alone, so `has-changes` can be `true` with a `total` of `0`. These make it `true`:
+
+- a resource to create, update, replace, destroy or forget (`removed` with
+  `destroy = false`);
+- an output to add, change or remove, also when only its `sensitive` mark changes;
+- a resource to import or to move to a new address, with nothing else to change;
+- a data source that is read during apply. A `check` block with a data source of
+  its own always has one, so such a plan never comes out as `false`;
+- an action to invoke, and drift that a `-refresh-only` plan records in the state.
+
+Drift that the plan does nothing about and a failing `check` do not. An errored
+plan gives `false` too, whatever it lists: terraform exits 1 and will not apply
+it. Look at `errored` for that.
+
+`summary`, the comment, the check run and the job summary name such a change when
+no resource changes, for example `1 to import, 2 outputs to change`.
+
+Terraform 1.8 and later states the verdict in the plan (`applyable`), and the
+action takes it from there. For an older one and for OpenTofu, which do not, it is
+worked out from the list above. Before 1.6, terraform does not mark an errored
+plan either, so there `has-changes` and `errored` cannot tell one.
 
 ## `tf-diff-viz/aggregate`
 
@@ -107,14 +128,14 @@ outputs. A plan that changes only outputs therefore reports no changes:
 | Output | Description |
 | --- | --- |
 | `workspaces` | Number of reports merged. |
-| `summary` | A sentence such as `2 to add, 1 to destroy`. |
+| `summary` | A sentence such as `2 to add, 1 to destroy`, or `outputs only: 2` when no workspace changes a resource. |
 | `create` | Resources to create, over all workspaces. |
 | `update` | Resources to update in place, over all workspaces. |
 | `delete` | Resources to destroy, over all workspaces. |
 | `replace` | Resources to replace, over all workspaces. |
-| `total` | Resources that change, over all workspaces. Output changes are not included. |
+| `total` | Resources to create, update, replace, destroy or forget, over all workspaces. Nothing else is included. |
 | `destructive` | Resources to destroy or replace, over all workspaces. |
-| `has-changes` | `true` when any resource changes in any workspace. Output changes are not included: plans that change only outputs give `false` ([#61](https://github.com/Vydno/tf-diff-viz/issues/61)). |
+| `has-changes` | `true` when it is for any workspace, by [the rule of the report action](#has-changes). |
 | `missing` | Names from `expected-workspaces` that did not report, joined with commas. |
 | `comment-url` | URL of the pull request comment. |
 | `check-url` | URL of the summary check run. |

@@ -172,7 +172,7 @@ outputs:
   site-path:
     description: "This workspace's prefix in the `site-dir` tree, `runs/<scope>/<sha>/<run>/<slug>/`, when `site-dir` is set."
   summary:
-    description: "Sentence such as `2 to add, 1 to destroy`."
+    description: "Sentence such as `2 to add, 1 to destroy`, or `outputs only: 2` for a plan that changes no resource."
   create:
     description: "Number of resources to be created."
   update:
@@ -184,11 +184,11 @@ outputs:
   read:
     description: "Number of data sources to be read."
   total:
-    description: "Number of resources that change, excluding no-ops and data reads. Output changes are not included."
+    description: "Number of resources to create, update, replace, destroy or forget. Outputs, imports, moves and data reads are not included."
   destructive:
     description: "Number of resources to be destroyed or replaced."
   has-changes:
-    description: "`true` when any resource changes. Output changes are not included: a plan that changes only outputs gives `false`."
+    description: "`true` exactly when `terraform plan -detailed-exitcode` would exit 2, also for a plan that changes only outputs."
   errored:
     description: "`true` when terraform reported an error while planning."
   check-url:

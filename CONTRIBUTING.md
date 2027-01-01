@@ -41,7 +41,9 @@ npm test
 - **A test** that fails without the change.
 - **Docs in the same pull request.** An input or output goes into its `action.yml`
   and into [docs/configuration.md](docs/configuration.md), and a test fails when
-  one is missing there. The same test checks the links between files.
+  one is missing there. The same test checks the links between files, and that a
+  YAML snippet with one of the actions gives every required input: one with only
+  part of its `with:` fails on purpose, since readers copy it. Show the whole step.
 - **No new runtime dependency**, and no request from the report to anywhere.
 - **Nothing that breaks `v1`.** [docs/versioning.md](docs/versioning.md) lists what
   has to stay the same.

@@ -126,6 +126,7 @@ describe("run.json", () => {
     runUrl: "https://github.com/acme/infra/actions/runs/4242",
     createdAt: "2026-12-17T09:30:00.000Z",
     counts: { ...emptyCounts(), create: 2, update: 1, delete: 1, replace: 1, read: 4, "no-op": 9 },
+    hasChanges: true,
     sensitive: true,
   });
 
@@ -185,6 +186,7 @@ describe("run.json", () => {
       runUrl: "https://github.com/acme/infra/actions/runs/4242",
       createdAt: "2026-12-17T09:30:00.000Z",
       counts: emptyCounts(),
+      hasChanges: false,
       sensitive: false,
     });
     expect(long.workspace).toMatch(/^\u{1F600}{102}… [0-9a-f]{16}$/u);
@@ -204,7 +206,7 @@ describe("run.json", () => {
     for (const cut of [dev!, prod!]) expect(workspaceLabel(cut)).toBe(cut);
   });
 
-  it("says a plan with nothing to do has no changes", () => {
+  it.each([true, false])("takes hasChanges: %s as given, not from the counts", (hasChanges) => {
     const quiet = runRecord(siteLocation({ ...CONTEXT, prNumber: undefined }), {
       workspace: "dev",
       ref: "",
@@ -213,9 +215,10 @@ describe("run.json", () => {
       runUrl: "",
       createdAt: "2026-12-17T09:30:00.000Z",
       counts: { ...emptyCounts(), read: 3 },
+      hasChanges,
       sensitive: false,
     });
-    expect(quiet).toMatchObject({ pr: null, scope: "manual", hasChanges: false, destructive: false, sensitive: false });
+    expect(quiet).toMatchObject({ pr: null, scope: "manual", hasChanges, destructive: false, sensitive: false });
     expect(quiet.counts).toEqual({ create: 0, update: 0, delete: 0, replace: 0, total: 0 });
   });
 
@@ -242,13 +245,16 @@ describe("reading a tree back", () => {
     runUrl: "",
     createdAt: "2026-12-17T09:30:00.000Z",
     counts: { ...emptyCounts(), create: 2, read: 4 },
+    hasChanges: true,
     sensitive: false,
   };
 
   it("knows a record it wrote, resources only forgotten among them", () => {
     for (const counts of [input.counts, emptyCounts(), { ...emptyCounts(), forget: 3 }]) {
-      const record = runRecord(location, { ...input, counts });
-      expect(readRunRecord(location, recordJson(record))).toEqual(record);
+      for (const hasChanges of [true, false]) {
+        const record = runRecord(location, { ...input, counts, hasChanges });
+        expect(readRunRecord(location, recordJson(record))).toEqual(record);
+      }
     }
   });
 
@@ -257,6 +263,7 @@ describe("reading a tree back", () => {
     expect(readRunRecord(siteLocation({ ...CONTEXT, slug: "other" }), recordJson(record))).toBeUndefined();
     expect(readRunRecord(location, recordJson({ ...record, counts: { ...record.counts, total: 1 } }))).toBeUndefined();
     expect(readRunRecord(location, recordJson({ ...record, createdAt: "yesterday" }))).toBeUndefined();
+    expect(readRunRecord(location, recordJson({ ...record, hasChanges: "yes" as never }))).toBeUndefined();
     expect(readRunRecord(location, JSON.stringify(record))).toBeUndefined();
     for (const text of ["", "null", "[]", "{"]) expect(readRunRecord(location, text)).toBeUndefined();
   });
