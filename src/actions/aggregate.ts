@@ -39,10 +39,24 @@ function parseCommentMode(value: string): CommentMode {
   throw new Error(`Invalid comment value "${value}". Expected one of: ${COMMENT_MODES.join(", ")}.`);
 }
 
-/** Split a newline or comma separated action input into trimmed entries. */
-function parseList(value: string): string[] {
-  return value
-    .split(/[\n,]/)
+/**
+ * The names in `expected-workspaces`: a JSON array of strings, as the discover
+ * action gives them, or a list separated by newlines or commas to write by
+ * hand. Only the array can hold a name with a comma in it.
+ */
+function parseExpected(value: string): string[] {
+  let entries: unknown = value.split(/[\n,]/);
+  if (value.trimStart().startsWith("[")) {
+    const problem = 'Input "expected-workspaces" starts with "[", so it must be a JSON array of strings, such as ["dev", "prod"]';
+    try {
+      entries = JSON.parse(value);
+    } catch (error) {
+      throw new Error(`${problem}. ${(error as Error).message}`);
+    }
+    const wrong = (entries as unknown[]).findIndex((entry) => typeof entry !== "string");
+    if (wrong !== -1) throw new Error(`${problem}. Item ${wrong + 1} is not a string.`);
+  }
+  return (entries as string[])
     .map((entry) => entry.trim())
     .filter((entry) => entry !== "");
 }
@@ -128,6 +142,7 @@ async function run(): Promise<void> {
   const failOn = parseFailOn(stringInput("fail-on"));
   const commentMode = parseCommentMode(stringInput("comment"));
   const rawBaseUrl = stringInput("base-url");
+  const expected = parseExpected(stringInput("expected-workspaces"));
 
   const runContext = resolveRunContext({
     prNumber: numberInput("pr-number", 0) || undefined,
@@ -159,7 +174,6 @@ async function run(): Promise<void> {
     }
   }
 
-  const expected = parseList(stringInput("expected-workspaces"));
   const present = new Set(workspaces.map((ws) => ws.label));
   const missing = expected.filter((label) => !present.has(label));
   if (missing.length > 0) {

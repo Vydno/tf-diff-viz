@@ -42,7 +42,7 @@ outputs:
   include:
     description: "Just the `include` array, for composing your own matrix."
   workspaces:
-    description: "JSON array of the selected workspace names."
+    description: "JSON array of the selected workspace names, for `expected-workspaces`."
   all-workspaces:
     description: "JSON array of every configured workspace name, for `expected-workspaces`."
   count:

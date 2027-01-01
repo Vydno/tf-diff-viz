@@ -140,6 +140,11 @@ describe("example workflows", () => {
     expect(used).toBeGreaterThan(0);
   });
 
+  it("pass the workspaces discover selected as JSON, so a comma in a name is kept", () => {
+    const wired = files.flatMap((file) => (/^ *expected-workspaces: (.*needs\.discover.*)$/m.exec(read(file)) ?? []).slice(1));
+    expect(wired).toEqual(Array(2).fill("${{ needs.discover.outputs.selected }}"));
+  });
+
   it("have these optional lines", () => {
     // Written out, so that a marker lost in an edit is noticed.
     const r2 = ["all-options", "history-worker", "show-sensitive"];
