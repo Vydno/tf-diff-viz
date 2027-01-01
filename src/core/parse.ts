@@ -299,9 +299,10 @@ function otherChanges(plan: RawPlan): OtherChanges {
   const moves = unchanged.filter((raw) => raw.previous_address && raw.previous_address !== raw.address).length;
   const invocations = Array.isArray(plan.action_invocations) ? plan.action_invocations.length : 0;
   // Drift is something to record only in a `-refresh-only` plan, which has no
-  // `resource_changes`. An ordinary plan has none either once the last resource
-  // is gone from the configuration; terraform 1.8 and later says that applying
-  // it does nothing, and for an older one and OpenTofu the two are the same.
+  // `resource_changes`. An ordinary plan has none either when it covers no
+  // managed resource any more. Applying that one drops the deleted resources from
+  // the state too, but terraform exits 0 for it; 1.8 and later says so with
+  // `applyable: false`, and for an older one and OpenTofu the two are the same.
   const records = plan.resource_changes === undefined && plan.errored !== true && plan.applyable !== false;
   const refreshed =
     records && Array.isArray(plan.resource_drift)
