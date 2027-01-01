@@ -99,7 +99,11 @@ sets from the `workspaces` output of the discover action.
 
 A value that starts with `[` is read as JSON, and the step fails when it is not
 an array of strings. Use that form for a name with a comma in it, or for a list
-whose first name starts with `[`: the other form splits at every comma.
+whose first name starts with `[`: the other form splits at every comma. Blank
+strings in the array are skipped, like blank entries in a list.
+
+The `missing` output joins the names with commas, so a name that contains one
+cannot be told apart from two names there.
 
 ## `tf-diff-viz/discover`
 
@@ -135,8 +139,13 @@ workspaces:
     role_arn: arn:aws:iam::111111111111:role/terraform-plan
 ```
 
-`name` may hold any characters, commas included, but no line breaks or other
-control characters, and it cannot be empty: leave it out to use `dir`.
+`name` may hold commas, but no line breaks or other control characters, and it
+cannot be empty: leave it out to use `dir`. A `dir` that serves as the name
+follows the same rule, so one with a control character is refused. A workspace at
+the repository root (`dir: .`, `./` or `/`) needs a `name`.
+
+Keep names to 200 characters. The aggregate action cuts longer ones, and then
+lists the workspace as missing although it reported.
 
 A workspace is selected when a changed file is inside `dir`, or matches one of
 its `watch` globs. That is how an edit to `modules/network` fans out to every

@@ -1104,9 +1104,6 @@ describe("bundled actions", () => {
       });
 
       it.each([
-        ["['dev']", "JSON"],
-        ['["dev", "prod"', "JSON"],
-        ["[dev], prod", "JSON"],
         ['["dev", 1]', "Item 2 is not a string."],
         ['[["dev"]]', "Item 1 is not a string."],
         ["[null]", "Item 1 is not a string."],
@@ -1115,6 +1112,21 @@ describe("bundled actions", () => {
         expect(run.status).toBe(1);
         expect(run.stdout).toContain('Input "expected-workspaces" starts with "[", so it must be a JSON array of strings');
         expect(run.stdout).toContain(reason);
+      });
+
+      it.each(["['dev']", '["dev", "prod"', "[dev], prod"])("says why %s is not JSON", (expected) => {
+        // The wording is the JSON parser's, and differs between Node versions.
+        let reason = "";
+        try {
+          JSON.parse(expected);
+        } catch (error) {
+          reason = (error as Error).message;
+        }
+        expect(reason).not.toBe("");
+
+        const run = aggregate(expected);
+        expect(run.status).toBe(1);
+        expect(run.stdout).toContain(`so it must be a JSON array of strings, such as ["dev", "prod"]. ${reason}`);
       });
     });
 

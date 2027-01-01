@@ -76,6 +76,21 @@ describe("parseConfig", () => {
     expect(parseConfig(JSON.stringify({ workspaces: [{ name: "a", dir: "a\nb" }] })).workspaces[0]?.name).toBe("a");
   });
 
+  it.each(["./", "/", ".", ".//", "././"])("rejects the repository root %j without a name", (dir) => {
+    const config = JSON.stringify({ workspaces: [{ dir: "a" }, { dir }] });
+    expect(() => parseConfig(config)).toThrow(ConfigError);
+    expect(() => parseConfig(config)).toThrow(/^workspaces\[1\]\.dir is the repository root, so the workspace needs a `name`/);
+  });
+
+  it.each([["./", ""], ["/", ""], [".", "."]])("accepts the repository root %j with a name", (dir, kept) => {
+    const config = JSON.stringify({ workspaces: [{ name: "root", dir }] });
+    expect(parseConfig(config).workspaces[0]).toMatchObject({ name: "root", slug: "root", dir: kept });
+  });
+
+  it("trims the name", () => {
+    expect(parseConfig("workspaces:\n  - {name: ' a ', dir: b}").workspaces[0]?.name).toBe("a");
+  });
+
   it("rejects duplicate workspace names", () => {
     const yaml = "workspaces:\n  - {name: a, dir: one}\n  - {name: a, dir: two}";
     expect(() => parseConfig(yaml)).toThrow(/Duplicate workspace name/);
