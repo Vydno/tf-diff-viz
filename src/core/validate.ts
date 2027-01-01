@@ -17,6 +17,7 @@ import {
   MAX_UNCHANGED_PATHS,
   MAX_STRING,
   emptyCounts,
+  totalChanges,
   type AttrChange,
   type AttrKind,
   type ChangeAction,
@@ -27,6 +28,7 @@ import {
   type ModuleCall,
   type ModuleEntry,
   type ModulesReport,
+  type OtherChanges,
   type OutputChange,
   type ProviderInstance,
   type ProviderSetting,
@@ -129,6 +131,28 @@ function consistentCounts(value: unknown, lists: readonly (readonly ResourceChan
   for (const items of lists) for (const res of items) listed[res.action] += 1;
   for (const key of COUNTED_ACTIONS) out[key] = Math.max(out[key], listed[key]);
   return out;
+}
+
+/** What a plan does besides its actions, as the model states it; undefined when nothing. */
+function otherChanges(value: unknown): OtherChanges | undefined {
+  if (!isBag(value)) return undefined;
+  const out: OtherChanges = {};
+  for (const key of ["imports", "moves", "invocations", "refreshed"] as const) {
+    const n = count(value[key]);
+    if (n > 0) out[key] = n;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * `hasChanges` as the model states it, except that a plan that did not error
+ * has changes whenever it acts on a resource, and an errored one never has.
+ * Worked out from the rest of the model when it was written before the field.
+ */
+function hasChanges(stated: unknown, errored: boolean, counted: Counts, outputs: number): boolean {
+  if (errored) return false;
+  if (totalChanges(counted) + counted.read > 0) return true;
+  return typeof stated === "boolean" ? stated : outputs > 0;
 }
 
 function attr(value: unknown): AttrChange | undefined {
@@ -398,6 +422,10 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
   const repeatThreshold = normalizeRepeatThreshold(input["repeatThreshold"]);
   const unchanged = unchangedOutputs(input["unchangedOutputs"]);
   const modules = modulesBlock(input["modules"], changes);
+  const errored = input["errored"] === true;
+  const counted = consistentCounts(input["counts"], [changes, dataReads]);
+  const outputs = list(input["outputs"], MAX_LIST).map(output).filter((o): o is OutputChange => o !== undefined);
+  const other = otherChanges(input["other"]);
 
   return {
     schema: input["schema"],
@@ -410,8 +438,10 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
     formatVersion: str(input["formatVersion"]).slice(0, 64),
     ...(planTimestamp ? { planTimestamp: planTimestamp.slice(0, 64) } : {}),
     generatedAt: str(input["generatedAt"]).slice(0, 64),
-    errored: input["errored"] === true,
-    counts: consistentCounts(input["counts"], [changes, dataReads]),
+    errored,
+    hasChanges: hasChanges(input["hasChanges"], errored, counted, outputs.length),
+    counts: counted,
+    ...(other ? { other } : {}),
     resources: changes,
     dataReads,
     ...(input["dataReadsInMarkdown"] === true ? { dataReadsInMarkdown: true } : {}),
@@ -423,7 +453,7 @@ export function sanitizeWorkspaceReport(input: unknown): WorkspaceReport {
     repeated: Array.isArray(input["repeated"]) ? findRepeatedChanges(changes, repeatThreshold) : [],
     repeatThreshold,
     drift: driftEntries(input, changes),
-    outputs: list(input["outputs"], MAX_LIST).map(output).filter((o): o is OutputChange => o !== undefined),
+    outputs,
     ...(unchanged ? { unchangedOutputs: unchanged } : {}),
     providers: list(input["providers"], MAX_LIST).map(provider).filter((p): p is ProviderInstance => p !== undefined),
     ...(reportUrl ? { reportUrl } : {}),

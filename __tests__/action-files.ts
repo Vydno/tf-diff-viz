@@ -57,7 +57,7 @@ export function readAction(path: string): Action {
     required: Object.keys(inputs).filter((name) => node(inputs[name], name)["required"] === true),
     defaults: new Map(Object.keys(inputs).flatMap((name) => {
       const value = node(inputs[name], name)["default"];
-      return value === undefined || value === "" ? [] : [[name, String(value)] as const];
+      return value === undefined || value === null || value === "" ? [] : [[name, String(value)] as const];
     })),
     outputs: new Set(Object.keys(node(action["outputs"], `${path}: outputs`))),
   };

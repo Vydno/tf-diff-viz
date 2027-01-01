@@ -205,8 +205,14 @@ function codeSpan(value: string): string {
   return `${fence}${pad}${text}${pad}${fence}`;
 }
 
+const NO_CHANGES = "no changes";
+const PLAN_ERRORED = "plan errored";
+/** In place of "No changes" where an errored plan lists none: terraform did not finish, so it cannot say. */
+export const ERRORED_WITHOUT_CHANGES = "The plan errored; terraform listed no changes.";
+
 /**
- * "2 to add, 1 to change, 3 to destroy".
+ * The actions on resources alone: "2 to add, 1 to change, 3 to destroy".
+ * `planSentence` is what an output shows.
  *
  * Data source reads are excluded on purpose: terraform leaves them out of its
  * own `Plan:` line because reading state changes nothing.
@@ -215,13 +221,70 @@ export function changeSentence(counts: Counts): string {
   const parts = COUNTED_ACTIONS.filter((action) => action !== "read" && counts[action] > 0).map(
     (action) => `${counts[action]} ${ACTION_VERB[action]}`,
   );
-  return parts.length > 0 ? parts.join(", ") : "no changes";
+  return parts.length > 0 ? parts.join(", ") : NO_CHANGES;
+}
+
+/** What plans do besides their actions on resources, each with its number; no zeros. */
+export function otherParts(workspaces: readonly WorkspaceReport[]): { count: number; text: string }[] {
+  const part = (of: (ws: WorkspaceReport) => number | undefined, text: string, many = text) => {
+    const count = workspaces.reduce((sum, ws) => sum + (of(ws) ?? 0), 0);
+    return { count, text: count === 1 ? text : many };
+  };
+  return [
+    part((ws) => ws.other?.imports, "to import"),
+    part((ws) => ws.other?.moves, "to move"),
+    part((ws) => ws.outputs.length, "output to change", "outputs to change"),
+    part((ws) => ws.counts.read, "data source to read", "data sources to read"),
+    part((ws) => ws.other?.invocations, "action to invoke", "actions to invoke"),
+    part((ws) => ws.other?.refreshed, "drifted resource to record in the state", "drifted resources to record in the state"),
+  ].filter(({ count }) => count > 0);
+}
+
+/**
+ * What plans list as changes, in one line: the actions on resources, as
+ * `changeSentence` lists them, and only when there are none, the rest:
+ * "outputs only: 2", "1 to import, 1 output to change". Never "no changes"
+ * for a plan whose `has-changes` is true.
+ */
+function listedSentence({ workspaces, counts }: Pick<AggregateReport, "workspaces" | "counts">): string {
+  if (totalChanges(counts) > 0) return changeSentence(counts);
+  const parts = otherParts(workspaces);
+  const outputs = workspaces.reduce((sum, ws) => sum + ws.outputs.length, 0);
+  if (outputs > 0 && parts.length === 1) return `outputs only: ${outputs}`;
+  if (parts.length > 0) return parts.map(({ count, text }) => `${count} ${text}`).join(", ");
+  return workspaces.some((ws) => ws.hasChanges) ? "changes outside resources" : changeSentence(counts);
+}
+
+/**
+ * A report in one line: what its plans list as changes, after "plan errored"
+ * when one of them did. Never "no changes" then, since that plan is not finished.
+ */
+export function planSentence(report: Pick<AggregateReport, "workspaces" | "counts">): string {
+  const listed = listedSentence(report);
+  if (!report.workspaces.some((ws) => ws.errored)) return listed;
+  return listed === NO_CHANGES ? PLAN_ERRORED : `${PLAN_ERRORED} — ${listed}`;
+}
+
+/** `planSentence` of one workspace. */
+export function workspaceSentence(ws: WorkspaceReport): string {
+  return planSentence({ workspaces: [ws], counts: ws.counts });
+}
+
+/** What one workspace's plan lists as changes, whether it errored or not; undefined for none. */
+export function workspaceChanges(ws: WorkspaceReport): string | undefined {
+  const listed = listedSentence({ workspaces: [ws], counts: ws.counts });
+  return listed === NO_CHANGES ? undefined : listed;
+}
+
+/** A sentence of `planSentence` as the title of a check run. */
+export function checkTitle(sentence: string): string {
+  return sentence.startsWith(PLAN_ERRORED) ? `P${sentence.slice(1)}` : sentence;
 }
 
 export function workspaceStatusIcon(ws: WorkspaceReport): string {
   if (ws.errored) return "❌";
   if (destructiveChanges(ws.counts) > 0) return "⚠️";
-  if (totalChanges(ws.counts) > 0) return "📝";
+  if (ws.hasChanges) return "📝";
   return "✅";
 }
 
@@ -286,7 +349,7 @@ function workspaceBody(ws: WorkspaceReport, level: DetailLevel, options: Markdow
   const listed = listedChanges(ws);
 
   if (listed.length === 0) {
-    sections.push("_No resource changes._");
+    sections.push(ws.errored && workspaceChanges(ws) === undefined ? `_${ERRORED_WITHOUT_CHANGES}_` : "_No resource changes._");
   } else {
     const blocks = listed.map((res) => resourceBlock(res, level === "full"));
     sections.push(fencedDiff(blocks.join("\n\n")));
@@ -353,9 +416,12 @@ function tableHeader(anyReport: boolean): string {
 }
 
 function tableRow(ws: WorkspaceReport, anyReport: boolean): string {
+  // Four zeros would read as no changes, so a plan with others says what they are.
+  const { create, update, replace, delete: destroy } = ws.counts;
+  const sentence = create + update + replace + destroy === 0 ? workspaceSentence(ws) : NO_CHANGES;
   const cells = [
     workspaceStatusIcon(ws),
-    labelText(ws, "cell"),
+    labelText(ws, "cell") + (sentence === NO_CHANGES ? "" : ` — ${sentence}`),
     String(ws.counts.create),
     String(ws.counts.update),
     String(ws.counts.replace),
@@ -375,13 +441,13 @@ function summaryTable(report: AggregateReport): string {
 /** A workspace's fold: its status, label and change sentence. */
 function workspaceHeading(ws: WorkspaceReport): string {
   const open = destructiveChanges(ws.counts) > 0 ? " open" : "";
-  const heading = `${workspaceStatusIcon(ws)} <b>${labelText(ws, "html")}</b> — ${changeSentence(ws.counts)}`;
+  const heading = `${workspaceStatusIcon(ws)} <b>${labelText(ws, "html")}</b> — ${workspaceSentence(ws)}`;
   return `<details${open}><summary>${heading}</summary>`;
 }
 
 /** The totals line and the alerts, each a block of its own; every level writes them before the table. */
 function headBlocks(report: AggregateReport, options: MarkdownOptions): string[] {
-  const blocks = [`**${changeSentence(report.counts)}.**`];
+  const blocks = [`**${planSentence(report)}.**`];
   const destructive = destructiveChanges(report.counts);
   if (destructive > 0) {
     blocks.push(`> [!WARNING]\n> ${destructive} resource${destructive === 1 ? "" : "s"} will be destroyed or replaced.`);
@@ -914,12 +980,12 @@ export function renderCheckOutput(
   ws: WorkspaceReport,
   options: MarkdownOptions = {},
 ): { title: string; summary: string; text: string } {
-  const title = ws.errored ? `Plan errored — ${changeSentence(ws.counts)}` : changeSentence(ws.counts);
+  const title = checkTitle(workspaceSentence(ws));
 
   const summaryLines: string[] = [`### ${workspaceStatusIcon(ws)} ${labelText(ws, "inline")}`, ""];
   if (ws.directory) summaryLines.push(`Directory: ${codeSpan(ws.directory)}`);
   if (ws.workspace) summaryLines.push(`Workspace: ${codeSpan(ws.workspace)}`);
-  summaryLines.push(`Terraform: ${codeSpan(ws.terraformVersion)}`, "", `**${changeSentence(ws.counts)}.**`);
+  summaryLines.push(`Terraform: ${codeSpan(ws.terraformVersion)}`, "", `**${workspaceSentence(ws)}.**`);
   if (safeHttpUrl(ws.reportUrl)) summaryLines.push("", `[Open the full visual diff](${safeHttpUrl(ws.reportUrl)})`);
   if (destructiveChanges(ws.counts) > 0) {
     summaryLines.push(

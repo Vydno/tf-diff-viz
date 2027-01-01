@@ -174,6 +174,8 @@ export interface RunRecordInput {
   runUrl: string;
   createdAt: string;
   counts: Counts;
+  /** As the `has-changes` output. */
+  hasChanges: boolean;
   /** The report's `index.html` shows sensitive values. */
   sensitive: boolean;
 }
@@ -203,7 +205,7 @@ export interface RunRecord {
 
 export function runRecord(location: SiteLocation, input: RunRecordInput): RunRecord {
   const { counts } = input;
-  // The same sums the action's `total`, `destructive` and `has-changes` outputs give.
+  // The same sums the action's `total` and `destructive` outputs give.
   const total = totalChanges(counts);
   return {
     schema: RUN_RECORD_SCHEMA,
@@ -220,7 +222,7 @@ export function runRecord(location: SiteLocation, input: RunRecordInput): RunRec
     runUrl: input.runUrl,
     createdAt: input.createdAt,
     counts: { create: counts.create, update: counts.update, delete: counts.delete, replace: counts.replace, total },
-    hasChanges: total > 0,
+    hasChanges: input.hasChanges,
     destructive: destructiveChanges(counts) > 0,
     sensitive: input.sensitive,
     path: `${location.prefix}index.html`,
@@ -241,16 +243,16 @@ export function recordJson(record: RunRecord): string {
 export function readRunRecord(location: SiteLocation, text: string): RunRecord | undefined {
   try {
     const found = JSON.parse(text) as RunRecord;
-    const { version, workspace, ref, actor, repository, runUrl, createdAt, sensitive } = found;
+    const { version, workspace, ref, actor, repository, runUrl, createdAt, hasChanges, sensitive } = found;
     const { create, update, delete: deleted, replace, total } = found.counts;
     if (typeof version !== "string" || !RELEASE.test(version)) return undefined;
     if (![workspace, ref, actor, repository, runUrl, createdAt].every((value) => typeof value === "string")) return undefined;
     // `total` also counts resources only forgotten, which the record does not list apart.
     const forget = total - create - update - deleted - replace;
-    if (typeof sensitive !== "boolean" || ![create, update, deleted, replace, forget].every((n) => Number.isSafeInteger(n) && n >= 0)) return undefined;
+    if (typeof hasChanges !== "boolean" || typeof sensitive !== "boolean" || ![create, update, deleted, replace, forget].every((n) => Number.isSafeInteger(n) && n >= 0)) return undefined;
     invertedTime(createdAt);
     const counts = { ...emptyCounts(), create, update, delete: deleted, replace, forget };
-    const record = { ...runRecord(location, { workspace, ref, actor, repository, runUrl, createdAt, counts, sensitive }), version };
+    const record = { ...runRecord(location, { workspace, ref, actor, repository, runUrl, createdAt, counts, hasChanges, sensitive }), version };
     return recordJson(record) === text ? record : undefined;
   } catch {
     // Not JSON, not an object, or a time that is none.

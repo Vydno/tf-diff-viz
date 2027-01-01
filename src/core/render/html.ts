@@ -1,5 +1,6 @@
 import {
   COUNTED_ACTIONS,
+  emptyCounts,
   totalChanges,
   type AggregateReport,
   type AttrChange,
@@ -24,7 +25,7 @@ import { moduleCount, modulesPageBudget, renderModulesPanels } from "./modules";
 import { type Budget, pageBudget } from "./longvalue";
 import { type OutputEntry, type OutputsBudget, layoutOutputs, outputsPageBudget, renderOutputsPanel } from "./outputs";
 import { INLINE_VALUE_BUDGET, SENSITIVE_MARK, attrLine, renderAddress, renderAttrRow, renderChips, sr } from "./rows";
-import { changeSentence } from "./markdown";
+import { ERRORED_WITHOUT_CHANGES, otherParts, workspaceChanges, workspaceSentence } from "./markdown";
 import { CLIENT_SCRIPT, CLIENT_SCRIPT_MODULES } from "./client";
 import {
   TALLY_ACTIONS,
@@ -330,7 +331,10 @@ function renderStats(ws: WorkspaceReport, readsTab: boolean): string {
       `</div>`,
     ].join("");
   });
-  return `<div class="stats">${items.join("")}</div>`;
+  // A row of zeros would read as no changes. Reads have their own count above.
+  const others = totalChanges(counts) === 0 ? otherParts([{ ...ws, counts: emptyCounts() }]) : [];
+  const rest = others.map(({ count, text }) => `<div class="stat"><b>${count}</b><span>${e(text)}</span></div>`);
+  return `<div class="stats">${[...items, ...rest].join("")}</div>`;
 }
 
 /** Group by modes, in toolbar order; the page is rendered grouped by the first. */
@@ -491,11 +495,19 @@ function renderChangesPanel(ws: WorkspaceReport, layout: WorkspaceLayout, page: 
     )
       .filter(([, n]) => n > 0)
       .map(([tab, n]) => `${SECTION_LABELS[tab]} (${n})`);
+    const see = elsewhere.length > 0 ? ` See ${listText(elsewhere)}.` : "";
+    const changes = workspaceChanges(ws);
     const message =
-      elsewhere.length === 0
-        ? "No changes. Infrastructure matches the configuration."
-        : `No resource changes. See ${listText(elsewhere)}.`;
-    return `<div class="empty"><div class="big">✓</div><div>${e(message)}</div></div>`;
+      ws.errored && changes === undefined
+        ? `${ERRORED_WITHOUT_CHANGES}${see}`
+        : elsewhere.length > 0 || ws.other
+          ? `No resource changes${ws.other ? `: ${changes}` : ""}.${see}`
+          : ws.hasChanges
+            ? "No resource changes, but applying this plan changes something that this report does not list."
+            : "No changes. Infrastructure matches the configuration.";
+    // A plan that errored is not done, whatever it lists.
+    const tick = ws.errored ? "" : `<div class="big">✓</div>`;
+    return `<div class="empty">${tick}<div>${e(message)}</div></div>`;
   }
   return (
     renderToolbar(layout.repeat.patterns.length > 0) +
@@ -1032,7 +1044,7 @@ function renderWorkspacePicker(workspaces: WorkspaceReport[]): string {
   const options = workspaces
     .map(
       (ws) =>
-        `<option value="${e(ws.slug)}">${e(ws.label)} — ${e(changeSentence(ws.counts))}</option>`,
+        `<option value="${e(ws.slug)}">${e(ws.label)} — ${e(workspaceSentence(ws))}</option>`,
     )
     .join("");
   return [

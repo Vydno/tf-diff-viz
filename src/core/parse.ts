@@ -10,9 +10,11 @@ import {
   MAX_UNCHANGED_OUTPUTS,
   SCHEMA_VERSION,
   emptyCounts,
+  totalChanges,
   type ChangeAction,
   type Counts,
   type JsonValue,
+  type OtherChanges,
   type OutputChange,
   type ReportMeta,
   type ResourceChange,
@@ -30,6 +32,7 @@ interface RawChange {
   before_sensitive?: JsonValue;
   after_sensitive?: JsonValue;
   replace_paths?: (string | number)[][];
+  /** Without an `id` when the import is by identity, or the id is not known yet. */
   importing?: { id?: string };
 }
 
@@ -60,9 +63,13 @@ interface RawPlan {
   terraform_version?: string;
   timestamp?: string;
   errored?: boolean;
+  /** Terraform 1.8 and later: whether applying the plan would do anything. OpenTofu writes none. */
+  applyable?: boolean;
+  /** Left out, not empty, when the plan has no resource: only outputs, or `-refresh-only`. */
   resource_changes?: RawResourceChange[];
   resource_drift?: RawResourceChange[];
   output_changes?: Record<string, RawChange>;
+  action_invocations?: unknown[];
   planned_values?: { outputs?: unknown };
   prior_state?: { values?: { outputs?: unknown } };
   configuration?: unknown;
@@ -285,6 +292,42 @@ const ACTION_WEIGHT: Record<ChangeAction, number> = {
   "no-op": 6,
 };
 
+/** What the plan does that no action of a resource or an output says. */
+function otherChanges(plan: RawPlan): OtherChanges {
+  const unchanged = (plan.resource_changes ?? []).filter((raw) => classifyActions(raw.change?.actions).action === "no-op");
+  const imports = unchanged.filter((raw) => isPlainObject(raw.change?.importing)).length;
+  const moves = unchanged.filter((raw) => raw.previous_address && raw.previous_address !== raw.address).length;
+  const invocations = Array.isArray(plan.action_invocations) ? plan.action_invocations.length : 0;
+  // Drift is something to record only in a `-refresh-only` plan, which has no
+  // `resource_changes`. An ordinary plan has none either once the last resource
+  // is gone from the configuration; terraform 1.8 and later says that applying
+  // it does nothing, and for an older one and OpenTofu the two are the same.
+  const records = plan.resource_changes === undefined && plan.errored !== true && plan.applyable !== false;
+  const refreshed =
+    records && Array.isArray(plan.resource_drift)
+      ? plan.resource_drift.filter((raw) => classifyActions(raw.change?.actions).action !== "no-op").length
+      : 0;
+  return {
+    ...(imports > 0 ? { imports } : {}),
+    ...(moves > 0 ? { moves } : {}),
+    ...(invocations > 0 ? { invocations } : {}),
+    ...(refreshed > 0 ? { refreshed } : {}),
+  };
+}
+
+/**
+ * Whether `terraform plan -detailed-exitcode` exits 2 for this plan, checked
+ * against real ones in `fixtures/exit-codes.json`; docs/configuration.md has
+ * the limits. Terraform 1.8 and later
+ * decides the exit code by what the plan states as `applyable`; for an older
+ * one and for OpenTofu, by what the plan holds. An errored plan exits 1.
+ */
+function planHasChanges(plan: RawPlan, counts: Counts, outputs: number, other: OtherChanges): boolean {
+  if (plan.errored === true) return false;
+  if (typeof plan.applyable === "boolean") return plan.applyable;
+  return totalChanges(counts) + counts.read + outputs > 0 || Object.keys(other).length > 0;
+}
+
 function byWeightThenAddress(a: ResourceChange, b: ResourceChange): number {
   const weight = ACTION_WEIGHT[a.action] - ACTION_WEIGHT[b.action];
   if (weight !== 0) return weight;
@@ -297,7 +340,9 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
   }
   const plan = input as RawPlan;
 
-  if (!Array.isArray(plan.resource_changes)) {
+  // Every plan has `planned_values`, and a state none.
+  const noResources = plan.resource_changes === undefined && isPlainObject(plan.planned_values);
+  if (!Array.isArray(plan.resource_changes) && !noResources) {
     if (plan.values !== undefined) {
       throw new PlanParseError(
         "This file looks like terraform state, not a plan. " +
@@ -311,6 +356,7 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
     );
   }
 
+  const resourceChanges = plan.resource_changes ?? [];
   const maxAttrs = options.maxAttrsPerResource ?? 500;
   const maxResources = options.maxResources ?? 2000;
   const includeDataSources = options.includeDataSources ?? false;
@@ -321,7 +367,7 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
   const all: ResourceChange[] = [];
   const reads: ResourceChange[] = [];
 
-  for (const raw of plan.resource_changes) {
+  for (const raw of resourceChanges) {
     const resource = toResourceChange(raw, maxAttrs, showSensitive);
     counts[resource.action] += 1;
     if (resource.action === "no-op") continue;
@@ -371,6 +417,7 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
     unchangedOutputs.sort((a, b) => compareText(a.name, b.name));
   }
 
+  const other = otherChanges(plan);
   const now = (options.now ?? (() => new Date()))();
 
   const report: WorkspaceReport = {
@@ -381,7 +428,9 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
     formatVersion: plan.format_version ?? "unknown",
     generatedAt: now.toISOString(),
     errored: plan.errored === true,
+    hasChanges: planHasChanges(plan, counts, outputs.length, other),
     counts,
+    ...(Object.keys(other).length > 0 ? { other } : {}),
     resources,
     dataReads,
     // Over the resources kept, as validate.ts recomputes them from a model,
@@ -391,7 +440,7 @@ export function parsePlan(input: unknown, options: ParseOptions): WorkspaceRepor
     repeatThreshold,
     drift,
     outputs,
-    providers: extractProviders(plan.configuration, plan.resource_changes),
+    providers: extractProviders(plan.configuration, resourceChanges),
     meta: options.meta ?? {},
   };
 

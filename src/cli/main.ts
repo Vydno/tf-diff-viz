@@ -9,7 +9,7 @@ import { ModulesFileError, type ModulesInput } from "../core/modules";
 import { readManifest } from "../core/modules-file";
 import { PlanParseError, parsePlan, type ParseOptions } from "../core/parse";
 import { renderHtml } from "../core/render/html";
-import { changeSentence } from "../core/render/markdown";
+import { workspaceSentence } from "../core/render/markdown";
 import {
   SCHEMA_VERSION,
   addCounts,
@@ -126,9 +126,9 @@ function openInBrowser(file: string): void {
 
 function summarise(ws: WorkspaceReport): string {
   const tint =
-    destructiveChanges(ws.counts) > 0 ? red : totalChanges(ws.counts) > 0 ? yellow : green;
+    ws.errored || destructiveChanges(ws.counts) > 0 ? red : ws.hasChanges || totalChanges(ws.counts) > 0 ? yellow : green;
   const providers = (ws.providers ?? []).map((p) => p.label).join(", ");
-  const head = `  ${bold(ws.label.padEnd(22))} ${tint(changeSentence(ws.counts))}`;
+  const head = `  ${bold(ws.label.padEnd(22))} ${tint(workspaceSentence(ws))}`;
   return providers ? `${head}\n  ${" ".repeat(22)} ${dim(`providers: ${providers}`)}` : head;
 }
 

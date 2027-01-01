@@ -219,7 +219,7 @@ two spaces, with a final newline. Keys in this order:
 | `runUrl` | the workflow run's page, `""` when it cannot be built |
 | `createdAt` | when the report was made, ISO 8601 in UTC, the same instant `<inv>` is taken from |
 | `counts` | the same numbers as the action's `create`, `update`, `delete`, `replace` and `total` outputs |
-| `hasChanges` | `total` is above 0, like the `has-changes` output |
+| `hasChanges` | the [`has-changes`](configuration.md#has-changes) output. It can be `true` with a `total` of 0, for a plan that changes only outputs, and is `false` for an errored plan |
 | `destructive` | something is deleted or replaced, like the `destructive` output above 0 |
 | `sensitive` | whether `index.html` shows sensitive values unmasked |
 | `path` | `index.html` of this run, relative to the root of the tree |
