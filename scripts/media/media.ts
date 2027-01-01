@@ -29,7 +29,7 @@ const README_IMAGES = join(ROOT, "docs", "images");
 
 /** What the report shows as the time it was generated and the directory of the root. */
 const NOW = "2026-01-15T09:30:00.000Z";
-const reportDir = (plan: string) => `/infra/${plan}`;
+const reportDir = (plan: string) => `infra/${plan}`;
 
 const CLIP_SECONDS = { min: 20, max: 30 };
 const CLIP_MAX_BYTES = 5_000_000;
@@ -63,19 +63,20 @@ function planNames(): string[] {
 /** The report of one plan opening in one skin, exactly as the CLI writes it. */
 function renderReport(plan: string, skin: Skin): string {
   const source = join(PLANS, plan);
-  const dir = join(work, plan);
+  const dir = join(work, reportDir(plan));
   const out = join(dir, `${skin}.html`);
   mkdirSync(dir, { recursive: true });
   const packed = join(source, "plan.json.gz");
   const json = existsSync(packed) ? gunzipSync(readFileSync(packed)) : readFileSync(join(source, "plan.json"));
   writeFileSync(join(dir, "plan.json"), json);
-  const args = [`${plan}=plan.json`, "--theme", skin, "--out", out, "--quiet"];
+  const args = [`${plan}=${reportDir(plan)}/plan.json`, "--theme", skin, "--out", out, "--quiet"];
   for (const [flag, file] of [["--modules", "modules.json"], ["--base-modules", "base-modules.json"]] as const) {
     if (existsSync(join(source, file))) args.push(flag, join(source, file));
   }
   execFileSync(process.execPath, ["--import", join(ROOT, "scripts", "media", "pin.mjs"), join(ROOT, "bin", "tf-diff-viz.mjs"), ...args], {
-    cwd: dir,
-    env: { ...process.env, MEDIA_NOW: NOW, MEDIA_DIR: reportDir(plan) },
+    // The report names the directory of the plan relative to this one.
+    cwd: work,
+    env: { ...process.env, MEDIA_NOW: NOW },
     stdio: ["ignore", "ignore", "inherit"],
     // Nothing else runs meanwhile, not even the limit on the whole run.
     timeout: RENDER_TIMEOUT,
@@ -86,7 +87,7 @@ function renderReport(plan: string, skin: Skin): string {
   if (!html.includes(`dir <code>${reportDir(plan)}</code>`)) throw new Error(`${plan}: the report does not show ${reportDir(plan)} as its directory`);
   const local = findLocal(html, localTraces(ROOT, work));
   if (local) throw new Error(`${plan}: the report shows ${local}, which is of this machine`);
-  return `${plan}/${skin}.html`;
+  return `${reportDir(plan)}/${skin}.html`;
 }
 
 /** Fails when the page is not in the state the file name is going to claim. */

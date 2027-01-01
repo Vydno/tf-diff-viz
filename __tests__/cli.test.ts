@@ -1,17 +1,21 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, posix, resolve, win32 } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { beforeAll, describe, expect, it } from "vitest";
-import { UsageError, parseCliArgs } from "../src/cli/args";
+import { findLocal } from "../scripts/media/local";
+import { UsageError, parseCliArgs, reportDirectory } from "../src/cli/args";
 
 const ROOT = resolve(__dirname, "..");
 const CLI = join(ROOT, "bin", "tf-diff-viz.mjs");
@@ -76,6 +80,27 @@ function stubTerraform(dir: string, planFixture: string): string {
   void planFixture;
   return path;
 }
+
+describe("reportDirectory", () => {
+  it.each([
+    ["below the working directory", "/w/repo/envs/prod", "envs/prod"],
+    ["below it, with a name that starts with dots", "/w/repo/..prod", "..prod"],
+    ["the working directory", "/w/repo", undefined],
+    ["its parent", "/w", undefined],
+    ["beside it, with a name that starts the same", "/w/repo-two/prod", undefined],
+    ["somewhere else", "/home/someone/prod", undefined],
+  ])("%s", (_, dir, shown) => {
+    expect(reportDirectory(dir, "/w/repo", posix)).toBe(shown);
+  });
+
+  it.each([
+    ["below the working directory", "C:\\repo\\envs\\prod", "envs/prod"],
+    ["beside it", "C:\\other\\prod", undefined],
+    ["on another drive", "D:\\infra\\prod", undefined],
+  ])("on Windows, %s", (_, dir, shown) => {
+    expect(reportDirectory(dir, "C:\\repo", win32)).toBe(shown);
+  });
+});
 
 describe("parseCliArgs", () => {
   it("derives a label from the plan's directory", () => {
@@ -176,6 +201,59 @@ describe("tf-diff-viz CLI", () => {
     expect(result.stdout).toContain("2 to add, 2 to change, 1 to replace, 1 to destroy");
   });
 
+  describe("says nothing of where on the machine the plan was", () => {
+    const PLANS = join(ROOT, "examples", "plans");
+    const names = readdirSync(PLANS, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+
+    /** A copy of the examples, so that the directory is one no plan could mention by chance. */
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), "tfdv-repo-")));
+    beforeAll(() => {
+      cpSync(PLANS, join(repo, "plans"), { recursive: true });
+      for (const name of names) {
+        const packed = join(repo, "plans", name, "plan.json.gz");
+        if (existsSync(packed)) writeFileSync(join(repo, "plans", name, "plan.json"), gunzipSync(readFileSync(packed)));
+      }
+    });
+
+    /** The report and the model of an example, the way `cwd` and `plan` name it. */
+    function draw(name: string, cwd: string, plan: string): { html: string; model: string } {
+      const at = (file: string) => join(repo, "plans", name, file);
+      const modules = existsSync(at("modules.json")) ? ["--modules", at("modules.json"), "--base-modules", at("base-modules.json")] : [];
+      const result = runCli([plan, ...modules, "-o", "r.html", "--json", "m.json"], cwd);
+      expect(result.status, result.stderr).toBe(0);
+      const [html, model] = ["r.html", "m.json"].map((file) => readFileSync(join(cwd, file), "utf8")) as [string, string];
+      // By name too, which also finds a way there such as `../tfdv-repo-x/plans`.
+      for (const text of [html, model]) {
+        expect(text.includes("tfdv-repo-")).toBe(false);
+        expect(findLocal(text, { paths: [repo, ROOT, tmpdir(), realpathSync(tmpdir()), homedir()], names: [] })).toBeUndefined();
+      }
+      return { html, model };
+    }
+    const shown = (html: string) => /<span>dir <code>([^<]*)<\/code>/.exec(html)?.[1];
+
+    it.each(names)("%s, by a relative and by an absolute path", (name) => {
+      for (const plan of [`plans/${name}/plan.json`, join(repo, "plans", name, "plan.json")]) {
+        const { html, model } = draw(name, repo, plan);
+        expect(shown(html)).toBe(`plans/${name}`);
+        expect(JSON.parse(model).workspaces[0].directory).toBe(`plans/${name}`);
+      }
+    });
+
+    it("names no directory for a plan in the current one, or outside it", () => {
+      const elsewhere = mkdtempSync(join(tmpdir(), "tfdv-cli-"));
+      for (const [cwd, plan] of [
+        [join(repo, "plans", "drift"), "plan.json"],
+        [join(repo, "plans", "mixed"), "../drift/plan.json"],
+        [elsewhere, join(repo, "plans", "drift", "plan.json")],
+      ] as const) {
+        const { html, model } = draw("drift", cwd, plan);
+        expect(html).toContain("<h1>drift</h1>");
+        expect(shown(html)).toBeUndefined();
+        expect(JSON.parse(model).workspaces[0]).not.toHaveProperty("directory");
+      }
+    });
+  });
+
   it("writes index.html when the output has no .html extension", () => {
     const result = runCli([fixture("plan-mixed.json"), "-o", "out/dir"]);
     expect(result.status).toBe(0);
@@ -243,7 +321,8 @@ describe("tf-diff-viz CLI", () => {
   });
 
   it("runs terraform plan itself and reports the result", () => {
-    const dir = mkdtempSync(join(tmpdir(), "tfdv-run-"));
+    // The real path: macOS keeps temp dirs behind a symlink, and a path through one is not below the working directory.
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "tfdv-run-")));
     const infra = join(dir, "infra");
     mkdirSync(infra);
     const bin = stubTerraform(dir, fixture("plan-mixed.json"));
@@ -267,6 +346,10 @@ describe("tf-diff-viz CLI", () => {
     const passed = readFileSync(argsLog, "utf8");
     expect(passed).toContain("-input=false");
     expect(passed).toContain("-var-file=dev.tfvars");
+
+    const html = readFileSync(join(dir, "report.html"), "utf8");
+    expect(/<span>dir <code>([^<]*)<\/code>/.exec(html)?.[1]).toBe("infra");
+    expect(html.includes("tfdv-run-")).toBe(false);
   });
 
   it("explains a missing binary instead of crashing", () => {

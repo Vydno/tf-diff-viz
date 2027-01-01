@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { generateLargePlan } from "../scripts/gen-large-plan";
@@ -38,7 +38,7 @@ const render = (plan: string, options: RenderPlanOptions = {}) => renderAll([{ p
 
 function cli(args: string[]): string {
   const out = join(mkdtempSync(join(work, "cli-")), "report.html");
-  execFileSync(process.execPath, [CLI, ...args, "-o", out], { stdio: "pipe" });
+  execFileSync(process.execPath, [CLI, ...args, "-o", out], { cwd: ROOT, stdio: "pipe" });
   return read(out);
 }
 
@@ -74,7 +74,7 @@ const withModules: [plan: string, modules: string, base?: string][] = [
 describe("the browser bundle", () => {
   it.each(plans)("draws %s as the CLI does", (name) => {
     const html = cli([`some <label>=${fixture(name)}`, "--title", "A & B", "--theme", "aws"]);
-    const options = { label: "some <label>", title: "A & B", theme: "aws", directory: FIXTURES };
+    const options = { label: "some <label>", title: "A & B", theme: "aws", directory: "fixtures" };
     expectSame(render(read(fixture(name)), options).html, html);
   });
 
@@ -83,7 +83,7 @@ describe("the browser bundle", () => {
     expect(html).toContain('data-tab="modules"');
     const options = {
       label: "prod",
-      directory: FIXTURES,
+      directory: "fixtures",
       modules: read(fixture(modules)),
       ...(base ? { baseModules: read(fixture(base)) } : {}),
     };
@@ -92,7 +92,7 @@ describe("the browser bundle", () => {
 
   it("draws a large plan as the CLI does, whatever the language of the machine", () => {
     const html = cli([`prod=${large}`]);
-    const job = { plan: read(large), options: { label: "prod", directory: dirname(large) } };
+    const job = { plan: read(large), options: { label: "prod" } };
     // Lithuanian sorts "y" before "k", so an order left to the machine would show.
     for (const locale of ["en_US.UTF-8", "lt_LT.UTF-8"]) {
       expectSame(renderAll([job], { LC_ALL: locale })[0]!.html, html);

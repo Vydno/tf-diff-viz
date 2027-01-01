@@ -15,6 +15,9 @@ request is merged.
   theme, light and dark, attached to each release.
 - **Storage templates** (#23): Terraform for a private bucket to keep reports in,
   on Cloudflare R2 behind Access or on S3, with example workflows.
+- **No local paths in CLI reports** (#38): the report and the `--json` model name
+  the plan's directory relative to the one the CLI runs in, or not at all. They
+  held its absolute path before.
 
 ## 1.0.0
 

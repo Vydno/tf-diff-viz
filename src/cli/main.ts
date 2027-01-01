@@ -21,7 +21,7 @@ import {
 } from "../core/types";
 import { slugify, uniqueSlug } from "../core/util";
 import { VERSION } from "../version";
-import { HELP, UsageError, parseCliArgs, type CliOptions, type PlanTarget } from "./args";
+import { HELP, UsageError, parseCliArgs, reportDirectory, type CliOptions, type PlanTarget } from "./args";
 
 /** Built at runtime so the source file stays free of control characters. */
 const ESC = String.fromCharCode(27);
@@ -162,11 +162,12 @@ async function main(argv: string[]): Promise<number> {
     const path = options.run ? createPlan(target, options) : target.path;
     const json = await loadPlanJson(path, target, options);
 
+    const directory = reportDirectory(target.dir);
     const parseOptions: ParseOptions = {
       label: target.label,
       slug: uniqueSlug(slugify(target.label), takenSlugs),
       now: () => generatedAt,
-      directory: target.dir,
+      ...(directory !== undefined ? { directory } : {}),
       includeDataSources: options.includeDataSources,
       includeDrift: options.includeDrift,
       maxResources: options.maxResources,
