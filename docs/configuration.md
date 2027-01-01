@@ -59,11 +59,17 @@ Three actions, used together or separately:
 | `delete` | Number of resources to destroy. |
 | `replace` | Number of resources to replace. |
 | `read` | Number of data sources to read. |
-| `total` | Number of changes, without no-ops and data reads. |
+| `total` | Number of resources that change, without no-ops and data reads. Output changes are not included. |
 | `destructive` | Number of resources to destroy or replace. |
-| `has-changes` | `true` when the plan changes anything. |
+| `has-changes` | `true` when any resource changes, that is when `total` is above 0. Output changes are not included. |
 | `errored` | `true` when terraform reported an error while planning. |
 | `check-url` | URL of the check run. |
+
+The counts, `has-changes` and `summary` cover resources and data sources, not
+outputs. A plan that changes only outputs therefore reports no changes:
+`has-changes` is `false`, `total` is `0` and `summary` is `no changes`
+([#61](https://github.com/Vydno/tf-diff-viz/issues/61)). Do not skip an apply on
+`has-changes` alone if your outputs matter.
 
 ```yaml
 - uses: Vydno/tf-diff-viz@v1
@@ -106,9 +112,9 @@ Three actions, used together or separately:
 | `update` | Resources to update in place, over all workspaces. |
 | `delete` | Resources to destroy, over all workspaces. |
 | `replace` | Resources to replace, over all workspaces. |
-| `total` | Changes, over all workspaces. |
+| `total` | Resources that change, over all workspaces. Output changes are not included. |
 | `destructive` | Resources to destroy or replace, over all workspaces. |
-| `has-changes` | `true` when any workspace changes anything. |
+| `has-changes` | `true` when any resource changes in any workspace. Output changes are not included: plans that change only outputs give `false` ([#61](https://github.com/Vydno/tf-diff-viz/issues/61)). |
 | `missing` | Names from `expected-workspaces` that did not report, joined with commas. |
 | `comment-url` | URL of the pull request comment. |
 | `check-url` | URL of the summary check run. |

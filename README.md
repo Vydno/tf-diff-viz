@@ -315,7 +315,8 @@ jobs:
     # ... download artifacts, then run tf-diff-viz/aggregate
 ```
 
-The full workflow is in [`examples/matrix.yml`](examples/matrix.yml). A
+The full workflow is in [`examples/matrix.yml`](examples/matrix.yml). To sign in
+to a cloud through OIDC, as it does, the plan job needs `id-token: write`. A
 workspace that was selected but never reported — because its job failed — is
 called out in the comment and fails the summary check, so a red matrix leg
 cannot disappear. That takes `expected-workspaces` on the aggregate step: pass it

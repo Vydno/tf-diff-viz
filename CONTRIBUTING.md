@@ -11,7 +11,9 @@ secrets. Cut the case down to made-up values, as in `fixtures/` and
 
 ## Set up
 
-You need git and Node; CI uses Node 24. Terraform is not needed for the tests.
+You need git and Node: 22 from 22.12 on, 24, or 26 and later, because the test
+runner supports no other. CI uses Node 24. The wider `engines` range in
+`package.json` is for running the CLI. Terraform is not needed for the tests.
 
 ```bash
 npm ci
@@ -53,7 +55,8 @@ Some changes need more:
 
 - **The look of the report:** run `npm run browser-check` and `npm run xss-check`,
   which need Chrome. If the pictures in the README change, make them again on
-  macOS with `npm run media -- --readme` ([docs/media.md](docs/media.md)).
+  macOS with `npm run media -- --screenshots --readme`, which needs no ffmpeg
+  ([docs/media.md](docs/media.md)).
 - **The Worker:** in `cf-worker/`, with Node 22.18 or later, run `npm ci`,
   `npm run typecheck` and `npm test`.
 - **The Terraform templates:** CI runs `terraform fmt`, `validate` and `test` on

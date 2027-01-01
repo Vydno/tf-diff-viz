@@ -275,7 +275,7 @@ overridden by an administrator.
 | `none` | never |
 | `error` (default) | terraform reported an error while planning |
 | `destroy` | anything would be destroyed or replaced, or the plan errored |
-| `changes` | anything would change at all, or the plan errored |
+| `changes` | any resource would change, or the plan errored. Output changes are not included: a plan that changes only outputs passes ([#61](https://github.com/Vydno/tf-diff-viz/issues/61)) |
 
 ## The report cannot run anything but its own script
 

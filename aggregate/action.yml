@@ -120,11 +120,11 @@ outputs:
   replace:
     description: "Total number of resources to be replaced."
   total:
-    description: "Total number of changes across every workspace."
+    description: "Number of resources that change across every workspace. Output changes are not included."
   destructive:
     description: "Total number of resources to be destroyed or replaced."
   has-changes:
-    description: "`true` when any workspace changes anything."
+    description: "`true` when any resource changes in any workspace. Output changes are not included: plans that change only outputs give `false`."
   missing:
     description: >-
       Comma separated names from `expected-workspaces` that never reported. A

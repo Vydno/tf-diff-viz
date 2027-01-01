@@ -184,11 +184,11 @@ outputs:
   read:
     description: "Number of data sources to be read."
   total:
-    description: "Total number of changes, excluding no-ops and data reads."
+    description: "Number of resources that change, excluding no-ops and data reads. Output changes are not included."
   destructive:
     description: "Number of resources to be destroyed or replaced."
   has-changes:
-    description: "`true` when the plan changes anything."
+    description: "`true` when any resource changes. Output changes are not included: a plan that changes only outputs gives `false`."
   errored:
     description: "`true` when terraform reported an error while planning."
   check-url:

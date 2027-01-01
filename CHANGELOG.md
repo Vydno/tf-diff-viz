@@ -40,7 +40,7 @@ request and as an HTML report, without a service to host or sign up for.
 
 - `Vydno/tf-diff-viz` turns one plan, binary or JSON, into an HTML report, a job
   summary and a check run. `fail-on` decides whether an error, a destroy or any
-  change fails the check, so a branch rule can hold the merge.
+  resource change fails the check, so a branch rule can hold the merge.
 - `Vydno/tf-diff-viz/aggregate` merges the reports of a matrix into one page, one
   pull request comment that is edited in place, and one check run. A workspace
   that should have reported and did not is named and fails the check.

@@ -166,5 +166,6 @@ jobs:
           # survive "Re-run failed jobs"; the ones above need a full re-run.
           # OPTION history-worker: uncomment the next line and delete `workspace-url` above
           # workspace-url: ${{ vars.PLANS_URL }}/view/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}
-          # To block the merge on a destroy, set `fail-on: destroy` here, after
-          # the upload, so the pages are published either way.
+          # To fail the check on a destroy, set `fail-on: destroy` here, after
+          # the upload, so the pages are published either way. It blocks the merge
+          # only if the repository requires this check.

@@ -10,6 +10,7 @@ npm run media                     # everything, about two minutes
 npm run media -- --screenshots    # no clip, so no ffmpeg needed
 npm run media -- --clip           # the clip alone
 npm run media -- --readme         # everything, then update docs/images/ (macOS)
+npm run media -- --screenshots --readme   # the same without the clip and ffmpeg
 ```
 
 Each run empties `media/` first.
