@@ -29,6 +29,9 @@
     // Where links to runs, pull requests and commits may go. Empty means https://github.com;
     // for GitHub Enterprise Server, set its origin, such as "https://github.example.com".
     "GITHUB_ORIGIN": "",
+    // The path the site is under when it shares its host, such as "/live": no trailing slash.
+    // Empty means the root of the host. See README, "Under a path".
+    "BASE_PATH": "",
     // Set both: the worker verifies the Cloudflare Access token with them.
     // Until then it refuses every request with a 500. See README, step 5.
     "ACCESS_TEAM_DOMAIN": "",

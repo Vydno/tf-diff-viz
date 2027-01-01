@@ -54,7 +54,8 @@ terraform output -raw wrangler_settings
 
 Put `routes`, `r2_buckets` and `vars` into the checkout's
 `cf-worker/wrangler.jsonc`, in place of the keys of the same name (`routes` is
-commented out there). `vars` holds every variable the Worker has. Leave
+commented out there). `vars` holds every variable this setup needs: `BASE_PATH`
+is for a Worker that shares its hostname, and here it has its own. Leave
 `workers_dev` and `preview_urls` at `false`: Access guards the hostname, not a
 `workers.dev` address. Then:
 

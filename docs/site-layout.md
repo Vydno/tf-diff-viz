@@ -255,6 +255,9 @@ drop `/index.html`, so that links also survive
 workspace-url: https://plans.example.com/view/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}
 ```
 
+A Worker [under a path](../cf-worker/README.md#under-a-path) has that path before
+`/view/`. The keys in the bucket do not change.
+
 `{slug}` is filled in with each workspace's slug, and must be in the path or
 the query. See [`examples/workflows/`](../examples/workflows) for complete
 workflows.

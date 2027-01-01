@@ -8,6 +8,8 @@
  *   /workspace/<slug>                   one workspace's history
  *   /view/<scope>/<sha>/<run>/<slug>    a run's report, framed, with navigation
  *   /runs/<scope>/<sha>/<run>/<slug>/   the stored report (and run.json), as is
+ *
+ * With BASE_PATH set, all of these are under that prefix and nothing is outside it.
  */
 import { accessConfig, checkAccess, type AccessKeys, type Fetcher } from "./access";
 import type { Env } from "./env";
@@ -16,6 +18,7 @@ import { parseHomeCursor } from "./home-cursor";
 import { isSha, isSlug, parseRawPath, parseViewPath, prScope, runKey } from "./layout";
 import { forgeOrigin } from "./meta";
 import { serveRaw } from "./raw";
+import { Site } from "./site";
 import { MetaCache, Store } from "./store";
 import { STYLESHEET, STYLESHEET_PATH } from "./style";
 import { homePage, messagePage, namesPage, otherAttemptPage, scopePage, viewPage, workspacePage } from "./views";
@@ -31,17 +34,19 @@ const PAGE_NUMBER = /^[1-9][0-9]{0,4}$/;
 /** R2 cursors are opaque; accept printable ASCII of sane length and let R2 judge the rest. */
 const CURSOR = /^[\x21-\x7e]{1,1024}$/;
 
-function notFound(): Response {
-  return htmlResponse(messagePage("Not found", "There is nothing at this address."), 404);
+function notFound(site: Site): Response {
+  return htmlResponse(messagePage(site, "Not found", "There is nothing at this address."), 404);
 }
 
-function badRequest(message: string): Response {
-  return htmlResponse(messagePage("Bad request", message), 400);
+function badRequest(site: Site, message: string): Response {
+  return htmlResponse(messagePage(site, "Bad request", message), 400);
 }
 
-async function route(request: Request, env: Env, deps: HandlerDeps, mode: SandboxMode, forge: string): Promise<Response> {
+async function route(request: Request, env: Env, deps: HandlerDeps, mode: SandboxMode, forge: string, site: Site): Promise<Response> {
   const url = new URL(request.url);
-  const path = url.pathname;
+  if (site.isBare(url.pathname)) return textResponse("Moved", 308, { Location: site.home() + url.search });
+  const path = site.pathOf(url.pathname);
+  if (path === undefined) return notFound(site);
   const query = url.searchParams;
   const now = deps.now();
   const store = new Store(env.BUCKET, deps.cache, now, forge);
@@ -64,46 +69,46 @@ async function route(request: Request, env: Env, deps: HandlerDeps, mode: Sandbo
   if (path === "/") {
     const afterParam = query.get("after");
     const after = afterParam === null ? undefined : parseHomeCursor(afterParam);
-    if (afterParam !== null && !after) return badRequest("This page link is not valid.");
-    return htmlResponse(homePage(await store.home(after), now, after !== undefined));
+    if (afterParam !== null && !after) return badRequest(site, "This page link is not valid.");
+    return htmlResponse(homePage(site, await store.home(after), now, after !== undefined));
   }
 
   if (path === "/pr" || path === "/pr/") {
     const scopes = await store.scopes();
-    return htmlResponse(namesPage("prs", scopes.names, scopes.complete));
+    return htmlResponse(namesPage(site, "prs", scopes.names, scopes.complete));
   }
 
   if (path === "/workspace" || path === "/workspace/") {
     const slugs = await store.workspaceSlugs();
-    return htmlResponse(namesPage("workspaces", slugs.names, slugs.complete));
+    return htmlResponse(namesPage(site, "workspaces", slugs.names, slugs.complete));
   }
 
   const scopeMatch = /^\/pr\/([^/]+)\/?$/.exec(path);
   if (scopeMatch || path === "/manual" || path === "/manual/") {
     const scope = scopeMatch ? prScope(scopeMatch[1]!) : "manual";
-    if (!scope) return notFound();
+    if (!scope) return notFound(site);
     const sha = query.get("sha") ?? undefined;
     const pageParam = query.get("page") ?? "1";
-    if ((sha !== undefined && !isSha(sha)) || !PAGE_NUMBER.test(pageParam)) return badRequest("This page link is not valid.");
+    if ((sha !== undefined && !isSha(sha)) || !PAGE_NUMBER.test(pageParam)) return badRequest(site, "This page link is not valid.");
     const pageNumber = Number(pageParam);
-    return htmlResponse(scopePage(scope, sha, pageNumber, await store.scope(scope, sha, pageNumber), now));
+    return htmlResponse(scopePage(site, scope, sha, pageNumber, await store.scope(scope, sha, pageNumber), now));
   }
 
   const workspaceMatch = /^\/workspace\/([^/]+)\/?$/.exec(path);
   if (workspaceMatch) {
     const slug = workspaceMatch[1]!;
-    if (!isSlug(slug)) return notFound();
+    if (!isSlug(slug)) return notFound(site);
     const cursor = query.get("cursor") ?? undefined;
-    if (cursor !== undefined && !CURSOR.test(cursor)) return badRequest("This page link is not valid.");
+    if (cursor !== undefined && !CURSOR.test(cursor)) return badRequest(site, "This page link is not valid.");
     let data;
     try {
       data = await store.workspace(slug, cursor);
     } catch (err) {
       // An R2 cursor from an old or edited link is refused by R2 itself.
-      if (cursor !== undefined) return badRequest("This page link is not valid any more. Start again from the newest runs.");
+      if (cursor !== undefined) return badRequest(site, "This page link is not valid any more. Start again from the newest runs.");
       throw err;
     }
-    return htmlResponse(workspacePage(slug, data, now, cursor !== undefined));
+    return htmlResponse(workspacePage(site, slug, data, now, cursor !== undefined));
   }
 
   const ref = parseViewPath(path);
@@ -117,12 +122,12 @@ async function route(request: Request, env: Env, deps: HandlerDeps, mode: Sandbo
     ]);
     if (!hasReport && meta.status === "missing") {
       const same = attempts.legs.filter((leg) => leg.slug === ref.slug);
-      return same.length > 0 ? htmlResponse(otherAttemptPage(ref, { legs: same, complete: attempts.complete }), 404) : notFound();
+      return same.length > 0 ? htmlResponse(otherAttemptPage(site, ref, { legs: same, complete: attempts.complete }), 404) : notFound(site);
     }
-    return htmlResponse(viewPage({ ref, meta, hasReport, siblings, neighbours, attempts }, now, mode));
+    return htmlResponse(viewPage(site, { ref, meta, hasReport, siblings, neighbours, attempts }, now, mode));
   }
 
-  return notFound();
+  return notFound(site);
 }
 
 export function createHandler(overrides: Partial<HandlerDeps> = {}) {
@@ -159,13 +164,15 @@ export function createHandler(overrides: Partial<HandlerDeps> = {}) {
     if (!mode) return textResponse('REPORT_SANDBOX must be "strict" or "same-origin"', 500);
     const forge = forgeOrigin(env.GITHUB_ORIGIN);
     if (!forge) return textResponse('GITHUB_ORIGIN must be an https origin, such as "https://github.example.com"', 500);
+    const site = Site.at(env.BASE_PATH);
+    if (!site) return textResponse('BASE_PATH must be empty or a path such as "/live", without a trailing slash', 500);
 
     let response: Response;
     try {
-      response = await route(request, env, deps, mode, forge);
+      response = await route(request, env, deps, mode, forge, site);
     } catch (err) {
       console.error(`request failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 500));
-      response = htmlResponse(messagePage("Storage error", "The bucket could not be read. Try again in a moment."), 502);
+      response = htmlResponse(messagePage(site, "Storage error", "The bucket could not be read. Try again in a moment."), 502);
     }
     return method === "HEAD" ? withoutBody(response) : response;
   };

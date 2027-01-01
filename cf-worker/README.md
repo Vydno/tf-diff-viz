@@ -30,7 +30,8 @@ GitHub Actions ──(R2 API token, write)──▶ R2 bucket ◀──(binding:
 | `/runs/<scope>/<sha>/<run>/<slug>/run.json` | The stored metadata, as inert JSON | **1** get |
 | `/assets/style-<hash>.css` | The one stylesheet | none |
 
-Every other path is a 404, and only `GET` and `HEAD` are answered.
+Every other path is a 404, and only `GET` and `HEAD` are answered. With
+[`BASE_PATH`](#under-a-path) set, all of these are under that path.
 
 ## Bucket layout
 
@@ -140,6 +141,8 @@ Edit `wrangler.jsonc`:
   Server, set your server's origin, for example `https://github.example.com`.
   Links to runs, pull requests and commits are shown only when the run's URL
   is on this origin. Anything that is not an https origin gives a 500.
+- `vars.BASE_PATH`: leave it empty when the worker has the hostname to itself.
+  Otherwise see [Under a path](#under-a-path).
 
 ### 4. Put the hostname behind Cloudflare Access before the first deploy
 
@@ -206,6 +209,35 @@ npx wrangler deploy
 
 `npm run build` bundles the worker without deploying it. CI runs the same
 checks (`.github/workflows/cf-worker.yml`), and CI never deploys.
+
+## Under a path
+
+The worker can share a hostname with something else, for example at
+`https://www.example.com/live/`. Set the path in `wrangler.jsonc`, and give the
+worker two routes in place of the custom domain, which would take the whole
+hostname:
+
+```jsonc
+"routes": [
+  { "pattern": "www.example.com/live", "zone_name": "example.com" },
+  { "pattern": "www.example.com/live/*", "zone_name": "example.com" }
+],
+"vars": { "BASE_PATH": "/live" } // and the other variables
+```
+
+- `BASE_PATH` starts with `/` and has no trailing slash. Each segment is made of
+  letters, digits, `.`, `_`, `~` and `-`, and is not `.` or `..`. Anything else
+  gives a 500.
+- Every link, redirect and asset address of the worker is under the path.
+  `/live` redirects to `/live/`, and a request outside the path, `/livex`
+  included, is a 404.
+- The worker takes the path off itself, so whatever forwards requests to it must
+  leave the path in.
+- The keys in the bucket stay as they are. Links you build yourself, such as
+  `workspace-url`, need the path: `https://www.example.com/live/view/...`.
+- The Access application has to cover the path and everything below it.
+- Keep `REPORT_SANDBOX` at `strict`. With `same-origin`, a report's script runs as
+  the whole hostname, so a hostile report also reaches whatever else is there.
 
 ## Review marks and the report frame
 
