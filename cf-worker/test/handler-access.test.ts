@@ -33,6 +33,7 @@ const ROUTES: [path: string, status: number][] = [
   ["/workspace", 200],
   ["/workspace/", 200],
   ["/workspace/prod", 200],
+  ["/workspace/prod/latest", 302],
   [`/view/${RUN}`, 200],
   [`/runs/${RUN}/`, 200],
   [`/runs/${RUN}/index.html`, 200],
