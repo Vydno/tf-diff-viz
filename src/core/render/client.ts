@@ -2422,7 +2422,19 @@ export const CLIENT_SOURCE = String.raw`
     else selectTab(section, link.tab);
   }
 
+  // The page arrives with every workspace and every tab's panel in view, for a
+  // reader without this script; selectWorkspace then leaves one workspace.
+  function foldTabs(list) {
+    for (var i = 0; i < list.length; i++) {
+      var panels = list[i].querySelectorAll('[role="tabpanel"]');
+      for (var j = 0; j < panels.length; j++) {
+        panels[j].hidden = panels[j].getAttribute("data-panel") !== DEFAULT_TAB;
+      }
+    }
+  }
+
   if (sections.length > 0) {
+    foldTabs(sections);
     selectWorkspace(sections[0].getAttribute("data-ws"), false);
     openFromHash();
     // An older "#<anchor>" link is also a plain element id, so once the page

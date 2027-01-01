@@ -121,8 +121,9 @@ function report(...workspaces: WorkspaceReport[]): AggregateReport {
 function panel(html: string, slug = "prod"): string {
   const start = html.indexOf(`<div class="tabpanel" role="tabpanel" id="${slug}--panel-modules"`);
   if (start === -1) return "";
-  const end = html.indexOf('<div class="tabpanel"', start + 1);
-  return html.slice(start, end === -1 ? html.indexOf("</section>", start) : end);
+  // The next panel, or the heading it has where there are no tabs.
+  const length = html.slice(start + 1).search(/<h2 class="ns ns-h">|<div class="tabpanel"/);
+  return html.slice(start, length === -1 ? html.indexOf("</section>", start) : start + 1 + length);
 }
 const render = (ws: WorkspaceReport) => renderHtml(report(ws));
 /** The count on a workspace's Modules tab; undefined when there is no tab. */

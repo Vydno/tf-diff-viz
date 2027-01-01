@@ -15,6 +15,8 @@ request is merged.
   theme, light and dark, attached to each release.
 - **Storage templates** (#23): Terraform for a private bucket to keep reports in,
   on Cloudflare R2 behind Access or on S3, with example workflows.
+- **Reports without scripts** (#39): with scripts off, or refused by a policy, a
+  report shows the whole plan and a note. It showed an empty page before.
 
 ## 1.0.0
 
