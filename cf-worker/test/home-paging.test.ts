@@ -9,6 +9,7 @@ import { comparePlaces, formatHomeCursor, parseHomeCursor, placeOfJunk, type Car
 import { createHandler } from "../src/index";
 import { parseIndexKey } from "../src/layout";
 import { LIMITS } from "../src/limits";
+import { MAX_RUN_JSON_BYTES } from "../src/meta";
 import { MetaCache, Store } from "../src/store";
 import { addRun, at, FakeBucket, inv, random, runJson, SHA_A, SHA_B, SHA_C, type RunSpec } from "./fake-bucket";
 
@@ -26,9 +27,9 @@ interface Page {
   after: string | undefined;
 }
 
-async function open(bucket: FakeBucket, after?: string): Promise<Page> {
+async function open(bucket: FakeBucket, after?: string, cache = new MetaCache()): Promise<Page> {
   bucket.resetCalls();
-  const handle = createHandler({ now: () => Date.parse(at(0)), cache: new MetaCache() });
+  const handle = createHandler({ now: () => Date.parse(at(0)), cache });
   const res = await handle(new Request(after === undefined ? HOME : `${HOME}?after=${encodeURIComponent(after)}`), env(bucket));
   expect(res.status).toBe(200);
   const text = await res.text();
@@ -409,6 +410,38 @@ describe("entries that lead nowhere", () => {
     expect(skipped(pages)).toEqual([1, 0]);
   });
 
+  it("are counted again on a second visit, when the cache answers for them", async () => {
+    const bucket = new FakeBucket();
+    honest(bucket, 3);
+    bucket.putText(`index/workspaces/prod/${inv(at(1))}-9000-1.json`, "{}");
+    bucket.putText(`index/workspaces/prod/${inv(at(-1))}-9001-1.json`, " ".repeat(MAX_RUN_JSON_BYTES + 1));
+    const cache = new MetaCache();
+    const first = await open(bucket, undefined, cache);
+    const second = await open(bucket, undefined, cache);
+    expect(bucket.calls.get).toBe(0);
+    expect(skipped([first, second])).toEqual([2, 2]);
+    expect(second.cards).toEqual(first.cards);
+  });
+
+  it("are not counted when they are deleted between the list and the read, and hide no older run", async () => {
+    const bucket = new FakeBucket();
+    honest(bucket, LIMITS.homeEntries + 3);
+    bucket.putText(`index/workspaces/prod/${inv(at(1))}-9000-1.json`, "{}");
+    // As many as a page reads at once, so that it has to go on past them.
+    const gone = new Set([...bucket.objects.keys()].filter((k) => k.startsWith("index/")).sort().slice(0, LIMITS.homeEntries));
+    const get = bucket.get.bind(bucket);
+    bucket.get = async (key) => {
+      if (gone.has(key)) bucket.objects.delete(key);
+      return get(key);
+    };
+    const page = await open(bucket);
+    expect([...gone].filter((k) => bucket.objects.has(k)), "listed, and gone when read").toEqual([]);
+    expect(page.cards).toEqual(["102-1", "101-1", "100-1"].map((run) => card(run, ["prod"])));
+    // Only the malformed one.
+    expect(skipped([page])).toEqual([1]);
+    expect(page.after).toBeUndefined();
+  });
+
   it.each([1, 2, 3, 7])("do not take live runs of their millisecond with them when they have expired, %i keys at a time", async (shortPages) => {
     const bucket = new FakeBucket();
     bucket.shortPages = shortPages;
@@ -679,6 +712,24 @@ describe("a run whose workspaces the merge does not reach", () => {
     }
     const pages = await walk(bucket);
     expect(pages.map((p) => runsOf(p.cards))).toEqual([["pr-1/6-1"], ["pr-1/5-1"]]);
+    expect(pages.map((p) => p.text).join("")).not.toContain("details not loaded");
+  });
+
+  it.each([
+    ["stays on the page when they take exactly the calls left", 0, [["pr-1/6-1", "pr-1/5-1"]]],
+    ["starts the next page when they take one call more than are left", 1, [["pr-1/6-1"], ["pr-1/5-1"]]],
+  ])("%s", async (_name, more, expected) => {
+    const bucket = new FakeBucket();
+    // Each run costs a get for its one index entry and a list of its directory, then a get for each other workspace.
+    const others = LIMITS.homeCalls - 2 * 2;
+    const first = Math.floor(others / 2);
+    for (const [run, minutes, count] of [["6-1", 10, first], ["5-1", 0, others - first + more]] as const) {
+      for (let w = 0; w <= count; w++) addRun(bucket, { scope: "pr-1", sha: SHA_A, run, slug: ws(w), createdAt: at(minutes), noIndex: w > 0, html: "x" });
+    }
+    const pages = await walk(bucket);
+    expect(pages.map((p) => runsOf(p.cards))).toEqual(expected);
+    // The names, the one merged workspace, and every other call the page has.
+    if (more === 0) expect(pages[0]!.calls).toBe(2 + LIMITS.homeCalls);
     expect(pages.map((p) => p.text).join("")).not.toContain("details not loaded");
   });
 });
