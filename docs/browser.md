@@ -52,8 +52,9 @@ secrets, and an error ends up on a screen or in a log. The engine's own errors
 do quote their input, so they are replaced, not wrapped; there is no `cause`.
 Show messages as text (`textContent`) all the same.
 
-The CLI shows the directory of the plan file, which a browser does not know:
-pass it as `directory` to get the same page. Apart from the time it was
+The CLI shows the directory of the plan file relative to the one it runs in,
+which a browser does not know: pass it as `directory` to get the same page. For a
+plan in that directory itself, or outside it, the CLI shows none. Apart from the time it was
 generated, the page is then the same to the byte. Names are sorted as in
 English whatever the visitor's language; the CLI sorts by the locale of the
 machine it runs on.

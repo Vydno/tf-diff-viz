@@ -3362,7 +3362,7 @@ try {
     execFileSync(process.execPath, ["bin/tf-diff-viz.mjs", `prod=${fixture(plan)}`, ...flags, "-q", "-o", out], { cwd: ROOT, stdio: "ignore" });
     const options = {
       label: "prod",
-      directory: join(ROOT, "fixtures"),
+      directory: "fixtures",
       ...(modules ? { modules: readFileSync(fixture(modules), "utf8"), baseModules: readFileSync(fixture(baseModules), "utf8") } : {}),
     };
     const answer = await evaluate(

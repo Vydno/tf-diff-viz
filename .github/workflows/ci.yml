@@ -89,3 +89,57 @@ jobs:
           name: example-report
           path: ${{ steps.aggregate.outputs.out-dir }}
           retention-days: 7
+
+  # The self-test above gives the action JSON, so terraform never runs there.
+  # This is the README's quick start: a binary plan in a terraform root.
+  binary-plan:
+    name: run the action on a binary plan
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+
+      # terraform_data is built in, so there is no provider to download.
+      - name: Write a terraform root
+        run: |
+          mkdir infra
+          printf '%s\n' 'resource "terraform_data" "example" {' '  input = "hello"' '}' > infra/main.tf
+
+      - run: terraform init -input=false
+        working-directory: infra
+      - run: terraform plan -input=false -lock=false -out=tfplan
+        working-directory: infra
+
+      - name: Report it as the README does
+        id: relative
+        uses: ./
+        with:
+          plan: infra/tfplan
+          working-directory: infra
+          check: false
+
+      - name: Report it by its absolute path
+        id: absolute
+        uses: ./
+        with:
+          plan: ${{ github.workspace }}/infra/tfplan
+          working-directory: infra
+          out-dir: absolute-report
+          check: false
+
+      - name: Assert the outputs
+        env:
+          RELATIVE: ${{ steps.relative.outputs.create }} ${{ steps.relative.outputs.total }} ${{ steps.relative.outputs.label }}
+          ABSOLUTE: ${{ steps.absolute.outputs.create }} ${{ steps.absolute.outputs.total }} ${{ steps.absolute.outputs.label }}
+        run: |
+          test "$RELATIVE" = "1 1 infra"
+          test "$ABSOLUTE" = "1 1 infra"
+          grep -q 'terraform_data.example' tf-diff-viz-report/index.html
+          # The reports are made to be passed on: no path of the runner in them.
+          if grep -rlF "$GITHUB_WORKSPACE" tf-diff-viz-report absolute-report; then exit 1; fi

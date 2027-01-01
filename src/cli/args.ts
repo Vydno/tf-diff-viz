@@ -1,7 +1,7 @@
 import { parseRepeatThreshold } from "../core/repeated";
 import { parseSkin, type Skin } from "../core/render/skins";
 import { parseArgs } from "node:util";
-import { basename, dirname, resolve } from "node:path";
+import nodePath, { basename, dirname, resolve } from "node:path";
 
 export interface PlanTarget {
   /** Display name for this workspace. */
@@ -103,6 +103,20 @@ Examples
   # Add the Modules tab, compared with a modules.json kept from the base branch
   tf-diff-viz tfplan --modules .terraform/modules/modules.json --base-modules base.json
 `;
+
+/**
+ * The directory as the report may name it: relative to the one the CLI runs
+ * in, with `/` on every system. Undefined for that directory itself and for one
+ * outside it, because the way there could only be told by a path of this
+ * machine, and the report is made to be passed on.
+ */
+export function reportDirectory(dir: string, cwd: string = process.cwd(), path: typeof nodePath = nodePath): string | undefined {
+  const inside = path.relative(cwd, dir);
+  // On Windows the way to another drive is an absolute path.
+  if (inside === "" || path.isAbsolute(inside)) return undefined;
+  const steps = inside.split(path.sep);
+  return steps[0] === ".." ? undefined : steps.join("/");
+}
 
 /** `prod=envs/prod/tfplan` -> label `prod`; a bare path is named after its directory. */
 function toTarget(argument: string): PlanTarget {

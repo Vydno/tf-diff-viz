@@ -450,6 +450,7 @@ export class Store {
     const prefix = `${WORKSPACE_INDEX_PREFIX}${slug}/`;
     const limit = LIMITS.workspacePage;
     const listing = await this.bucket.list(cursor ? { prefix, limit, cursor } : { prefix, limit });
+    // Unlike on `/`, the cursor comes from the URL, and may be one R2 made for another workspace.
     const refs = listing.objects
       .map((o) => parseIndexKey(o.key))
       .filter((e): e is IndexEntryRef => e !== undefined && e.slug === slug);

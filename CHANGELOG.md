@@ -11,12 +11,24 @@ request is merged.
 
 - **History Worker** (#17): an optional, read-only Cloudflare Worker that browses
   the reports in an R2 bucket by run, pull request and workspace.
+- **Binary plans with `working-directory`** (#51): `plan` is relative to the
+  step's directory, as documented. Terraform looked for it below
+  `working-directory`, so the documented workflows failed.
 - **Screenshots and a demo clip** (#35): every tab of the example plans in each
   theme, light and dark, attached to each release.
+- **Workspace names with a comma** (#53): `expected-workspaces` also takes a JSON
+  array, so the output of `discover` is passed as it is, and the examples do so.
+  A list written by hand whose first name starts with `[` now has to be JSON.
+  `discover` refuses a name that is empty or holds a control character: `name: ""`
+  used to fall back to `dir` and is now an error, and a workspace at the
+  repository root (`dir: .`, `./` or `/`) needs a `name`.
 - **Storage templates** (#23): Terraform for a private bucket to keep reports in,
   on Cloudflare R2 behind Access or on S3, with example workflows.
 - **Reports without scripts** (#39): with scripts off, or refused by a policy, a
   report shows the whole plan and a note. It showed an empty page before.
+- **No local paths in CLI reports** (#38): the report and the `--json` model name
+  the plan's directory relative to the one the CLI runs in, or not at all. They
+  held its absolute path before.
 
 ## 1.0.0
 

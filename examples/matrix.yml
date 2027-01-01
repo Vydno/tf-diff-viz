@@ -113,7 +113,7 @@ jobs:
           reports-dir: tf-diff-viz-reports
           # Names that were selected but never reported are called out in the
           # comment, so a red matrix leg cannot disappear silently.
-          expected-workspaces: ${{ join(fromJSON(needs.discover.outputs.selected), ',') }}
+          expected-workspaces: ${{ needs.discover.outputs.selected }}
 
       - uses: actions/upload-artifact@v7
         with:

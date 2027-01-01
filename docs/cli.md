@@ -59,6 +59,11 @@ You get one page with a workspace switcher, exactly like the aggregated report
 in CI. Without a `label=` prefix, each workspace is named after the directory
 containing its plan.
 
+Next to the name the report shows that directory relative to the one you run the
+command in, such as `envs/production`. It shows none for a plan in the current
+directory or outside it: neither the report nor the `--json` model says where on
+your machine the plan was.
+
 ## OpenTofu
 
 ```bash

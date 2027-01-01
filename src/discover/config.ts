@@ -45,6 +45,29 @@ export function normaliseDir(dir: string): string {
   return dir.replace(/^\.\/+/, "").replace(/\/+$/, "");
 }
 
+/**
+ * The display name: `name`, or the directory without one. It goes into lists,
+ * table rows and check names, which a line break or another control character
+ * would break up. Commas are fine. The repository root has no directory to be
+ * named after: `./` and `/` come out of `normaliseDir` empty.
+ */
+function workspaceName(raw: unknown, dir: string, where: string): string {
+  if (typeof raw === "string" && raw.trim() === "") {
+    throw new ConfigError(`${where}.name is empty. Give it a value, or leave \`name\` out to use \`dir\`.`);
+  }
+  if (typeof raw !== "string" && ["", "."].includes(dir.trim())) {
+    throw new ConfigError(`${where}.dir is the repository root, so the workspace needs a \`name\`. Add one.`);
+  }
+  const [key, name] = typeof raw === "string" ? ["name", raw] : ["dir", dir];
+  const shown = name.replace(/[\p{Cc}\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  if (shown !== name) {
+    throw new ConfigError(
+      `${where}.${key} "${shown}" holds a line break or another control character, which a workspace name cannot have.`,
+    );
+  }
+  return name.trim();
+}
+
 export function parseConfig(source: string): DiscoverConfig {
   let doc: unknown;
   try {
@@ -79,9 +102,7 @@ export function parseConfig(source: string): DiscoverConfig {
     }
     const dir = normaliseDir(dirRaw.trim());
 
-    const name = typeof item["name"] === "string" && item["name"].trim() !== ""
-      ? (item["name"] as string).trim()
-      : dir;
+    const name = workspaceName(item["name"], dir, `workspaces[${index}]`);
 
     if (seen.has(name)) {
       throw new ConfigError(`Duplicate workspace name "${name}". Names must be unique.`);
