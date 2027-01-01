@@ -109,6 +109,16 @@ const server = createServer((req, res) => {
     const cut = page.lastIndexOf("<script>");
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).write(page.subarray(0, cut));
     sendRest = () => res.end(page.subarray(cut));
+  } else if (path === "/broken.html") {
+    // The script fails right after it opened what the address names, and the
+    // page notes how far it had scrolled by then. Its own policy would refuse
+    // both additions, so it goes without.
+    const html = page.toString().replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, "");
+    const cut = html.lastIndexOf("<script>");
+    const end = html.lastIndexOf("</body>");
+    const failing = `<script>{ const add = window.addEventListener; window.addEventListener = function (type) { if (type === "hashchange") throw new Error("injected"); return add.apply(this, arguments); }; }</script>`;
+    const noting = `<script>window.scrolledTo = window.scrollY;</script>`;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html.slice(0, cut) + failing + html.slice(cut, end) + noting + html.slice(end));
   } else if (path === "/unmasked.html") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(unmasked);
   else res.writeHead(404).end();
 });
@@ -3301,6 +3311,11 @@ try {
     if (h.$$(".rep-note").some((el) => h.visible(el))) out.push("a card says it folded rows");
     for (const el of h.$$("button, select, input")) if (h.visible(el)) out.push(`dead control: ${el.outerHTML.slice(0, 80)}`);
     if (document.documentElement.scrollWidth > innerWidth) out.push(`${document.documentElement.scrollWidth - innerWidth}px wider than the window`);
+    // As wide as it may be: the hidden sidebar keeps no column.
+    const main = document.querySelector("main");
+    const room = Math.min(document.querySelector(".app").clientWidth, parseFloat(getComputedStyle(main).maxWidth) || Infinity);
+    if (Math.abs(main.offsetWidth - room) > 1) out.push(`the plan is ${main.offsetWidth}px wide where ${room}px are free`);
+    if (h.$$(".rep-hint").some((el) => el.innerText.includes("Fold repeated changes"))) out.push("the Repeated changes card names a control that is not there");
     return [...new Set(out)];
   };
   await cdp("Emulation.setScriptExecutionDisabled", { value: true });
@@ -3343,6 +3358,23 @@ try {
     for (const ws of h.$$(".ws")) if (h.$$('[role="tabpanel"]:not([hidden])', ws).length !== 1) out.push(`${ws.getAttribute("data-ws")}: not one panel`);
     return out;
   });
+
+  // A script that fails once it has folded the page still leaves a page that
+  // works as far as it got, not one that says the whole plan is below.
+  const [far] = await evaluate((h, slug) => [h.$$(`.ws[data-ws="${slug}"] [data-panel="changes"] .res`).at(-1).id], BIG);
+  const beforeFailure = problems.length;
+  await open(`#${BIG}/changes/${encodeURIComponent(far)}`, "broken.html");
+  await check("no script: one that fails after it opened a link leaves that workspace, its tabs and no note", (h, [slug, id]) => {
+    const out = h.$$(".ns").filter((el) => h.visible(el)).map((el) => `shown: ${el.outerHTML.slice(0, 80)}`);
+    const open = h.$$(".ws, [role=tabpanel]").filter((el) => h.visible(el)).map((el) => el.getAttribute("data-panel") ?? el.getAttribute("data-ws"));
+    if (open.join() !== `${slug},changes`) out.push(`open: ${open.join()}`);
+    if (!h.$$(`.ws[data-ws="${slug}"] [role="tab"]`).every((el) => h.visible(el))) out.push("its tabs are not shown");
+    if (!h.visible(document.getElementById(id))) out.push("the linked card is not shown");
+    if (!(window.scrolledTo > 0)) out.push(`scrolled to ${window.scrolledTo} by the end of the script`);
+    return out;
+  }, [BIG, far]);
+  const injected = problems.splice(beforeFailure);
+  await check("no script: it failed where it was made to, and nowhere else", (h, seen) => (seen.length === 1 && seen[0].includes("injected") ? [] : [`problems: ${seen.join(" | ") || "none"}`]), injected);
 
   /* ---------- the browser bundle, in a Web Worker ---------- */
 

@@ -625,12 +625,13 @@ function renderRepeatRow(
  * What the Repeated changes card is, in the terms repeated.ts matches on: an
  * attribute change on at least `threshold` updates or replaces (creates and
  * destroys never join), each listed once. The resources keep their cards in
- * the plan below; only updates fold the rows out (a replace never does).
+ * the plan below; only updates fold the rows out (a replace never does). The
+ * toggle is named only where the script, which works it, has run.
  */
 function repeatedCardSentence(threshold: number): string {
   return (
     `Attribute changes made the same way to ${e(String(threshold))} or more updated or replaced resources, shown once. ` +
-    `The resources stay in the plan below; while Fold repeated changes is on, the cards of updates leave these rows out.`
+    `The resources stay in the plan below<span class="dv-js">; while Fold repeated changes is on, the cards of updates leave these rows out</span>.`
   );
 }
 

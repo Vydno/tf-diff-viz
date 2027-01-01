@@ -2433,8 +2433,12 @@ export const CLIENT_SOURCE = String.raw`
     }
   }
 
+  // Marked as soon as the tabs are folded, as the stylesheet shows no workspace
+  // before: opening a link measures and scrolls, and should anything further
+  // down fail, the page is not taken for one whose script never ran.
+  foldTabs(sections);
+  root.classList.add("dv-on");
   if (sections.length > 0) {
-    foldTabs(sections);
     selectWorkspace(sections[0].getAttribute("data-ws"), false);
     openFromHash();
     // An older "#<anchor>" link is also a plain element id, so once the page
@@ -2574,7 +2578,6 @@ export const CLIENT_SOURCE = String.raw`
 
   root.classList.toggle("ld-split", savedChoice(LAYOUT_KEY) === "split");
   root.classList.toggle("ld-wrap", savedChoice(WRAP_KEY) === "on");
-  root.classList.add("dv-on");
 
   function cardButton(className, text) {
     var button = document.createElement("button");

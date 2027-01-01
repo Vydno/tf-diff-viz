@@ -391,8 +391,13 @@ describe("a page whose script does not run", () => {
   it("is told apart by the element right after the script", () => {
     expect(html.endsWith(`</script>\n<div class="past-script"></div>\n</body>\n</html>`)).toBe(true);
     expect(html.match(/class="past-script"/g)).toHaveLength(1);
-    // The script marks the root in its own turn, not in a later event.
-    expect(CLIENT_SOURCE).toMatch(/^ {2}root\.classList\.add\("dv-on"\);$/m);
+    // The script marks the root in its own turn, not in a later event, and with
+    // or without workspaces. It does so before it opens one: a workspace is not
+    // laid out until then, so a link to a card could not scroll to it.
+    expect(CLIENT_SOURCE.match(/classList\.add\("dv-on"\)/g)).toHaveLength(1);
+    expect(CLIENT_SOURCE).toMatch(
+      /\n {2}foldTabs\(sections\);\n {2}root\.classList\.add\("dv-on"\);\n {2}if \(sections\.length > 0\) \{\n {4}selectWorkspace\(sections\[0\]/,
+    );
   });
 
   it("is styled only then: until the script had its turn the workspaces wait", () => {
@@ -404,6 +409,8 @@ describe("a page whose script does not run", () => {
     expect(dead).toMatch(/ \{ display: none !important; $/);
     const selectors = dead.slice(0, dead.indexOf("{")).split(",").map((s) => s.trim().replace(`${UNSCRIPTED} `, ""));
     expect(selectors).toEqual([".topbar .controls", ".sidebar", ".ws-picker-wrap", ".tabs", ".toolbar", ".risk-only", ".rep-list"]);
+    // The hidden sidebar leaves its column to the plan.
+    expect(rules).toContain(`${UNSCRIPTED} .app { grid-template-columns: minmax(0, 1fr); }`);
   });
 
   it("folds no repeated change out of a card, as it has no toggle to bring it back", () => {
@@ -422,7 +429,6 @@ describe("a page whose script does not run", () => {
     const list = [workspace("changes", "outputs", "drift"), workspace("changes", "providers")];
     foldTabs(list);
     expect(list.map((ws) => ws.panels.map((panel) => panel.hidden))).toEqual([[false, true, true], [false, true]]);
-    expect(CLIENT_SOURCE).toMatch(/\n {4}foldTabs\(sections\);\n {4}selectWorkspace\(sections\[0\]/);
   });
 });
 
