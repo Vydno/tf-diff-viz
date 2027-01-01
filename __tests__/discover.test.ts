@@ -55,6 +55,27 @@ describe("parseConfig", () => {
     expect(() => parseConfig("workspaces:\n  - name: x")).toThrow(/dir is required/);
   });
 
+  it("accepts a name with a comma", () => {
+    expect(parseConfig("workspaces:\n  - {name: 'one, two', dir: a}").workspaces[0]).toMatchObject({ name: "one, two", slug: "one-two" });
+  });
+
+  it.each(["", "  ", "\n"])("rejects the empty name %j", (name) => {
+    const config = JSON.stringify({ workspaces: [{ dir: "a" }, { name, dir: "b" }] });
+    expect(() => parseConfig(config)).toThrow(ConfigError);
+    expect(() => parseConfig(config)).toThrow(/workspaces\[1\]\.name is empty/);
+  });
+
+  it.each(["one\ntwo", "one\r", "one\ttwo", "one\u0000", "one\u007f", "one\u0085two", "one\u2028two"])("rejects the control character in the name %j", (name) => {
+    const config = JSON.stringify({ workspaces: [{ name, dir: "a" }] });
+    expect(() => parseConfig(config)).toThrow(ConfigError);
+    expect(() => parseConfig(config)).toThrow(/^workspaces\[0\]\.name "one\\u[0-9a-f]{4}(two)?" holds a line break or another control character/);
+  });
+
+  it("rejects a control character in a directory only when it is the name", () => {
+    expect(() => parseConfig(JSON.stringify({ workspaces: [{ dir: "a\nb" }] }))).toThrow(/workspaces\[0\]\.dir .* control character/);
+    expect(parseConfig(JSON.stringify({ workspaces: [{ name: "a", dir: "a\nb" }] })).workspaces[0]?.name).toBe("a");
+  });
+
   it("rejects duplicate workspace names", () => {
     const yaml = "workspaces:\n  - {name: a, dir: one}\n  - {name: a, dir: two}";
     expect(() => parseConfig(yaml)).toThrow(/Duplicate workspace name/);

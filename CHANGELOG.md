@@ -13,6 +13,9 @@ request is merged.
   the reports in an R2 bucket by run, pull request and workspace.
 - **Screenshots and a demo clip** (#35): every tab of the example plans in each
   theme, light and dark, attached to each release.
+- **Workspace names with a comma** (#53): `expected-workspaces` also takes a JSON
+  array, so the output of `discover` is passed as it is, and the examples do so.
+  `discover` refuses a `name` that is empty or holds a control character.
 - **Storage templates** (#23): Terraform for a private bucket to keep reports in,
   on Cloudflare R2 behind Access or on S3, with example workflows.
 

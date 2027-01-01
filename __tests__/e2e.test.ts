@@ -1000,6 +1000,53 @@ describe("bundled actions", () => {
       expect(complete.outputs["missing"]).toBe("");
     });
 
+    describe("expected-workspaces as a JSON array", () => {
+      const aggregate = (expected: string, workdir = result.workdir) =>
+        runAction(
+          AGGREGATE_BUNDLE,
+          { "reports-dir": "reports", "out-dir": "site3", comment: "none", check: "false", "expected-workspaces": expected },
+          workdir,
+        );
+
+      it("takes the output of discover for a name with a comma", () => {
+        const workdir = mkdtempSync(join(tmpdir(), "tfdv-comma-"));
+        writeFileSync(join(workdir, ".tf-diff-viz.yml"), "workspaces:\n  - {name: 'one, two', dir: a}\n  - {name: 'three, four', dir: b}\n");
+        const selected = runAction(DISCOVER_BUNDLE, { mode: "all" }, workdir).outputs["workspaces"]!;
+        const [leg] = JSON.parse(selected) as string[];
+        runAction(
+          REPORT_BUNDLE,
+          { plan: join(ROOT, "fixtures", "plan-mixed.json"), label: leg!, check: "false", "out-dir": "reports/one" },
+          workdir,
+        );
+
+        const run = aggregate(selected, workdir);
+        expect(run.status).toBe(1);
+        expect(run.outputs["missing"]).toBe("three, four");
+        expect(run.summary).toContain("No plan was reported for `three, four`.");
+
+        expect(aggregate(JSON.stringify([leg]), workdir)).toMatchObject({ status: 0, outputs: { missing: "" } });
+      });
+
+      it("takes an empty array, and one over several lines", () => {
+        expect(aggregate("[]").status).toBe(0);
+        expect(aggregate('\n[\n  "dev / eu-west-1",\n  "prod / us-east-1"\n]\n').status).toBe(0);
+      });
+
+      it.each([
+        ["['dev']", "JSON"],
+        ['["dev", "prod"', "JSON"],
+        ["[dev], prod", "JSON"],
+        ['["dev", 1]', "Item 2 is not a string."],
+        ['[["dev"]]', "Item 1 is not a string."],
+        ["[null]", "Item 1 is not a string."],
+      ])("fails on %s", (expected, reason) => {
+        const run = aggregate(expected);
+        expect(run.status).toBe(1);
+        expect(run.stdout).toContain('Input "expected-workspaces" starts with "[", so it must be a JSON array of strings');
+        expect(run.stdout).toContain(reason);
+      });
+    });
+
     it("sums the counters across workspaces", () => {
       expect(result.outputs).toMatchObject({ create: "2", delete: "1", replace: "1", total: "6" });
     });

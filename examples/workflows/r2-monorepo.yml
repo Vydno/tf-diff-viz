@@ -160,7 +160,7 @@ jobs:
         with:
           reports-dir: tf-diff-viz-reports
           # The workspaces that were picked. One that never reports is called out.
-          expected-workspaces: ${{ join(fromJSON(needs.discover.outputs.selected), ',') }}
+          expected-workspaces: ${{ needs.discover.outputs.selected }}
           workspace-url: ${{ vars.PLANS_URL }}/runs/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/${{ github.run_id }}-${{ github.run_attempt }}/{slug}/index.html
           # With the History Worker, link to its pages instead. Those links also
           # survive "Re-run failed jobs"; the ones above need a full re-run.

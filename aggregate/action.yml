@@ -62,8 +62,10 @@ inputs:
 
   expected-workspaces:
     description: >-
-      Newline or comma separated workspace names that must report. Missing ones
-      are called out in the comment so a failed matrix leg cannot be missed.
+      Workspace names that must report: a JSON array of strings, such as the
+      `workspaces` output of the discover action, or a newline or comma separated
+      list. Missing ones are called out in the comment so a failed matrix leg
+      cannot be missed.
     required: false
 
   check:

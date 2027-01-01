@@ -71,7 +71,7 @@ Three actions, used together or separately:
 | `theme` | `github` | Colour theme the HTML report opens with: `github`, `terraform` or `aws`. |
 | `comment` | `upsert` | `upsert` edits one sticky comment, `recreate` re-posts it at the bottom, `new` always adds one, `none` disables it. |
 | `marker` | `tf-diff-viz` | Hidden marker identifying the sticky comment. Change it to run two independent reports on one pull request. |
-| `expected-workspaces` | | Newline or comma separated names that must report. Missing ones are called out and fail the check. |
+| `expected-workspaces` | | Names that must report, as a JSON array or a list; see [below](#expected-workspaces). Missing ones are called out and fail the check. |
 | `check` / `check-name` | `true` / `terraform plan` | Summary check run. |
 | `fail-on` / `fail-step` | `error` / `true` | Same semantics as the report action. |
 | `job-summary` | `true` | Write the combined diff to the job summary. |
@@ -81,6 +81,25 @@ Three actions, used together or separately:
 Outputs: `workspaces`, `summary`, `create`, `update`, `delete`, `replace`,
 `total`, `destructive`, `has-changes`, `missing`, `comment-url`, `check-url`,
 `out-dir`, `report-file`.
+
+### `expected-workspaces`
+
+Takes either form:
+
+```yaml
+# A JSON array of strings: pass the output of discover as it is.
+expected-workspaces: ${{ needs.discover.outputs.selected }}
+
+# A list separated by commas or newlines, to write by hand.
+expected-workspaces: staging, production
+```
+
+`selected` is the job output that [`examples/matrix.yml`](../examples/matrix.yml)
+sets from the `workspaces` output of the discover action.
+
+A value that starts with `[` is read as JSON, and the step fails when it is not
+an array of strings. Use that form for a name with a comma in it, or for a list
+whose first name starts with `[`: the other form splits at every comma.
 
 ## `tf-diff-viz/discover`
 
@@ -115,6 +134,9 @@ workspaces:
     region: eu-west-1         # unknown keys pass through to the matrix leg
     role_arn: arn:aws:iam::111111111111:role/terraform-plan
 ```
+
+`name` may hold any characters, commas included, but no line breaks or other
+control characters, and it cannot be empty: leave it out to use `dir`.
 
 A workspace is selected when a changed file is inside `dir`, or matches one of
 its `watch` globs. That is how an edit to `modules/network` fans out to every
