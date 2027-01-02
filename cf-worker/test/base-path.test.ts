@@ -1,17 +1,30 @@
 /** The site under a path prefix (BASE_PATH): what it answers, and that no address it writes leaves the prefix but the link back (HOME_URL). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
-import htmlSource from "../src/html.ts?raw";
 import { createHandler } from "../src/index";
 import { hostLink, Site } from "../src/site";
 import { MetaCache } from "../src/store";
 import { STYLESHEET_PATH } from "../src/style";
-import viewsSource from "../src/views.ts?raw";
 import wranglerText from "../wrangler.jsonc?raw";
 import { addRun, at, FakeBucket, inv, SHA_A, SHA_B, SHA_C } from "./fake-bucket";
 import { AUD, certsFetcher, claims, ISSUER, NOW, sign } from "./tokens";
 
 const ORIGIN = "https://plans.example.com";
+
+const sources = import.meta.glob("../src/*.ts", { query: "?raw", import: "default", eager: true });
+/** They build or match paths themselves. A link in HTML has to come from Site there too. */
+const PATHS_ALLOWED = ["site.ts", "layout.ts", "index.ts", "store.ts", "access.ts", "style.ts"];
+
+/** The lines that write an address without Site, each with what to do. */
+function strayAddresses(file: string, source: string): string[] {
+  // Quoted any other way, or not at all, an address would also escape addresses() below.
+  const stray = [/\b(?:href|src|action)=(?!"(?:\$\{|#))/];
+  if (!PATHS_ALLOWED.includes(file)) stray.push(/["'`]\/[\w$?"'`]/, /\b(?:viewPath|rawPath|scopePath|STYLESHEET_PATH)\b/);
+  return source.split("\n").flatMap((line, i) => {
+    const code = /^\s*(?:\/?\*|\/\/)/.test(line) ? "" : line.replace(/\s\/\/ .*/, "");
+    return stray.some((pattern) => pattern.test(code)) ? [`${file}:${i + 1}: take this address from Site, which adds BASE_PATH: ${line.trim()}`] : [];
+  });
+}
 
 let bucket: FakeBucket;
 let handle: ReturnType<typeof createHandler>;
@@ -171,13 +184,18 @@ describe("addresses", () => {
     await check(view, 200);
   });
 
-  it("come from Site in the pages' source, so a new link has the prefix too", () => {
-    for (const source of [viewsSource, htmlSource]) {
-      // Quoted any other way, or not at all, an address would also escape addresses() above.
-      expect(source.match(/\b(?:href|src|action)=(?!"(?:\$\{|#)).*/g)).toBeNull();
-      expect(source.match(/["'`]\/[\w$?"'`].*/g)).toBeNull();
-      expect(source).not.toMatch(/\b(?:viewPath|rawPath|scopePath|STYLESHEET_PATH)\b/);
+  it("come from Site in the source, so a new link has the prefix too", () => {
+    expect(Object.keys(sources)).toContain("../src/views.ts");
+    expect(Object.entries(sources).flatMap(([file, source]) => strayAddresses(file.replace("../src/", ""), source))).toEqual([]);
+  });
+
+  it("are found with their line in any file, but not in a comment", () => {
+    const comments = '/**\n * href="/pr" and `/pr`\n */\n// src="/x"\nconst a = 1; // href="/y"\n';
+    expect(strayAddresses("new.ts", comments)).toEqual([]);
+    for (const line of ['html`<a href="/pr">`', "html`<a href='${x}'>`", "html`<a href=${x}>`", "const to = `/pr/${n}`;", "viewPath(ref)"]) {
+      expect(strayAddresses("new.ts", `${comments}${line}\n`)).toEqual([`new.ts:6: take this address from Site, which adds BASE_PATH: ${line}`]);
     }
+    expect(strayAddresses("site.ts", 'html`<a href="/pr">`')).toHaveLength(1);
   });
 });
 

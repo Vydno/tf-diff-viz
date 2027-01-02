@@ -56,7 +56,7 @@ inputs:
     required: false
     default: "upsert"
   marker:
-    description: "Hidden marker identifying the sticky comment. Change it to run two independent reports on one PR."
+    description: "Hidden marker identifying the sticky comment. Two workflows with the same marker on one PR overwrite each other's comment, so give each its own."
     required: false
     default: "tf-diff-viz"
 

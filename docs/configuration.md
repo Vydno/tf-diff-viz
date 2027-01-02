@@ -96,7 +96,8 @@ exception for drift in the limits below.
 `fail-on: changes` fails the check when `has-changes` is `true` or the plan
 errored. Terraform reads a data source inside a `check` block during every apply,
 so an ordinary plan of a configuration with one has changes, and
-`fail-on: changes` fails it, unless `-target` leaves the check out of the plan.
+`fail-on: changes` fails it, unless `-target` (or `-exclude` on OpenTofu) leaves
+the check out of the plan.
 With `-refresh-only`, whether there are changes depends on the version of
 terraform, and `has-changes` follows its exit code there too.
 
@@ -147,7 +148,7 @@ worked out from the list above. The limits:
 | `title` | `Terraform plan` | Heading. |
 | `theme` | `github` | Colour theme the HTML report opens with: `github`, `terraform` or `aws`. |
 | `comment` | `upsert` | `upsert` edits one sticky comment, `recreate` re-posts it at the bottom, `new` always adds one, `none` disables it. |
-| `marker` | `tf-diff-viz` | Hidden marker identifying the sticky comment. Change it to run two independent reports on one pull request. |
+| `marker` | `tf-diff-viz` | Hidden marker identifying the sticky comment. Two workflows with the same marker on one pull request overwrite each other's comment, so give each its own. |
 | `expected-workspaces` | | Names that must report, as a JSON array or a list; see [below](#expected-workspaces). Missing ones are called out and fail the check. |
 | `check` / `check-name` | `true` / `terraform plan` | Summary check run. |
 | `fail-on` / `fail-step` | `error` / `true` | Same semantics as the report action. |

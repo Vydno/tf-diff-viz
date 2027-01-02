@@ -260,11 +260,12 @@ hostname:
 - The worker takes the path off itself, so whatever forwards requests to it must
   leave the path in.
 - The keys in the bucket stay as they are. Links you build yourself need the path,
-  as in `https://www.example.com/live/view/...`: `report-url` of the report action
-  and `workspace-url` of the aggregate action. The R2
-  [example workflows](../examples/workflows) build both from the repository
+  as in `https://www.example.com/live/view/...`: `workspace-url` of the aggregate
+  action, and `report-url` of the report action where you set it. The R2
+  [example workflows](../examples/workflows) build them from the repository
   variable `PLANS_URL`, so there it is enough to set that to
-  `https://www.example.com/live`.
+  `https://www.example.com/live`. Only `r2-single-workspace.yml` sets
+  `report-url`.
 - The Access application has to cover the path and everything below it. Give it the
   path `live`, which covers both. `live/*` leaves out `/live` itself
   ([Application paths](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/#match-multi-level-paths)).
