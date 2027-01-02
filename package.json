@@ -1,8 +1,8 @@
 {
   "name": "tf-diff-viz",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "Visual Terraform plan diffs for GitHub Actions \u2014 per-workspace HTML reports, check runs and a single aggregated PR comment.",
+  "description": "Visual Terraform plan diffs for GitHub Actions — per-workspace HTML reports, check runs and a single aggregated PR comment.",
   "license": "MIT",
   "engines": {
     "node": ">=20"
