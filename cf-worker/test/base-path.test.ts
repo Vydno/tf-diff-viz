@@ -1,9 +1,9 @@
-/** The site under a path prefix (BASE_PATH): what it answers, and that no address it writes leaves the prefix. */
+/** The site under a path prefix (BASE_PATH): what it answers, and that no address it writes leaves the prefix but the link back (HOME_URL). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
 import htmlSource from "../src/html.ts?raw";
 import { createHandler } from "../src/index";
-import { Site } from "../src/site";
+import { hostLink, Site } from "../src/site";
 import { MetaCache } from "../src/store";
 import { STYLESHEET_PATH } from "../src/style";
 import viewsSource from "../src/views.ts?raw";
@@ -179,4 +179,65 @@ describe("addresses", () => {
       expect(source).not.toMatch(/\b(?:viewPath|rawPath|scopePath|STYLESHEET_PATH)\b/);
     }
   });
+});
+
+describe("the link back to the host (HOME_URL)", () => {
+  const open = { ACCESS_IN_FRONT_IS_ONLY_CHECK: "true" };
+  const link = (href: string, label: string) => `\n<a href="${href}">← ${label}</a>`;
+  /** One address of each kind of answer, error pages included, with its status. */
+  const answers: [string, number][] = [
+    ["/", 200], ["/?after=x", 400], ["/pr", 200], ["/pr/12", 200], ["/manual", 200], ["/workspace", 200], ["/workspace/many", 200],
+    [`/view/pr-12/${SHA_C}/210-1/prod`, 200], [`/view/pr-12/${SHA_C}/210-1/gone`, 200], [`/view/pr-12/${SHA_B}/200-2/prod`, 404], ["/nope", 404],
+  ];
+  const noPage: [string, number][] = [["/workspace/prod/latest", 302], [STYLESHEET_PATH, 200], [`/runs/pr-12/${SHA_B}/200-1/prod/index.html`, 200], [`/runs/pr-12/${SHA_B}/200-1/prod/run.json`, 200], ["/runs/x", 404]];
+
+  it("is on every page once, and is the only thing that changes", async () => {
+    history();
+    for (const base of ["", "/live"]) {
+      for (const [path, status] of answers) {
+        const without = await (await send(base + path, base)).text();
+        const res = await send(base + path, base, { ...open, HOME_URL: "/", HOME_LABEL: "Product" });
+        const body = await res.text();
+        expect(res.status, path).toBe(status);
+        expect(body.split(link("/", "Product")), path).toHaveLength(2);
+        expect(body.replace(link("/", "Product"), ""), path).toBe(without);
+        if (base) expect(addresses(res, body).filter((a) => !elsewhere(a) && !a.startsWith("/live/")), path).toEqual(["/"]);
+      }
+      for (const [path, status] of noPage) {
+        const [without, res] = [await send(base + path, base), await send(base + path, base, { ...open, HOME_URL: "/" })];
+        expect(res.status, path).toBe(status);
+        expect([...res.headers], path).toEqual([...without.headers]);
+        expect(await res.text(), path).toBe(await without.text());
+      }
+    }
+    Object.assign(bucket, { list: async () => Promise.reject(new Error("unavailable")) });
+    const failed = await send("/", "", { ...open, HOME_URL: "/" });
+    expect(failed.status).toBe(502);
+    expect(await failed.text()).toContain(link("/", "Back to site"));
+  });
+
+  it("ships empty, and empty is no link whatever the label", async () => {
+    expect(JSON.parse(wranglerText.replace(/^\s*\/\/.*$/gm, ""))).toMatchObject({ vars: { HOME_URL: "", HOME_LABEL: "" } });
+    const without = await (await send("/")).text();
+    for (const HOME_LABEL of [undefined, "", "Product"]) expect(await (await send("/", "", { ...open, HOME_URL: "", HOME_LABEL })).text()).toBe(without);
+  });
+
+  it("escapes the label and the address", async () => {
+    const body = await (await send("/", "", { ...open, HOME_URL: "/a?b='c'&d", HOME_LABEL: '<img src="x">&' })).text();
+    expect(body).toContain(link("/a?b=&#39;c&#39;&amp;d", "&lt;img src=&quot;x&quot;&gt;&amp;"));
+  });
+
+  it.each(["/", "/docs/", "/a?b=c#d", "https://www.example.com", "https://www.example.com:8443/a/", "https://[::1]/"])("takes %j", (url) => {
+    expect(hostLink(url, " ")).toEqual({ href: url, label: "Back to site" });
+  });
+
+  it.each(["//evil.example", "/\\evil.example", "/\t/evil.example", "docs", "./", "#x", "?x", " /", "/ ", "/\n", "/a b", "/é", '/"x', "http://www.example.com/", "HTTPS://www.example.com/", "https:/www.example.com", "https://", "https:///x", "https://:1/", "https://a:b@example.com/", "https://a@example.com/", "https://a:99999/", "javascript:alert(1)", "data:text/html,x"])(
+    "answers 500 to %j, without a look at the bucket",
+    async (url) => {
+      const res = await send("/", "", { ...open, HOME_URL: url });
+      expect(res.status).toBe(500);
+      expect(await res.text()).toBe('HOME_URL must be empty, an https URL or a path such as "/"\n');
+      expect(bucket.total).toBe(0);
+    },
+  );
 });

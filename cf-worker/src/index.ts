@@ -19,7 +19,7 @@ import { parseHomeCursor } from "./home-cursor";
 import { isSha, isSlug, parseRawPath, parseViewPath, prScope, runKey } from "./layout";
 import { forgeOrigin } from "./meta";
 import { serveRaw } from "./raw";
-import { Site } from "./site";
+import { hostLink, Site } from "./site";
 import { MetaCache, Store } from "./store";
 import { STYLESHEET, STYLESHEET_PATH } from "./style";
 import { homePage, messagePage, namesPage, otherAttemptPage, scopePage, viewPage, workspacePage } from "./views";
@@ -172,7 +172,9 @@ export function createHandler(overrides: Partial<HandlerDeps> = {}) {
     if (!mode) return textResponse('REPORT_SANDBOX must be "strict" or "same-origin"', 500);
     const forge = forgeOrigin(env.GITHUB_ORIGIN);
     if (!forge) return textResponse('GITHUB_ORIGIN must be an https origin, such as "https://github.example.com"', 500);
-    const site = Site.at(env.BASE_PATH);
+    const host = hostLink(env.HOME_URL, env.HOME_LABEL);
+    if (!host) return textResponse('HOME_URL must be empty, an https URL or a path such as "/"', 500);
+    const site = Site.at(env.BASE_PATH, host === "none" ? undefined : host);
     if (!site) return textResponse('BASE_PATH must be empty or a path such as "/live", without a trailing slash', 500);
 
     let response: Response;

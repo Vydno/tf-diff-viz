@@ -32,6 +32,11 @@
     // The path the site is under when it shares its host, such as "/live": no trailing slash.
     // Empty means the root of the host. See README, "Under a path".
     "BASE_PATH": "",
+    // A link back to the site that hosts this one, in the header of every page: an https URL or
+    // a path on this host, such as "/". Empty means no link. HOME_LABEL is its text, "Back to
+    // site" when empty.
+    "HOME_URL": "",
+    "HOME_LABEL": "",
     // Set both: the worker verifies the Cloudflare Access token with them.
     // Until then it refuses every request with a 500. See README, step 5.
     "ACCESS_TEAM_DOMAIN": "",

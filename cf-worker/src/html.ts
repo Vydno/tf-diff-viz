@@ -72,7 +72,8 @@ export function page({ site, title, section, body, bodyClass }: PageOptions): st
 </head>
 <body${bodyClass ? html` class="${bodyClass}"` : ""}>
 <a class="skip" href="#main">Skip to content</a>
-<header class="top">
+<header class="top">${site.host ? html`
+<a href="${site.host.href}">← ${site.host.label}</a>` : ""}
 <a class="brand" href="${site.home()}"><span class="brand-mark" aria-hidden="true"></span>tf-diff-viz</a>
 <nav aria-label="Sections">${nav("runs", site.home(), "Runs")}${nav("prs", site.pulls(), "Pull requests")}${nav("manual", site.scope("manual"), "Manual")}${nav("workspaces", site.workspaces(), "Workspaces")}</nav>
 </header>

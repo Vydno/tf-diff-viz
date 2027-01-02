@@ -13,6 +13,7 @@ these entries to its version.
   the reports in an R2 bucket by run, pull request and workspace. With `BASE_PATH`
   (#66) it can be under a path of another site, such as `/live`, and
   `/workspace/<slug>/latest` (#67) always opens a workspace's newest report.
+  `HOME_URL` (#77) adds a link back to that other site to the header.
 - **Binary plans with `working-directory`** (#51): `plan` is relative to the
   step's directory, as documented. Terraform looked for it below
   `working-directory`, so the documented workflows failed.

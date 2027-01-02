@@ -157,6 +157,9 @@ Edit `wrangler.jsonc`:
   is on this origin. Anything that is not an https origin gives a 500.
 - `vars.BASE_PATH`: leave it empty when the worker has the hostname to itself.
   Otherwise see [Under a path](#under-a-path).
+- `vars.HOME_URL` and `vars.HOME_LABEL`: a link in the header of every page, back to
+  a site this one belongs to. Empty means no link; see
+  [the same section](#a-link-back-to-the-host).
 
 ### 4. Put the hostname behind Cloudflare Access before the first deploy
 
@@ -272,6 +275,20 @@ hostname:
   visitor can open, and Access lets it, because the visitor is signed in. For
   private plans, give the worker a hostname of its own, unless you trust every
   script on the shared one with them.
+
+### A link back to the host
+
+The header links only to the worker's own pages. Set `HOME_URL` to add one link out
+of it, before the name, on every page, the error pages included:
+
+```jsonc
+"vars": { "BASE_PATH": "/live", "HOME_URL": "/", "HOME_LABEL": "Example docs" } // and the other variables
+```
+
+- `HOME_URL` is an `https://` URL, or a path on the same host that starts with one
+  `/`. Anything else gives a 500, and so does a URL with a user name or password.
+- `HOME_LABEL` is the text, "Back to site" when empty. It is shown as plain text.
+- The framed report and `/runs/...` don't change. It works without `BASE_PATH` too.
 
 ## Review marks and the report frame
 

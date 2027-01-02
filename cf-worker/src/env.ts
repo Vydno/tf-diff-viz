@@ -54,6 +54,10 @@ export interface Env {
   GITHUB_ORIGIN?: string;
   /** The path the site is under, such as "/live". Empty (default) is the root of the host. See README. */
   BASE_PATH?: string;
+  /** Where the header's link back to the hosting site goes: an https URL or a path on this host. Empty (default) is no link. */
+  HOME_URL?: string;
+  /** The text of that link; "Back to site" when empty. */
+  HOME_LABEL?: string;
   /** `https://<team>.cloudflareaccess.com`. Without this and ACCESS_AUD every request is refused. */
   ACCESS_TEAM_DOMAIN?: string;
   /** The Access application's audience (AUD) tag. */
