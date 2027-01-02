@@ -6,7 +6,7 @@ for your sign-in before any page. For pages that list past runs as well, use
 
 ## What it creates
 
-- the R2 bucket, with its public `r2.dev` address kept off
+- the R2 bucket, with its public `r2.dev` address set to off
 - lifecycle rules that delete `runs/` and `index/` after the same number of days
 - an Access policy with your allow list, and an Access application on the whole
   hostname
@@ -105,6 +105,10 @@ Now copy one of the [R2 workflows](../../workflows).
 - Anyone who can edit the Access policy, read the bucket or get at the upload
   token can read the reports. See
   [security.md](../../../docs/security.md#showing-sensitive-values-show-sensitive).
+- Terraform does not notice when someone switches the bucket's public `r2.dev`
+  address on, which goes around Access: the Cloudflare provider does not read that
+  setting (checked in 5.30.0). Look at it in the dashboard now and then: R2, the
+  bucket, **Settings**, **Public Development URL** has to be disabled.
 - Deletion runs about once a day, so a report can outlive `retention_days` by a
   day.
 - The provider warns that the lifecycle rules and the `r2.dev` setting cannot be

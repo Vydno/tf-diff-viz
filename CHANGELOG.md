@@ -49,6 +49,9 @@ these entries to its version.
 - **Shorter pages in the History Worker** (#80): 20 runs on a workspace's page
   instead of 25, and 40 workspace reports on a pull request's instead of 50. Every
   page but `/` now makes fewer than 50 subrequests.
+- **R2 templates** (#74): the lifecycle rules are in the order R2 returns, so a
+  plan after the first apply shows no change, and nothing says any more that
+  Terraform switches a public `r2.dev` address off again. Check it in the dashboard.
 
 ## 1.0.0
 

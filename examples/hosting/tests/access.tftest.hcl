@@ -54,6 +54,10 @@ run "reports_expire" {
     retention_days = 14
   }
   assert {
+    condition     = join(" ", cloudflare_r2_bucket_lifecycle.reports.rules[*].id) == "abort-unfinished-uploads expire-index expire-runs"
+    error_message = "The rules are not sorted by id, so every plan would show a change."
+  }
+  assert {
     condition = {
       for rule in cloudflare_r2_bucket_lifecycle.reports.rules :
       rule.conditions.prefix => rule.delete_objects_transition.condition.max_age

@@ -4,7 +4,9 @@ resource "cloudflare_r2_bucket" "reports" {
 }
 
 # The bucket's public r2.dev address would bypass Access. It is off for a new
-# bucket; this turns it off again if someone switches it on.
+# bucket, and the first apply sets it to off once more. Terraform does not notice
+# when someone switches it on later: the provider never reads this setting back
+# (checked in 5.30.0), so the plan says "No changes". Look in the dashboard.
 resource "cloudflare_r2_managed_domain" "off" {
   account_id  = var.account_id
   bucket_name = cloudflare_r2_bucket.reports.name
@@ -16,21 +18,11 @@ resource "cloudflare_r2_bucket_lifecycle" "reports" {
   bucket_name = cloudflare_r2_bucket.reports.name
 
   # This is the bucket's whole list of rules, so it also restates the one R2
-  # gives every bucket for unfinished uploads.
+  # gives every bucket for unfinished uploads. Keep the rules sorted by `id`: R2
+  # seems to return them in that order, and the provider compares them by position, so in
+  # another order every plan shows a change. Seen with 5.30.0, and said to be fixed
+  # after it: https://github.com/cloudflare/terraform-provider-cloudflare/issues/7506
   rules = concat(
-    # The pages and the index of them expire together, or the index would list
-    # pages that are gone. See docs/site-layout.md in tf-diff-viz.
-    [for prefix in ["runs/", "index/"] : {
-      id         = "expire-${trimsuffix(prefix, "/")}"
-      enabled    = true
-      conditions = { prefix = prefix }
-      delete_objects_transition = {
-        condition = {
-          type    = "Age"
-          max_age = var.retention_days * 24 * 60 * 60 # seconds
-        }
-      }
-    }],
     [{
       id         = "abort-unfinished-uploads"
       enabled    = true
@@ -39,6 +31,19 @@ resource "cloudflare_r2_bucket_lifecycle" "reports" {
         condition = {
           type    = "Age"
           max_age = 7 * 24 * 60 * 60
+        }
+      }
+    }],
+    # The pages and the index of them expire together, or the index would list
+    # pages that are gone. See docs/site-layout.md in tf-diff-viz.
+    [for prefix in ["index/", "runs/"] : {
+      id         = "expire-${trimsuffix(prefix, "/")}"
+      enabled    = true
+      conditions = { prefix = prefix }
+      delete_objects_transition = {
+        condition = {
+          type    = "Age"
+          max_age = var.retention_days * 24 * 60 * 60 # seconds
         }
       }
     }],
