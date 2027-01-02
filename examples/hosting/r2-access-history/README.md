@@ -83,6 +83,12 @@ As in [r2-access](../r2-access/README.md#check-that-it-is-closed): the hostname
 must redirect to your team's sign-in page, and someone who is not on the list
 must be refused.
 
+Check in the dashboard too, now and after anyone changed the bucket: R2, the
+bucket, **Settings**, **Public Development URL** has to be disabled. That address
+(`r2.dev`) goes around the Worker and Access, and Terraform does not notice when
+someone switches it on, because the Cloudflare provider does not read the setting
+(checked in 5.30.0).
+
 ## 4. Give the workflow its settings
 
 The [same commands](../r2-access/README.md#give-the-workflow-its-settings) as for

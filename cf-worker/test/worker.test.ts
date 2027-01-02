@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import readme from "../README.md?raw";
 import type { Env } from "../src/env";
 import { createHandler } from "../src/index";
 import { LIMITS } from "../src/limits";
@@ -262,9 +263,9 @@ describe("pull requests and scopes", () => {
     expect(bucket.calls.get).toBeLessThanOrEqual(LIMITS.scopePageReads);
     expect(hrefs(first.body)).toContain("/pr/5?page=2");
     expect(first.body.indexOf("1039-1")).toBeGreaterThan(0);
-    const last = await get("/pr/5?page=4");
+    const last = await get("/pr/5?page=5");
     expect(last.body).toContain("1000-1");
-    expect(hrefs(last.body)).not.toContain("/pr/5?page=5");
+    expect(hrefs(last.body)).not.toContain("/pr/5?page=6");
     const beyond = await get("/pr/5?page=9");
     expect(text(beyond.body)).toContain("No runs here.");
   });
@@ -807,6 +808,26 @@ describe("cost per request", () => {
     }
   });
 
+  // Cloudflare's limits on Workers Free, per request: subrequests in all by the strictest reading, and calls to its own services.
+  it.each([...pages, ["/workspace/<slug>/latest", LIMITS.latestListPages + 2 * LIMITS.latestEntries] as const])("%s fits Workers Free", (path, bound) => {
+    const accessKeys = 1;
+    if (path === "/") expect(bound).toBeLessThan(1000);
+    else expect(bound + accessKeys).toBeLessThan(50);
+  });
+
+  // `shortPages` makes the keys of the scope fill every list call it has.
+  it.each([
+    ["/pr/1", 24, { list: 5, get: 40, head: 0 }],
+    ["/workspace/ws-000", undefined, { list: 1, get: 20, head: 20 }],
+  ] as const)("%s really makes that many calls on a full bucket", async (path, shortPages, calls) => {
+    large();
+    bucket.shortPages = shortPages;
+    bucket.resetCalls();
+    expect((await get(path)).res.status).toBe(200);
+    expect(bucket.calls).toEqual(calls);
+    expect(readme).toContain(`**${bucket.total}**`);
+  });
+
   it("keeps an older home page within its bound when every record lies about its time", async () => {
     for (let w = 0; w < 160; w++) {
       const spec: RunSpec = { scope: "pr-1", sha: SHA_A, run: "5-1", slug: `ws-${String(w).padStart(3, "0")}`, createdAt: at(0) };
@@ -864,10 +885,6 @@ describe("cost per request", () => {
   });
 
   it("has the bounds the README states", () => {
-    expect(pages.map(([, bound]) => bound)).toEqual([501, 3, 3, 55, 51, 11, 1]);
-  });
-
-  it("stays well inside the Free plan's 1,000 internal subrequests on every page", () => {
-    for (const [, bound] of pages) expect(bound).toBeLessThan(1000);
+    expect(pages.map(([, bound]) => bound)).toEqual([501, 3, 3, 45, 41, 11, 1]);
   });
 });
