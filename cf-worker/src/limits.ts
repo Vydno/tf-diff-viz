@@ -3,6 +3,10 @@
  * of R2 calls (list, head and get each count as one subrequest), whatever the
  * bucket holds; what does not fit is paginated or reported on the page.
  * README.md ("Limits") explains the resulting per-page cost.
+ *
+ * Every page but `/` stays under 50 subrequests, the fetch of the Access keys
+ * included. `/` needs Cloudflare's limit for calls to its own services, 1,000 on
+ * Workers Free. test/worker.test.ts ("cost per request") holds both.
  */
 export const LIMITS = {
   /**
@@ -37,16 +41,15 @@ export const LIMITS = {
   /** `/pr/<n>` and `/manual`: list calls over the scope (1000 keys each, two keys per workspace run). */
   scopeListPages: 5,
   /** `/pr/<n>` and `/manual`: run.json reads and runs per page. */
-  scopePageReads: 50,
+  scopePageReads: 40,
   scopePageRuns: 15,
   /** `/workspace/<slug>`: index entries per page, each one read and one head of its report. */
-  workspacePage: 25,
+  workspacePage: 20,
   /**
    * `/workspace/<slug>/latest`: index entries tried, each one read and one
    * head of its report, and list calls for them (the second only past junk or
    * a short page). Reports expire oldest first, so when the newest few are
-   * gone, the rest almost surely are. All of it stays under the 50
-   * subrequests of Workers Free.
+   * gone, the rest almost surely are.
    */
   latestEntries: 10,
   latestListPages: 2,

@@ -46,6 +46,9 @@ these entries to its version.
   that terraform listed, if any. They said `no changes` when it listed none.
 - **Plans without resources** (#61): a plan with only outputs, or a
   `-refresh-only` one, is read. It was refused for having no `resource_changes`.
+- **Shorter pages in the History Worker** (#80): 20 runs on a workspace's page
+  instead of 25, and 40 workspace reports on a pull request's instead of 50. Every
+  page but `/` now makes fewer than 50 subrequests.
 
 ## 1.0.0
 

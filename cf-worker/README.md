@@ -21,10 +21,10 @@ GitHub Actions ──(R2 API token, write)──▶ R2 bucket ◀──(binding:
 | --- | --- | --- |
 | `/` | Recent runs across all workspaces, newest first. A run stands where its newest workspace is and is never split between pages. `?after=` pages on. | 1 list + 200 lists of workspace indexes (first 100 workspaces) + 300 gets and lists for the runs themselves = **501**; [usually far fewer](#limits) |
 | `/pr` | Pull requests that have reports, highest number first | **3** lists |
-| `/pr/<n>` | The runs of one pull request, newest first, by commit; `?sha=<40 hex>` narrows to a commit, `?page=` pages on | 5 lists + 50 gets = **55** |
-| `/manual` | Runs started by hand (`workflow_dispatch`), like `/pr/<n>` | **55** |
+| `/pr/<n>` | The runs of one pull request, newest first, by commit; `?sha=<40 hex>` narrows to a commit, `?page=` pages on | 5 lists + 40 gets = **45** |
+| `/manual` | Runs started by hand (`workflow_dispatch`), like `/pr/<n>` | **45** |
 | `/workspace` | All workspaces | **3** lists |
-| `/workspace/<slug>` | One workspace's history, newest first; `?cursor=` pages on | 1 list + 25 gets + 25 heads = **51** |
+| `/workspace/<slug>` | One workspace's history, newest first; `?cursor=` pages on | 1 list + 20 gets + 20 heads = **41** |
 | `/workspace/<slug>/latest` | Redirects to the run page of the workspace's [newest report](#a-link-to-the-newest-report) | 2 lists + 10 gets + 10 heads = **22** |
 | `/view/<scope>/<sha>/<run>/<slug>` | The report in a frame, with the run's other workspaces, previous and next run, other attempts, links to the PR, commit and Actions run | 5 lists + 3 gets + 3 heads = **11** |
 | `/runs/<scope>/<sha>/<run>/<slug>/index.html` | The stored report, byte for byte, under its own policy. This is what the frame loads ("Open report alone"). | **1** get |
@@ -435,13 +435,14 @@ fit is paged, or the page says what it left out:
 - `/pr` and `/workspace` list up to 3,000 names.
 
 [Cloudflare's limits page](https://developers.cloudflare.com/workers/platform/limits/)
-(read on 2026-12-30) calls a subrequest "any request a Worker makes using the
-Fetch API or to Cloudflare services like R2, KV, or D1". Per invocation it
-allows 50 "subrequests" on Workers Free and 10,000 on Paid, and, in a row of its
-own, 1,000 "subrequests to internal services" on Free and by default 10,000 on
-Paid. The subrequests of the heaviest page (501) fit either plan if R2 bindings
-count as internal services, which the page does not spell out. A Worker has at
-most six calls waiting for a response at once and queues the rest. With 100
+(read on 2027-01-02) calls a subrequest "any request a Worker makes using the
+Fetch API or to Cloudflare services like R2, KV, or D1". Workers Free allows
+[50 external subrequests and 1,000 to Cloudflare services](https://developers.cloudflare.com/changelog/post/2026-02-11-subrequests-limit/)
+per invocation, Workers Paid 10,000 by default. Besides its R2 calls a page makes
+at most one fetch, of the Access keys. So every page fits Free by these texts,
+`/` with its 501 calls included. That has not been tried on a Free account with a
+full bucket. Every page but `/` also stays under 50 with both kinds added up.
+A Worker has at most six calls waiting for a response at once and queues the rest. With 100
 workspaces, the home page waits on about 17 rounds of `list`.
 
 CPU time is a separate limit, and **it has not been measured on Cloudflare**.
